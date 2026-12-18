@@ -1,0 +1,9 @@
+# The prebuilt ONNX Runtime that `ort` links was compiled for macOS 13.4 and calls
+# availability checks that live in clang's runtime library. Rust links without that
+# library by default, which fails with "Undefined symbols: ___isPlatformVersionAtLeast".
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-fapple-link-rtlib"]
+
+[env]
+# Match ONNX Runtime's minimum macOS version so the linker does not warn about every object.
+MACOSX_DEPLOYMENT_TARGET = "13.4"

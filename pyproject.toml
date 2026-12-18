@@ -1,0 +1,42 @@
+[project]
+name = "groundtruth"
+version = "0.1.0"
+description = "Fine-tune tile classifiers that find planes and ships in satellite imagery, and export them to ONNX."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.3",
+    "onnx>=1.19",
+    "onnxruntime>=1.23",
+    "onnxscript>=0.5",
+    "pillow>=12.0",
+    "torch>=2.9",
+    "torchvision>=0.24",
+]
+
+[project.scripts]
+gt-train = "groundtruth.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "python"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["python"]
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]

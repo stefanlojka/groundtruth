@@ -1,0 +1,95 @@
+import zipfile
+from collections import Counter
+
+import numpy as np
+import pytest
+
+from groundtruth.data import (
+    DATASETS,
+    TileInfo,
+    _extract,
+    load_tiles,
+    parse_tile_name,
+    split_for_scene,
+)
+
+
+def test_parse_tile_name():
+    info = parse_tile_name("1__20160714_165520_0c59__-118.4316_33.9376.png")
+    assert info == TileInfo(1, "20160714_165520_0c59", -118.4316, 33.9376)
+
+
+def test_parse_tile_name_with_extra_underscore_in_scene_id():
+    # Some scene ids carry an extra numeric part, e.g. 20150830_000652_1_0b07.
+    info = parse_tile_name("0__20150830_000652_1_0b07__-122.32_37.72.png")
+    assert info.scene_id == "20150830_000652_1_0b07"
+    assert info.label == 0
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["scene_1.png", "2__20160714_165520_0c59__-118.4_33.9.png", "1__scene__nocoords.png"],
+)
+def test_parse_tile_name_rejects_other_files(name):
+    with pytest.raises(ValueError):
+        parse_tile_name(name)
+
+
+def test_split_is_stable_and_roughly_70_15_15():
+    scenes = [f"scene_{i}" for i in range(4000)]
+    first = [split_for_scene(s) for s in scenes]
+    assert first == [split_for_scene(s) for s in scenes]
+    share = {k: v / len(scenes) for k, v in Counter(first).items()}
+    assert share["train"] == pytest.approx(0.70, abs=0.03)
+    assert share["val"] == pytest.approx(0.15, abs=0.03)
+    assert share["test"] == pytest.approx(0.15, abs=0.03)
+
+
+def test_split_depends_on_seed():
+    scenes = [f"scene_{i}" for i in range(200)]
+    assert [split_for_scene(s, 0) for s in scenes] != [split_for_scene(s, 1) for s in scenes]
+
+
+def test_load_tiles_reads_labels_and_caches(synthetic_planes):
+    tiles = load_tiles("planes", synthetic_planes)
+    assert tiles.images.shape == (240, 20, 20, 3)
+    assert tiles.images.dtype == np.uint8
+    assert int(tiles.labels.sum()) == 120
+    assert (synthetic_planes / "planes" / "tiles.npz").exists()
+
+    again = load_tiles("planes", synthetic_planes)  # served from the cache
+    np.testing.assert_array_equal(again.images, tiles.images)
+    np.testing.assert_array_equal(again.scene_ids, tiles.scene_ids)
+
+
+def test_no_scene_appears_in_two_splits(synthetic_planes):
+    tiles = load_tiles("planes", synthetic_planes)
+    scenes = {s: set(tiles.scene_ids[tiles.split_mask(s)]) for s in ("train", "val", "test")}
+    assert not scenes["train"] & scenes["val"]
+    assert not scenes["train"] & scenes["test"]
+    assert not scenes["val"] & scenes["test"]
+    assert sum(tiles.split_mask(s).sum() for s in scenes) == len(tiles)
+
+
+def test_load_tiles_explains_missing_data(tmp_path):
+    with pytest.raises(FileNotFoundError, match="gt-train download planes"):
+        load_tiles("planes", tmp_path)
+
+
+def test_extract_keeps_files_inside_the_target_folders(tmp_path):
+    archive = tmp_path / "archive.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("planesnet/planesnet/1__s__-1.0_2.0.png", b"tile")
+        zf.writestr("scenes/scenes/scene_1.png", b"scene")
+        zf.writestr("planesnet.json", b"{}")
+        zf.writestr("planesnet/../../escaped.png", b"evil")
+    tiles_dir, scenes_dir = tmp_path / "out" / "tiles", tmp_path / "out" / "scenes"
+
+    _extract(archive, DATASETS["planes"], tiles_dir, scenes_dir)
+
+    written = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.png"))
+    assert written == [
+        "out/scenes/scene_1.png",
+        "out/tiles/1__s__-1.0_2.0.png",
+        "out/tiles/escaped.png",  # base name only: it cannot leave the tiles folder
+    ]

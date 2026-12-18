@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "task": "brightness",
+  "positive_label": "bright",
+  "negative_label": "dark",
+  "tile_size": 8,
+  "threshold": 0.5,
+  "input": {
+    "name": "tiles",
+    "layout": "NCHW",
+    "channels": "RGB",
+    "range": [
+      0.0,
+      1.0
+    ]
+  },
+  "output": {
+    "name": "prob",
+    "meaning": "mean brightness of the tile"
+  }
+}

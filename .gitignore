@@ -1,0 +1,18 @@
+# Datasets and trained artifacts are reproducible, so they stay out of git.
+/data/
+/models/
+/runs/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Rust
+/target/
+
+# macOS
+.DS_Store
