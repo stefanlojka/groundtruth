@@ -32,6 +32,18 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-root = "python"
 
+# On Linux, PyPI's PyTorch wheels pull in about 2.5 GB of CUDA libraries that training on
+# CPU (CI, Hugging Face Spaces) never uses; take the CPU-only builds there instead. macOS
+# wheels come from PyPI as before.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

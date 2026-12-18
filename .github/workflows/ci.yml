@@ -7,11 +7,10 @@ on:
 
 jobs:
   python:
-    # macOS keeps the PyTorch install small (no CUDA packages) and matches the dev machine.
-    # The Rust binary is built here too, so the suite includes the Python-vs-Rust parity
-    # test without a separate job: hosted macOS runners are scarce, and every extra macOS
-    # job risks timing out in the queue.
-    runs-on: macos-latest
+    # Ubuntu, because hosted macOS runners are scarce and jobs time out waiting for one;
+    # pyproject.toml takes CPU-only PyTorch on Linux, so there are no CUDA downloads. The
+    # Rust binary is built here too, so the suite includes the Python-vs-Rust parity test.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -28,7 +27,7 @@ jobs:
   python-minimum:
     # The oldest supported Python with every direct dependency at its lowest allowed
     # version, so the lower bounds in pyproject.toml stay true.
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
