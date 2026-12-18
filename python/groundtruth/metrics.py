@@ -103,7 +103,9 @@ def best_f1_threshold(labels: np.ndarray, scores: np.ndarray) -> float:
     """The score threshold that maximises F1 on the given data.
 
     Places the threshold midway between the optimal operating point and the next lower
-    distinct score so there is equal margin on both sides of the boundary.
+    distinct score so there is equal margin on both sides of the boundary. The result is
+    a float32 value, because the Rust runtime compares scores in float32; when no float32
+    lies strictly between the two scores, the optimal operating point itself is returned.
     """
     if len(labels) == 0 or labels.sum() == 0:
         return 0.5
@@ -113,9 +115,15 @@ def best_f1_threshold(labels: np.ndarray, scores: np.ndarray) -> float:
         2 * precision * recall, denominator, out=np.zeros_like(denominator), where=denominator > 0
     )
     best = int(np.argmax(f1))
+    upper = float(thresholds[best])
     if best + 1 < len(thresholds):
-        return float((thresholds[best] + thresholds[best + 1]) / 2.0)
-    return float(thresholds[best])
+        lower = float(thresholds[best + 1])
+        midpoint = float(np.float32((upper + lower) / 2.0))
+        # Adjacent float32 scores have no value between them: rounding would land on one
+        # of them, and landing on `lower` would flip that tile to positive.
+        if lower < midpoint <= upper:
+            return midpoint
+    return upper
 
 
 def evaluate(labels: np.ndarray, scores: np.ndarray, threshold: float) -> Metrics:

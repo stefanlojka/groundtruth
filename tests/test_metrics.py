@@ -51,6 +51,24 @@ def test_best_f1_threshold_picks_margin_midpoint():
     assert M.evaluate(labels, scores, threshold).f1 == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize(
+    "scores",
+    [
+        # Adjacent float32 values whose midpoint rounds (half to even) onto the lower one.
+        [np.float32(0.75), np.nextafter(np.float32(0.75), np.float32(1)), np.float32(0.9)],
+        # Saturated sigmoid outputs, also adjacent in float32.
+        [0.99999988, 0.99999994, 1.0],
+    ],
+)
+def test_best_f1_threshold_never_collapses_onto_the_lower_score(scores):
+    labels = np.array([0, 1, 1])
+    scores = np.array(scores, dtype=np.float32)
+    threshold = M.best_f1_threshold(labels, scores)
+    # The threshold must survive the round trip to float32, which the Rust runtime uses.
+    assert np.float32(threshold) > scores[0]
+    assert M.evaluate(labels, scores, threshold).f1 == pytest.approx(1.0)
+
+
 def test_precision_recall_curve_handles_empty_and_mismatched():
     p, r, t = M.precision_recall_curve(np.array([]), np.array([]))
     assert len(p) == len(r) == len(t) == 0

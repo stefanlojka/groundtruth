@@ -31,7 +31,7 @@ Python scores exactly on CPU, which is verified tile by tile across both dataset
   runtime matches the Python ONNX scores exactly.
 - Optional hardware acceleration through CoreML, roughly ten times faster on Apple
   Silicon, with the accuracy trade-off measured and documented.
-- 76 automated tests across both languages, with linting and formatting enforced in CI.
+- 78 automated tests across both languages, with linting and formatting enforced in CI.
 
 ### Technology
 
@@ -184,7 +184,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 40 tests: data parsing and splitting, metrics, model, CLI, cross-language parity, and a full train-and-export run on a synthetic dataset |
+| Python | 42 tests: data parsing and splitting, metrics, model, CLI, cross-language parity, and a full train-and-export run on a synthetic dataset |
 | Rust   | 36 tests: window geometry, non-maximum suppression, metadata/shape validation, CLI end-to-end, and inference through ONNX Runtime |
 
 The Rust integration tests run against a 172-byte ONNX model that scores a tile by its
