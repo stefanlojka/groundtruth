@@ -2,6 +2,7 @@
 /data/
 /models/
 /runs/
+/dist/
 
 # Python
 .venv/

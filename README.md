@@ -31,7 +31,7 @@ Python scores exactly on CPU, which is verified tile by tile across both dataset
   runtime matches the Python ONNX scores exactly.
 - Optional hardware acceleration through CoreML, roughly ten times faster on Apple
   Silicon, with the accuracy trade-off measured and documented.
-- 82 automated tests across both languages, with linting and formatting enforced in CI.
+- 92 automated tests across both languages, with linting and formatting enforced in CI.
 
 ### Technology
 
@@ -134,6 +134,20 @@ ship     2180     460    80  0.999
 | `--annotate FILE` | Save the scene with a frame drawn around each detection           |
 | `--json`          | Emit machine-readable output                                      |
 
+### Web demo
+
+`demo/` holds a [Gradio](https://www.gradio.app) app for Hugging Face Spaces. It runs the same
+ONNX models with a NumPy port of the Rust scanner, which the test suite checks against the
+Rust CLI, so it reports the same detections. To try it locally and publish it:
+
+```sh
+uv run python scripts/build_space.py     # assemble dist/space: app, models, example crops
+cd dist/space && uv run --project ../.. --group demo python app.py
+hf upload <user>/<space> dist/space . --repo-type space --exclude .groundtruth-space
+```
+
+The Space needs no GPU: a free CPU Space scans the bundled examples in well under a minute.
+
 ### Library
 
 ```rust
@@ -184,7 +198,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 45 tests: data parsing and splitting, metrics, model, CLI, cross-language parity, and a full train-and-export run on a synthetic dataset |
+| Python | 55 tests: data parsing and splitting, metrics, model, CLI, cross-language parity (scores, and the web demo's scans against the Rust CLI), and a full train-and-export run on a synthetic dataset |
 | Rust   | 37 tests: window geometry, non-maximum suppression, metadata/shape validation, CLI end-to-end, and inference through ONNX Runtime |
 
 The Rust integration tests run against a 172-byte ONNX model that scores a tile by its
@@ -224,9 +238,10 @@ python/groundtruth/     training package: data, model, train, metrics, export, c
 tests/                  Python test suite
 crates/groundtruth/     Rust library: model loading, tile classification, scene scanning
 crates/groundtruth-cli/ the `groundtruth` command-line tool
-scripts/                generator for the ONNX fixture used by the Rust tests
+demo/                   web demo for Hugging Face Spaces (Gradio, ONNX Runtime)
+scripts/                ONNX test fixture generator; Space builder for the demo
 docs/                   images used in this README
-data/, models/          downloaded datasets and trained models (not tracked in git)
+data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
 
 `gt-train train` also accepts `--arch mobilenet_v3_small` for a lighter network, along

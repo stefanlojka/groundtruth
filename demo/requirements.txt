@@ -1,0 +1,4 @@
+# Gradio itself is installed by Hugging Face from sdk_version in README.md.
+numpy>=2.0
+onnxruntime>=1.22
+pillow>=11.0
