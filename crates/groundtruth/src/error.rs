@@ -21,7 +21,7 @@ pub enum Error {
     #[error("model description is not usable: {0}")]
     InvalidModel(String),
 
-    #[error("invalid scan options: {0}")]
+    #[error("invalid options: {0}")]
     InvalidOptions(String),
 
     #[error(

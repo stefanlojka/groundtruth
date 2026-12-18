@@ -70,6 +70,19 @@ fn classify_json_and_threshold_override() {
     let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(parsed[0]["positive"], true);
 
+    // An out-of-range threshold is rejected, and the message does not blame scanning.
+    let out = bin()
+        .args(["classify", "-m"])
+        .arg(fixture("brightness.onnx"))
+        .args(["--threshold", "1.5"])
+        .arg(&red)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("threshold 1.5 is outside 0..=1"), "{stderr}");
+    assert!(!stderr.contains("scan"), "{stderr}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
