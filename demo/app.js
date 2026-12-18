@@ -202,7 +202,7 @@ function updateEstimate() {
 async function chooseFile(file) {
   if (!file) return;
   try {
-    // Exact pixel values, as the Python and Rust runtimes read them: no colour management.
+    // Exact pixel values, as the Python and Rust runtimes read them: no color management.
     const bitmap = await createImageBitmap(file, {
       colorSpaceConversion: "none",
       premultiplyAlpha: "none",

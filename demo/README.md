@@ -38,17 +38,17 @@ Test tiles come from scenes held out of training. The small ship test set means 
 
 ## Limitations
 
-- Trained on Planet imagery of Californian airports and harbours at 3 m per pixel. Other
+- Trained on Planet imagery of airports and harbors in California at 3 m per pixel. Other
   resolutions, sensors or regions need retraining; resizing an image does not fix this.
 - Boxes have the fixed size of the model's tile. Ships moored along a quay are often missed.
 - Scanning an uploaded image uses one CPU thread of your machine, at roughly 20 to 100
   windows a second; the page scans at most 20,000 windows. Crop large images, or raise the
   stride.
 
-## Licence and attribution
+## License and attribution
 
 The code is released under the MIT License. PlanesNet and ShipsNet were assembled by Robert
 Hammell from Planet imagery and are licensed under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The example images are sample
-scenes from those datasets and are distributed under the same licence; those scenes
+scenes from those datasets and are distributed under the same license; those scenes
 may have contributed training tiles.
