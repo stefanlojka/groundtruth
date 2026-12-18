@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 /// Everything that can go wrong while loading or running a model.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("cannot read {path}: {source}")]
     Io {
@@ -27,13 +28,6 @@ pub enum Error {
         "scene is {width}x{height} pixels, smaller than the model's {tile_size}x{tile_size} tile"
     )]
     SceneTooSmall { width: u32, height: u32, tile_size: u32 },
-
-    #[error("cannot decode image {path}: {source}")]
-    Image {
-        path: PathBuf,
-        #[source]
-        source: image::ImageError,
-    },
 
     #[error("ONNX Runtime error: {0}")]
     Runtime(#[from] ort::Error),

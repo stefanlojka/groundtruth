@@ -31,13 +31,13 @@ Python scores exactly on CPU, which is verified tile by tile across both dataset
   runtime matches the Python ONNX scores exactly.
 - Optional hardware acceleration through CoreML, roughly ten times faster on Apple
   Silicon, with the accuracy trade-off measured and documented.
-- 58 automated tests across both languages, with linting and formatting enforced in CI.
+- 76 automated tests across both languages, with linting and formatting enforced in CI.
 
 ### Technology
 
 | Area      | Tools                                                             |
 | --------- | ----------------------------------------------------------------- |
-| Training  | Python 3.14, PyTorch, torchvision, ONNX, ONNX Runtime             |
+| Training  | Python 3.11+, PyTorch, torchvision, ONNX, ONNX Runtime            |
 | Inference | Rust (2024 edition), `ort`, `image`, `clap`                       |
 | Tooling   | uv, ruff, pytest, rustfmt, clippy, GitHub Actions                 |
 
@@ -184,8 +184,8 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 31 tests: data parsing and splitting, metrics, model, and a full train-and-export run on a synthetic dataset |
-| Rust   | 27 tests: window geometry, non-maximum suppression, metadata validation, and end-to-end inference through ONNX Runtime |
+| Python | 40 tests: data parsing and splitting, metrics, model, CLI, cross-language parity, and a full train-and-export run on a synthetic dataset |
+| Rust   | 36 tests: window geometry, non-maximum suppression, metadata/shape validation, CLI end-to-end, and inference through ONNX Runtime |
 
 The Rust integration tests run against a 172-byte ONNX model that scores a tile by its
 mean brightness, so the suite needs neither trained weights nor downloaded data.

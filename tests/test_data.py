@@ -17,6 +17,7 @@ from groundtruth.data import (
 def test_parse_tile_name():
     info = parse_tile_name("1__20160714_165520_0c59__-118.4316_33.9376.png")
     assert info == TileInfo(1, "20160714_165520_0c59", -118.4316, 33.9376)
+    assert parse_tile_name("1__20160714_165520_0c59__-118.4316_33.9376.PNG") == info
 
 
 def test_parse_tile_name_with_extra_underscore_in_scene_id():
@@ -28,7 +29,13 @@ def test_parse_tile_name_with_extra_underscore_in_scene_id():
 
 @pytest.mark.parametrize(
     "name",
-    ["scene_1.png", "2__20160714_165520_0c59__-118.4_33.9.png", "1__scene__nocoords.png"],
+    [
+        "scene_1.png",
+        "2__20160714_165520_0c59__-118.4_33.9.png",
+        "1__scene__nocoords.png",
+        "1____-118.4_33.9.png",
+        "1__scene__nan_33.9.png",
+    ],
 )
 def test_parse_tile_name_rejects_other_files(name):
     with pytest.raises(ValueError):
@@ -60,6 +67,19 @@ def test_load_tiles_reads_labels_and_caches(synthetic_planes):
     again = load_tiles("planes", synthetic_planes)  # served from the cache
     np.testing.assert_array_equal(again.images, tiles.images)
     np.testing.assert_array_equal(again.scene_ids, tiles.scene_ids)
+
+    # Adding a new PNG invalidates the cache.
+    import os
+
+    from PIL import Image
+
+    extra = synthetic_planes / "planes" / "tiles" / "1__20170101_999999_0c0c__-122.0_37.0.png"
+    Image.fromarray(np.zeros((20, 20, 3), dtype=np.uint8)).save(extra)
+    cache = synthetic_planes / "planes" / "tiles.npz"
+    future = cache.stat().st_mtime_ns + 1_000_000_000
+    os.utime(extra.parent, ns=(future, future))
+    reloaded = load_tiles("planes", synthetic_planes)
+    assert len(reloaded) == len(tiles) + 1
 
 
 def test_no_scene_appears_in_two_splits(synthetic_planes):

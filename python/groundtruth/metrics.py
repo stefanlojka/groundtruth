@@ -54,6 +54,11 @@ def precision_recall_curve(
     Returns ``(precision, recall, thresholds)``, all the same length. Entry ``i`` describes
     the classifier that predicts positive for ``score >= thresholds[i]``.
     """
+    if len(labels) != len(scores):
+        raise ValueError(f"labels ({len(labels)}) and scores ({len(scores)}) must have same length")
+    if len(scores) == 0:
+        empty = np.empty(0, dtype=np.float64)
+        return empty, empty, empty
     order = np.argsort(-scores, kind="stable")
     sorted_scores = scores[order]
     sorted_truth = labels[order].astype(np.float64)
@@ -95,7 +100,11 @@ def roc_auc(labels: np.ndarray, scores: np.ndarray) -> float:
 
 
 def best_f1_threshold(labels: np.ndarray, scores: np.ndarray) -> float:
-    """The score threshold that maximises F1 on the given data."""
+    """The score threshold that maximises F1 on the given data.
+
+    Places the threshold midway between the optimal operating point and the next lower
+    distinct score so there is equal margin on both sides of the boundary.
+    """
     if len(labels) == 0 or labels.sum() == 0:
         return 0.5
     precision, recall, thresholds = precision_recall_curve(labels, scores)
@@ -103,7 +112,10 @@ def best_f1_threshold(labels: np.ndarray, scores: np.ndarray) -> float:
     f1 = np.divide(
         2 * precision * recall, denominator, out=np.zeros_like(denominator), where=denominator > 0
     )
-    return float(thresholds[int(np.argmax(f1))])
+    best = int(np.argmax(f1))
+    if best + 1 < len(thresholds):
+        return float((thresholds[best] + thresholds[best + 1]) / 2.0)
+    return float(thresholds[best])
 
 
 def evaluate(labels: np.ndarray, scores: np.ndarray, threshold: float) -> Metrics:

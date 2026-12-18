@@ -37,6 +37,10 @@ impl Detection {
 /// Windows start every `stride` pixels. If that leaves a strip at the far edge uncovered,
 /// one extra window is placed flush against the edge, so objects near the border are
 /// never skipped. Returns nothing when the axis is shorter than one window.
+///
+/// # Panics
+///
+/// Panics if `size` or `stride` is zero.
 pub fn axis_origins(length: u32, size: u32, stride: u32) -> Vec<u32> {
     assert!(size > 0 && stride > 0, "size and stride must be positive");
     if length < size {
@@ -75,14 +79,23 @@ pub fn iou(a: Window, b: Window) -> f32 {
     if union == 0 { 0.0 } else { intersection as f32 / union as f32 }
 }
 
-/// Greedy non-maximum suppression.
+/// Greedy class-agnostic non-maximum suppression.
 ///
 /// A sliding window fires several times on the same object, once for each window that
 /// overlaps it. This keeps the highest-scoring window and drops every other window whose
-/// overlap with an already kept one exceeds `iou_threshold`. The result is sorted by
+/// overlap with an already kept one exceeds `iou_threshold`, regardless of `label`
+/// (call it separately per class when combining multiple models). Any `NaN` scores sort
+/// after finite scores so they never suppress valid detections. The result is sorted by
 /// score, best first.
 pub fn non_max_suppression(mut detections: Vec<Detection>, iou_threshold: f32) -> Vec<Detection> {
-    detections.sort_by(|a, b| b.score.total_cmp(&a.score));
+    use std::cmp::Ordering;
+
+    detections.sort_by(|a, b| match (a.score.is_nan(), b.score.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => b.score.total_cmp(&a.score),
+    });
     let mut kept: Vec<Detection> = Vec::new();
     for candidate in detections {
         let overlaps_kept =
@@ -160,5 +173,12 @@ mod tests {
     fn nms_with_threshold_one_keeps_everything() {
         let input = vec![det(0, 0, 0.7), det(0, 0, 0.9)];
         assert_eq!(non_max_suppression(input, 1.0).len(), 2);
+    }
+
+    #[test]
+    fn nms_sorts_nan_after_finite_scores() {
+        let kept = non_max_suppression(vec![det(0, 0, f32::NAN), det(0, 0, 0.8)], 0.2);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].score, 0.8);
     }
 }

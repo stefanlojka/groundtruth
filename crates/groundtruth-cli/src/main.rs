@@ -7,7 +7,9 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
-use groundtruth::{Classifier, Detection, Device, Prediction, ScanOptions, draw_detections};
+use groundtruth::{
+    Classifier, Detection, Device, ModelMeta, Prediction, ScanOptions, draw_detections,
+};
 use image::{Rgb, RgbImage};
 use serde::Serialize;
 
@@ -15,21 +17,27 @@ use serde::Serialize;
 static STDOUT_CLOSED: AtomicBool = AtomicBool::new(false);
 
 /// Like `println!`, but a closed pipe silences further output instead of panicking, so
-/// the command still finishes its work (such as saving an annotated image).
+/// the command still finishes its work (such as saving an annotated image). Other stdout
+/// errors (such as a full disk when redirecting output) are propagated.
 macro_rules! outln {
     ($($arg:tt)*) => {
         write_line(format_args!($($arg)*))
     };
 }
 
-fn write_line(line: std::fmt::Arguments) {
+fn write_line(line: std::fmt::Arguments) -> Result<()> {
     if STDOUT_CLOSED.load(Ordering::Relaxed) {
-        return;
+        return Ok(());
     }
-    if let Err(error) = writeln!(std::io::stdout().lock(), "{line}") {
-        STDOUT_CLOSED.store(true, Ordering::Relaxed);
-        if error.kind() != std::io::ErrorKind::BrokenPipe {
-            eprintln!("warning: cannot write to stdout: {error}");
+    match writeln!(std::io::stdout().lock(), "{line}") {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+            STDOUT_CLOSED.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        Err(error) => {
+            STDOUT_CLOSED.store(true, Ordering::Relaxed);
+            Err(error).context("cannot write to stdout")
         }
     }
 }
@@ -76,6 +84,9 @@ enum Command {
         /// Tile images, or folders of them.
         #[arg(required = true)]
         paths: Vec<PathBuf>,
+        /// Minimum score for a positive verdict [default: the threshold stored with the model].
+        #[arg(long)]
+        threshold: Option<f32>,
         /// Hardware to run on.
         #[arg(long, value_enum, default_value = "cpu")]
         device: DeviceArg,
@@ -131,13 +142,13 @@ struct ScanReport<'a> {
     scene: &'a Path,
     width: u32,
     height: u32,
-    detections: &'a [Detection],
+    detections: &'a [&'a Detection],
 }
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Classify { model, paths, device, json } => {
-            classify(&model, &paths, device.into(), json)
+        Command::Classify { model, paths, threshold, device, json } => {
+            classify(&model, &paths, threshold, device.into(), json)
         }
         Command::Scan {
             model,
@@ -199,21 +210,28 @@ fn collect_images(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn classify(model: &Path, paths: &[PathBuf], device: Device, json: bool) -> Result<()> {
+fn classify(
+    model: &Path,
+    paths: &[PathBuf],
+    threshold: Option<f32>,
+    device: Device,
+    json: bool,
+) -> Result<()> {
     let mut classifier = load_model(model, device)?;
+    let threshold = threshold.unwrap_or(classifier.meta().threshold);
     let files = collect_images(paths)?;
 
     let mut results = Vec::with_capacity(files.len());
     for group in files.chunks(CLASSIFY_BATCH) {
         let tiles = group.iter().map(|p| load_image(p)).collect::<Result<Vec<_>>>()?;
-        let predictions = classifier.classify_batch(&tiles)?;
+        let predictions = classifier.classify_batch_with_threshold(&tiles, threshold)?;
         for (path, prediction) in group.iter().zip(predictions) {
             results.push(TileResult { path: path.clone(), prediction });
         }
     }
 
     if json {
-        outln!("{}", serde_json::to_string_pretty(&results)?);
+        outln!("{}", serde_json::to_string_pretty(&results)?)?;
         return Ok(());
     }
     let label_width = results.iter().map(|r| r.prediction.label.len()).max().unwrap_or(0);
@@ -223,7 +241,7 @@ fn classify(model: &Path, paths: &[PathBuf], device: Device, json: bool) -> Resu
             r.prediction.label,
             r.prediction.score,
             r.path.display()
-        );
+        )?;
     }
     let positives = results.iter().filter(|r| r.prediction.positive).count();
     let meta = classifier.meta();
@@ -234,7 +252,7 @@ fn classify(model: &Path, paths: &[PathBuf], device: Device, json: bool) -> Resu
         meta.positive_label,
         results.len() - positives,
         meta.negative_label
-    );
+    )?;
     Ok(())
 }
 
@@ -246,12 +264,15 @@ fn scan(
     annotate: Option<&Path>,
     json: bool,
 ) -> Result<()> {
-    let scene = load_image(scene_path)?;
-    let mut annotated = annotate.map(|_| scene.clone());
-    let mut all = Vec::new();
+    // Load models before decoding the scene so bad model paths fail fast.
+    let mut classifiers: Vec<(&PathBuf, Classifier)> = models
+        .iter()
+        .map(|path| load_model(path, device).map(|c| (path, c)))
+        .collect::<Result<_>>()?;
+    let mut scene = load_image(scene_path)?;
+    let mut per_model: Vec<Vec<Detection>> = Vec::with_capacity(classifiers.len());
 
-    for (index, model_path) in models.iter().enumerate() {
-        let mut classifier = load_model(model_path, device)?;
+    for (model_path, classifier) in &mut classifiers {
         let started = Instant::now();
         let detections = classifier
             .scan(&scene, options)
@@ -262,14 +283,12 @@ fn scan(
                 classifier.meta().task,
                 detections.len(),
                 started.elapsed().as_secs_f32()
-            );
+            )?;
         }
-        if let Some(canvas) = annotated.as_mut() {
-            draw_detections(canvas, &detections, PALETTE[index % PALETTE.len()], 2);
-        }
-        all.extend(detections);
+        per_model.push(detections);
     }
 
+    let all: Vec<&Detection> = per_model.iter().flat_map(|ds| ds.iter()).collect();
     if json {
         let report = ScanReport {
             scene: scene_path,
@@ -277,10 +296,10 @@ fn scan(
             height: scene.height(),
             detections: &all,
         };
-        outln!("{}", serde_json::to_string_pretty(&report)?);
+        outln!("{}", serde_json::to_string_pretty(&report)?)?;
     } else if !all.is_empty() {
         let label_width = all.iter().map(|d| d.label.len()).max().unwrap_or(0).max(5);
-        outln!("{:<label_width$}  {:>6}  {:>6}  {:>4}  score", "label", "x", "y", "size");
+        outln!("{:<label_width$}  {:>6}  {:>6}  {:>4}  score", "label", "x", "y", "size")?;
         for d in &all {
             outln!(
                 "{:<label_width$}  {:>6}  {:>6}  {:>4}  {:.3}",
@@ -289,28 +308,40 @@ fn scan(
                 d.y,
                 d.size,
                 d.score
-            );
+            )?;
         }
     }
 
-    if let (Some(canvas), Some(path)) = (annotated, annotate) {
-        canvas.save(path).with_context(|| format!("cannot write {}", path.display()))?;
+    if let Some(path) = annotate {
+        for (index, detections) in per_model.iter().enumerate() {
+            draw_detections(&mut scene, detections, PALETTE[index % PALETTE.len()], 2);
+        }
+        scene.save(path).with_context(|| format!("cannot write {}", path.display()))?;
         if !json {
-            outln!("wrote {}", path.display());
+            outln!("wrote {}", path.display())?;
         }
     }
     Ok(())
 }
 
 fn info(model: &Path) -> Result<()> {
-    let classifier = load_model(model, Device::Cpu)?;
-    let meta = classifier.meta();
-    outln!("task        {}", meta.task);
-    outln!("labels      {} / {}", meta.positive_label, meta.negative_label);
-    outln!("tile size   {0}x{0} px", meta.tile_size);
-    outln!("threshold   {:.3}", meta.threshold);
+    let is_json = model.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    let sidecar = if is_json {
+        model.to_path_buf()
+    } else {
+        if !model.is_file() {
+            bail!("model file {} does not exist", model.display());
+        }
+        ModelMeta::sidecar_path(model)
+    };
+    let meta = ModelMeta::load(&sidecar)
+        .with_context(|| format!("cannot load model description {}", sidecar.display()))?;
+    outln!("task        {}", meta.task)?;
+    outln!("labels      {} / {}", meta.positive_label, meta.negative_label)?;
+    outln!("tile size   {0}x{0} px", meta.tile_size)?;
+    outln!("threshold   {:.3}", meta.threshold)?;
     if let Some(arch) = &meta.arch {
-        outln!("network     {arch}");
+        outln!("network     {arch}")?;
     }
     if let Some(m) = &meta.test_metrics {
         outln!(
@@ -319,7 +350,35 @@ fn info(model: &Path) -> Result<()> {
             m.precision,
             m.recall,
             m.f1
-        );
+        )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_images_filters_and_sorts_directory_entries() {
+        let dir = std::env::temp_dir()
+            .join(format!("groundtruth-cli-test-collect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(dir.join("b.PNG"), b"").unwrap();
+        std::fs::write(dir.join("a.jpg"), b"").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"").unwrap();
+        std::fs::write(dir.join("nested/c.png"), b"").unwrap();
+
+        let found = collect_images(std::slice::from_ref(&dir)).unwrap();
+        let names: Vec<_> =
+            found.iter().map(|p| p.file_name().unwrap().to_str().unwrap()).collect();
+        assert_eq!(names, vec!["a.jpg", "b.PNG"]);
+
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(collect_images(std::slice::from_ref(&empty)).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

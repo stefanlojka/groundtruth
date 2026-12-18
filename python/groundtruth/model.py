@@ -40,6 +40,14 @@ def _build_backbone(arch: str, pretrained: bool) -> nn.Module:
     raise ValueError(f"unknown architecture {arch!r}; choose from {ARCHITECTURES}")
 
 
+def _head_module(arch: str, backbone: nn.Module) -> nn.Module:
+    if arch == "resnet18":
+        return backbone.fc
+    if arch == "mobilenet_v3_small":
+        return backbone.classifier[-1]
+    raise ValueError(f"unknown architecture {arch!r}; choose from {ARCHITECTURES}")
+
+
 class TileClassifier(nn.Module):
     """Binary tile classifier. Input ``(N, 3, H, W)`` in ``[0, 1]``, output ``(N,)`` logits."""
 
@@ -60,8 +68,7 @@ class TileClassifier(nn.Module):
 
     def head_parameters(self) -> list[nn.Parameter]:
         """Parameters of the freshly initialised output layer."""
-        head = self.backbone.fc if self.arch == "resnet18" else self.backbone.classifier[-1]
-        return list(head.parameters())
+        return list(_head_module(self.arch, self.backbone).parameters())
 
     def body_parameters(self) -> list[nn.Parameter]:
         """Parameters of the pretrained layers (everything except the head)."""

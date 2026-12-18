@@ -24,13 +24,25 @@ pub struct ModelMeta {
     pub tile_size: u32,
     /// Scores at or above this value count as positive.
     pub threshold: f32,
-    pub input: TensorSpec,
+    pub input: InputSpec,
     pub output: TensorSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arch: Option<String>,
     /// Metrics measured on the held-out test scenes at export time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_metrics: Option<TestMetrics>,
+}
+
+/// Description of the model's input tensor in the ONNX graph.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct InputSpec {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f32; 2]>,
 }
 
 /// Name of a tensor in the ONNX graph.
@@ -71,13 +83,49 @@ impl ModelMeta {
                 self.schema_version
             )));
         }
+        for (field, value) in [
+            ("task", self.task.as_str()),
+            ("positive_label", self.positive_label.as_str()),
+            ("negative_label", self.negative_label.as_str()),
+            ("input.name", self.input.name.as_str()),
+            ("output.name", self.output.name.as_str()),
+        ] {
+            if value.trim().is_empty() {
+                return Err(Error::InvalidModel(format!("{field} must not be empty")));
+            }
+        }
         if self.tile_size == 0 {
             return Err(Error::InvalidModel("tile_size must be positive".into()));
+        }
+        let tile = self.tile_size as usize;
+        if tile.checked_mul(tile).and_then(|p| p.checked_mul(3)).is_none() {
+            return Err(Error::InvalidModel(format!("tile_size {} is too large", self.tile_size)));
         }
         if !(0.0..=1.0).contains(&self.threshold) {
             return Err(Error::InvalidModel(format!(
                 "threshold {} is outside 0..=1",
                 self.threshold
+            )));
+        }
+        if let Some(layout) = &self.input.layout
+            && layout != "NCHW"
+        {
+            return Err(Error::InvalidModel(format!(
+                "input layout {layout:?} is not supported (expected \"NCHW\")"
+            )));
+        }
+        if let Some(channels) = &self.input.channels
+            && channels != "RGB"
+        {
+            return Err(Error::InvalidModel(format!(
+                "input channels {channels:?} is not supported (expected \"RGB\")"
+            )));
+        }
+        if let Some([lo, hi]) = self.input.range
+            && ((lo - 0.0).abs() > 1e-6 || (hi - 1.0).abs() > 1e-6)
+        {
+            return Err(Error::InvalidModel(format!(
+                "input range [{lo}, {hi}] is not supported (expected [0.0, 1.0])"
             )));
         }
         Ok(())
@@ -97,7 +145,7 @@ mod tests {
                 "negative_label": "no-plane",
                 "tile_size": 20,
                 "threshold": 0.5,
-                "input": {"name": "tiles", "layout": "NCHW"},
+                "input": {"name": "tiles", "layout": "NCHW", "channels": "RGB", "range": [0.0, 1.0]},
                 "output": {"name": "prob"},
                 "some_future_field": true
             }"#,
@@ -124,6 +172,33 @@ mod tests {
     fn rejects_out_of_range_threshold() {
         let meta = ModelMeta { threshold: 1.5, ..sample() };
         assert!(matches!(meta.validate(), Err(Error::InvalidModel(_))));
+    }
+
+    #[test]
+    fn rejects_unsupported_input_contract_and_empty_fields() {
+        let bad_layout = ModelMeta {
+            input: InputSpec { layout: Some("NHWC".into()), ..sample().input },
+            ..sample()
+        };
+        assert!(matches!(bad_layout.validate(), Err(Error::InvalidModel(_))));
+
+        let bad_channels = ModelMeta {
+            input: InputSpec { channels: Some("BGR".into()), ..sample().input },
+            ..sample()
+        };
+        assert!(matches!(bad_channels.validate(), Err(Error::InvalidModel(_))));
+
+        let bad_range = ModelMeta {
+            input: InputSpec { range: Some([0.0, 255.0]), ..sample().input },
+            ..sample()
+        };
+        assert!(matches!(bad_range.validate(), Err(Error::InvalidModel(_))));
+
+        let empty_label = ModelMeta { positive_label: "  ".into(), ..sample() };
+        assert!(matches!(empty_label.validate(), Err(Error::InvalidModel(_))));
+
+        let huge_tile = ModelMeta { tile_size: u32::MAX, ..sample() };
+        assert!(matches!(huge_tile.validate(), Err(Error::InvalidModel(_))));
     }
 
     #[test]

@@ -42,12 +42,20 @@ def test_tied_scores_are_one_operating_point():
     assert recall.tolist() == [1.0]
 
 
-def test_best_f1_threshold_separates_the_classes():
+def test_best_f1_threshold_picks_margin_midpoint():
     labels = np.array([0, 0, 0, 1, 1])
     scores = np.array([0.1, 0.2, 0.3, 0.7, 0.9])
     threshold = M.best_f1_threshold(labels, scores)
-    assert threshold == pytest.approx(0.7)
+    # Halfway between the lowest positive (0.7) and highest negative (0.3).
+    assert threshold == pytest.approx(0.5)
     assert M.evaluate(labels, scores, threshold).f1 == pytest.approx(1.0)
+
+
+def test_precision_recall_curve_handles_empty_and_mismatched():
+    p, r, t = M.precision_recall_curve(np.array([]), np.array([]))
+    assert len(p) == len(r) == len(t) == 0
+    with pytest.raises(ValueError, match="same length"):
+        M.precision_recall_curve(np.array([1, 0]), np.array([0.5]))
 
 
 def test_evaluate_reports_all_fields():

@@ -6,7 +6,7 @@ no ``DataLoader``: batches are index slices and augmentation runs on the device.
 
 from __future__ import annotations
 
-import copy
+import math
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -31,6 +31,7 @@ class TrainConfig:
     body_lr: float = 5e-4  # the pretrained layers only need a gentle nudge
     weight_decay: float = 1e-4
     seed: int = 0
+    split_seed: int = 0
     device: str = "auto"
     pretrained: bool = True
 
@@ -129,22 +130,30 @@ def _split_sizes(tiles: TileSet, seed: int) -> dict[str, dict[str, int]]:
 def train(config: TrainConfig, data_dir: Path, *, log=print) -> TrainResult:
     if config.task not in DATASETS:
         raise ValueError(f"unknown task {config.task!r}; choose from {sorted(DATASETS)}")
+    if config.epochs < 1:
+        raise ValueError(f"epochs must be at least 1, got {config.epochs}")
+    if config.batch_size < 2:
+        raise ValueError(
+            f"batch_size must be at least 2 (required by BatchNorm), got {config.batch_size}"
+        )
     torch.manual_seed(config.seed)
     rng = torch.Generator().manual_seed(config.seed)
     device = pick_device(config.device)
 
     tiles = load_tiles(config.task, data_dir)
-    sizes = _split_sizes(tiles, config.seed)
+    sizes = _split_sizes(tiles, config.split_seed)
     for split, s in sizes.items():
         log(
             f"{split:>5}: {s['tiles']:>6} tiles, {s['positives']:>5} positive, {s['scenes']} scenes"
         )
 
-    train_x, train_y, _ = _split_tensors(tiles, "train", config.seed, device)
-    val_x, val_y, val_labels = _split_tensors(tiles, "val", config.seed, device)
-    test_x, _, test_labels = _split_tensors(tiles, "test", config.seed, device)
+    train_x, train_y, _ = _split_tensors(tiles, "train", config.split_seed, device)
+    val_x, val_y, val_labels = _split_tensors(tiles, "val", config.split_seed, device)
+    test_x, _, test_labels = _split_tensors(tiles, "test", config.split_seed, device)
     if min(len(train_x), len(val_x), len(test_x)) == 0:
         raise ValueError("a split is empty; the dataset is too small to split by scene")
+    if len(train_x) < 2:
+        raise ValueError("train split needs at least 2 tiles for BatchNorm")
 
     model = TileClassifier(config.arch, config.resolved_input_size(), config.pretrained).to(device)
     optimizer = torch.optim.AdamW(
@@ -154,7 +163,9 @@ def train(config: TrainConfig, data_dir: Path, *, log=print) -> TrainResult:
         ],
         weight_decay=config.weight_decay,
     )
-    steps_per_epoch = max(1, len(train_x) // config.batch_size)
+    # Keep trailing partial batches of size >= 2; only drop a lone leftover of 1 (BatchNorm).
+    full_batches, remainder = divmod(len(train_x), config.batch_size)
+    steps_per_epoch = full_batches + (1 if remainder >= 2 else 0)
     scheduler = torch.optim.lr_scheduler.OneCycleLR(
         optimizer,
         max_lr=[config.head_lr, config.body_lr],
@@ -163,14 +174,13 @@ def train(config: TrainConfig, data_dir: Path, *, log=print) -> TrainResult:
     )
 
     log(f"training {config.arch} for {config.task} on {device} ({config.epochs} epochs)")
-    best_key, best_state, history = (-1.0, 0.0), None, []
+    best_key, best_state, history = (-1.0, float("-inf")), None, []
     for epoch in range(1, config.epochs + 1):
         started = time.perf_counter()
         model.train()
         order = torch.randperm(len(train_x), generator=rng).to(device)
         running = 0.0
         for step in range(steps_per_epoch):
-            # Only full batches: batch norm misbehaves on a leftover batch of one.
             idx = order[step * config.batch_size : (step + 1) * config.batch_size]
             x = augment(to_model_input(train_x[idx]), rng)
             loss = F.binary_cross_entropy_with_logits(model(x), train_y[idx])
@@ -194,9 +204,9 @@ def train(config: TrainConfig, data_dir: Path, *, log=print) -> TrainResult:
         marker = ""
         # Highest validation AP wins; AP often saturates, so ties go to the lower loss.
         key = (val_ap, -val_loss)
-        if key > best_key:
+        if math.isfinite(val_loss) and key > best_key:
             best_key = key
-            best_state = copy.deepcopy({k: v.cpu() for k, v in model.state_dict().items()})
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             marker = "  *"
         log(
             f"epoch {epoch:>2}/{config.epochs}  train loss {record['train_loss']:.4f}  "
@@ -204,7 +214,8 @@ def train(config: TrainConfig, data_dir: Path, *, log=print) -> TrainResult:
         )
 
     # Report on the epoch that did best on validation, not simply the last one.
-    assert best_state is not None
+    if best_state is None:
+        raise RuntimeError("training diverged (non-finite validation loss in every epoch)")
     model.load_state_dict(best_state)
     val_scores, _ = predict(model, val_x)
     test_scores, _ = predict(model, test_x)
@@ -250,7 +261,10 @@ def load_checkpoint(models_dir: Path, task: str) -> tuple[TileClassifier, dict]:
     if not path.exists():
         raise FileNotFoundError(f"{path} does not exist; run `gt-train train {task}` first")
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    config = TrainConfig(**checkpoint["config"])
+    raw_cfg = dict(checkpoint["config"])
+    # Older checkpoints used `seed` for both training RNG and dataset splitting.
+    raw_cfg.setdefault("split_seed", raw_cfg.get("seed", 0))
+    config = TrainConfig(**raw_cfg)
     model = TileClassifier(config.arch, config.resolved_input_size(), pretrained=False)
     model.load_state_dict(checkpoint["state_dict"])
     model.eval()

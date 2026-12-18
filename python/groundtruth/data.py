@@ -12,6 +12,7 @@ between splits and inflate the reported metrics.
 from __future__ import annotations
 
 import hashlib
+import math
 import shutil
 import urllib.request
 import zipfile
@@ -23,6 +24,7 @@ from PIL import Image
 
 SPLITS = ("train", "val", "test")
 _DOWNLOAD_URL = "https://www.kaggle.com/api/v1/datasets/download/{slug}"
+_DOWNLOAD_TIMEOUT_S = 60
 
 
 @dataclass(frozen=True)
@@ -67,17 +69,22 @@ class TileInfo:
 
 def parse_tile_name(name: str) -> TileInfo:
     """Parse ``1__20160714_165520_0c59__-118.4316_33.9376.png`` into its parts."""
-    stem = name.removesuffix(".png")
+    stem = name[:-4] if name.lower().endswith(".png") else name
     parts = stem.split("__")
     if len(parts) != 3:
         raise ValueError(f"unexpected tile name: {name!r}")
     label_text, scene_id, coords = parts
     if label_text not in ("0", "1"):
         raise ValueError(f"unexpected label {label_text!r} in tile name: {name!r}")
+    if not scene_id:
+        raise ValueError(f"empty scene id in tile name: {name!r}")
     lon_text, sep, lat_text = coords.partition("_")
     if not sep:
         raise ValueError(f"unexpected coordinates in tile name: {name!r}")
-    return TileInfo(int(label_text), scene_id, float(lon_text), float(lat_text))
+    lon, lat = float(lon_text), float(lat_text)
+    if not (math.isfinite(lon) and math.isfinite(lat)):
+        raise ValueError(f"non-finite coordinates in tile name: {name!r}")
+    return TileInfo(int(label_text), scene_id, lon, lat)
 
 
 def split_for_scene(scene_id: str, seed: int = 0) -> str:
@@ -135,11 +142,26 @@ def download(task: str, data_dir: Path, *, force: bool = False) -> Path:
         url = _DOWNLOAD_URL.format(slug=spec.kaggle_slug)
         request = urllib.request.Request(url, headers={"User-Agent": "groundtruth"})
         partial = archive.with_suffix(".part")
-        with urllib.request.urlopen(request) as response, partial.open("wb") as fh:
-            shutil.copyfileobj(response, fh, length=1 << 20)
-        partial.replace(archive)
+        try:
+            with (
+                urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT_S) as response,
+                partial.open("wb") as fh,
+            ):
+                shutil.copyfileobj(response, fh, length=1 << 20)
+            partial.replace(archive)
+        except Exception:
+            partial.unlink(missing_ok=True)
+            raise
 
-    _extract(archive, spec, tiles_dir, scenes_dir)
+    if force:
+        shutil.rmtree(tiles_dir, ignore_errors=True)
+        shutil.rmtree(scenes_dir, ignore_errors=True)
+
+    try:
+        _extract(archive, spec, tiles_dir, scenes_dir)
+    except zipfile.BadZipFile:
+        archive.unlink(missing_ok=True)
+        raise
     (out / "tiles.npz").unlink(missing_ok=True)  # cache is stale after a fresh extract
     archive.unlink()
     return out
@@ -156,7 +178,7 @@ def _extract(archive: Path, spec: DatasetSpec, tiles_dir: Path, scenes_dir: Path
     with zipfile.ZipFile(archive) as zf:
         for member in zf.infolist():
             path = PurePosixPath(member.filename)
-            if member.is_dir() or path.suffix.lower() != ".png":
+            if member.is_dir() or not path.parts or path.suffix.lower() != ".png":
                 continue
             if path.parts[0] == spec.archive_dir:
                 target = tiles_dir / path.name
@@ -174,13 +196,16 @@ def load_tiles(task: str, data_dir: Path) -> TileSet:
     out = dataset_dir(data_dir, task)
     tiles_dir = out / "tiles"
     cache = out / "tiles.npz"
-    if cache.exists():
+    cache_fresh = cache.exists() and (
+        not tiles_dir.is_dir() or tiles_dir.stat().st_mtime_ns <= cache.stat().st_mtime_ns
+    )
+    if cache_fresh:
         with np.load(cache) as z:
             return TileSet(spec, z["images"], z["labels"], z["scene_ids"])
 
     if not tiles_dir.is_dir():
         raise FileNotFoundError(f"{tiles_dir} does not exist; run `gt-train download {task}` first")
-    paths = sorted(tiles_dir.glob("*.png"))
+    paths = sorted(p for p in tiles_dir.iterdir() if p.is_file() and p.suffix.lower() == ".png")
     if not paths:
         raise FileNotFoundError(f"no tiles found in {tiles_dir}")
 
@@ -198,5 +223,12 @@ def load_tiles(task: str, data_dir: Path) -> TileSet:
         scene_ids.append(info.scene_id)
 
     tiles = TileSet(spec, images, labels, np.array(scene_ids))
-    np.savez(cache, images=tiles.images, labels=tiles.labels, scene_ids=tiles.scene_ids)
+    tmp_cache = cache.with_suffix(".part")
+    try:
+        with tmp_cache.open("wb") as fh:
+            np.savez(fh, images=tiles.images, labels=tiles.labels, scene_ids=tiles.scene_ids)
+        tmp_cache.replace(cache)
+    except Exception:
+        tmp_cache.unlink(missing_ok=True)
+        raise
     return tiles

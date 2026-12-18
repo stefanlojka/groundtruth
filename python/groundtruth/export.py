@@ -27,14 +27,20 @@ OUTPUT_NAME = "prob"
 OPSET = 18
 
 
-def onnx_scores(onnx_path: Path, images_u8: np.ndarray, batch_size: int = 512) -> np.ndarray:
-    """Run ``(N, H, W, 3)`` uint8 tiles through an exported model with ONNX Runtime."""
-    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+def _session_scores(
+    session: ort.InferenceSession, images_u8: np.ndarray, batch_size: int = 512
+) -> np.ndarray:
     out = []
     for i in range(0, len(images_u8), batch_size):
         batch = images_u8[i : i + batch_size].transpose(0, 3, 1, 2).astype(np.float32) / 255.0
         out.append(session.run([OUTPUT_NAME], {INPUT_NAME: batch})[0])
     return np.concatenate(out) if out else np.empty(0, dtype=np.float32)
+
+
+def onnx_scores(onnx_path: Path, images_u8: np.ndarray, batch_size: int = 512) -> np.ndarray:
+    """Run ``(N, H, W, 3)`` uint8 tiles through an exported model with ONNX Runtime."""
+    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    return _session_scores(session, images_u8, batch_size)
 
 
 def export_onnx(model: torch.nn.Module, tile_size: int, onnx_path: Path) -> None:
@@ -59,46 +65,61 @@ def export(task: str, data_dir: Path, models_dir: Path, *, log=print) -> tuple[P
     spec = DATASETS[task]
     classifier, checkpoint = load_checkpoint(models_dir, task)
     config = checkpoint["config"]
-    seed = config["seed"]
+    split_seed = config.get("split_seed", config["seed"])
     threshold = float(checkpoint["threshold"])
     model = ProbabilityModel(classifier).eval()
 
     onnx_path = models_dir / f"{task}.onnx"
-    export_onnx(model, spec.tile_size, onnx_path)
-
-    # Check the export against PyTorch on real tiles, at more than one batch size.
-    tiles = load_tiles(task, data_dir)
-    test_images, test_labels = tiles.subset("test", seed)
-    worst = 0.0
-    for batch in (test_images[:1], test_images[:33]):
-        with torch.no_grad():
-            expected = model(to_model_input(torch.from_numpy(batch))).numpy()
-        worst = max(worst, float(np.abs(onnx_scores(onnx_path, batch) - expected).max()))
-    if worst > 1e-4:
-        raise RuntimeError(f"ONNX output differs from PyTorch by {worst:.2e}")
-    log(f"ONNX matches PyTorch (largest difference {worst:.1e})")
-
-    test_metrics = M.evaluate(test_labels, onnx_scores(onnx_path, test_images), threshold)
-    sidecar = {
-        "schema_version": SCHEMA_VERSION,
-        "task": task,
-        "positive_label": spec.positive_label,
-        "negative_label": spec.negative_label,
-        "tile_size": spec.tile_size,
-        "threshold": threshold,
-        "input": {"name": INPUT_NAME, "layout": "NCHW", "channels": "RGB", "range": [0.0, 1.0]},
-        "output": {"name": OUTPUT_NAME, "meaning": f"probability of {spec.positive_label}"},
-        "arch": config["arch"],
-        "backbone_input_size": config["input_size"] or classifier.input_size,
-        "dataset": {
-            "source": f"https://www.kaggle.com/datasets/{spec.kaggle_slug}",
-            "license": "CC BY-SA 4.0",
-            "split_seed": seed,
-            "splits": checkpoint["split_sizes"],
-        },
-        "test_metrics": test_metrics.to_dict(),
-        "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
-    }
     sidecar_path = models_dir / f"{task}.json"
-    sidecar_path.write_text(json.dumps(sidecar, indent=2) + "\n")
+    tmp_onnx = onnx_path.with_name(f"{onnx_path.name}.part")
+    tmp_sidecar = sidecar_path.with_name(f"{sidecar_path.name}.part")
+
+    try:
+        export_onnx(model, spec.tile_size, tmp_onnx)
+
+        # Check the export against PyTorch on real tiles, at more than one batch size.
+        tiles = load_tiles(task, data_dir)
+        test_images, test_labels = tiles.subset("test", split_seed)
+        if len(test_images) == 0:
+            raise ValueError("test split is empty; cannot verify exported ONNX model")
+
+        session = ort.InferenceSession(str(tmp_onnx), providers=["CPUExecutionProvider"])
+        worst = 0.0
+        for batch in (test_images[:1], test_images[:33]):
+            with torch.no_grad():
+                expected = model(to_model_input(torch.from_numpy(batch))).numpy()
+            worst = max(worst, float(np.abs(_session_scores(session, batch) - expected).max()))
+        if worst > 1e-4:
+            raise RuntimeError(f"ONNX output differs from PyTorch by {worst:.2e}")
+        log(f"ONNX matches PyTorch (largest difference {worst:.1e})")
+
+        test_metrics = M.evaluate(test_labels, _session_scores(session, test_images), threshold)
+        sidecar = {
+            "schema_version": SCHEMA_VERSION,
+            "task": task,
+            "positive_label": spec.positive_label,
+            "negative_label": spec.negative_label,
+            "tile_size": spec.tile_size,
+            "threshold": threshold,
+            "input": {"name": INPUT_NAME, "layout": "NCHW", "channels": "RGB", "range": [0.0, 1.0]},
+            "output": {"name": OUTPUT_NAME, "meaning": f"probability of {spec.positive_label}"},
+            "arch": config["arch"],
+            "backbone_input_size": classifier.input_size,
+            "dataset": {
+                "source": f"https://www.kaggle.com/datasets/{spec.kaggle_slug}",
+                "license": "CC BY-SA 4.0",
+                "split_seed": split_seed,
+                "splits": checkpoint["split_sizes"],
+            },
+            "test_metrics": test_metrics.to_dict(),
+            "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        tmp_sidecar.write_text(json.dumps(sidecar, indent=2) + "\n")
+        tmp_onnx.replace(onnx_path)
+        tmp_sidecar.replace(sidecar_path)
+    except Exception:
+        tmp_onnx.unlink(missing_ok=True)
+        tmp_sidecar.unlink(missing_ok=True)
+        raise
+
     return onnx_path, sidecar_path

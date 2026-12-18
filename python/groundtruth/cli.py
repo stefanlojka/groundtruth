@@ -52,6 +52,7 @@ def cmd_train(args: argparse.Namespace) -> None:
             body_lr=args.body_lr,
             weight_decay=args.weight_decay,
             seed=args.seed,
+            split_seed=args.split_seed,
             device=args.device,
             pretrained=not args.from_scratch,
         )
@@ -67,16 +68,23 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 
     from . import metrics as M
     from .data import load_tiles
-    from .train import load_checkpoint, predict
+    from .train import load_checkpoint, pick_device, predict
 
+    if args.threshold is not None and not (0.0 <= args.threshold <= 1.0):
+        raise SystemExit(f"error: --threshold must be between 0 and 1, got {args.threshold}")
+
+    device = pick_device(args.device)
     for task in _tasks(args.task):
         model, checkpoint = load_checkpoint(args.models_dir, task)
+        model = model.to(device)
         tiles = load_tiles(task, args.data_dir)
+        cfg = checkpoint["config"]
+        split_seed = cfg.get("split_seed", cfg["seed"])
         threshold = checkpoint["threshold"] if args.threshold is None else args.threshold
-        print(f"{task}: {checkpoint['config']['arch']}")
+        print(f"{task}: {cfg['arch']}")
         for split in ("val", "test"):
-            images, labels = tiles.subset(split, checkpoint["config"]["seed"])
-            scores, _ = predict(model, torch.from_numpy(images))
+            images, labels = tiles.subset(split, split_seed)
+            scores, _ = predict(model, torch.from_numpy(images).to(device))
             print(format_metrics(split, M.evaluate(labels, scores, threshold)))
 
 
@@ -92,17 +100,27 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gt-train", description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("data"), help="default: data")
     parser.add_argument("--models-dir", type=Path, default=Path("models"), help="default: models")
+
+    # Also accept --data-dir / --models-dir after the subcommand name.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--data-dir", type=Path, default=argparse.SUPPRESS, help="default: data")
+    common.add_argument(
+        "--models-dir", type=Path, default=argparse.SUPPRESS, help="default: models"
+    )
+
     sub = parser.add_subparsers(dest="command", required=True)
 
     def task_argument(p: argparse.ArgumentParser) -> None:
         p.add_argument("task", choices=[*TASKS, "all"], help="which dataset/model")
 
-    p = sub.add_parser("download", help="fetch and unpack a dataset")
+    p = sub.add_parser("download", parents=[common], help="fetch and unpack a dataset")
     task_argument(p)
     p.add_argument("--force", action="store_true", help="download again even if present")
     p.set_defaults(func=cmd_download)
 
-    p = sub.add_parser("train", help="fine-tune a classifier and save a checkpoint")
+    p = sub.add_parser(
+        "train", parents=[common], help="fine-tune a classifier and save a checkpoint"
+    )
     task_argument(p)
     p.add_argument("--arch", choices=ARCHITECTURES, default="resnet18")
     p.add_argument("--input-size", type=int, help="side length the backbone sees")
@@ -111,17 +129,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--head-lr", type=float, default=2e-3)
     p.add_argument("--body-lr", type=float, default=5e-4)
     p.add_argument("--weight-decay", type=float, default=1e-4)
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--seed", type=int, default=0, help="training RNG seed")
+    p.add_argument("--split-seed", type=int, default=0, help="scene split seed")
     p.add_argument("--device", default="auto", help="auto, mps, cuda or cpu")
     p.add_argument("--from-scratch", action="store_true", help="skip the ImageNet weights")
     p.set_defaults(func=cmd_train)
 
-    p = sub.add_parser("evaluate", help="report metrics for a saved checkpoint")
+    p = sub.add_parser("evaluate", parents=[common], help="report metrics for a saved checkpoint")
     task_argument(p)
     p.add_argument("--threshold", type=float, help="override the saved decision threshold")
+    p.add_argument("--device", default="auto", help="auto, mps, cuda or cpu")
     p.set_defaults(func=cmd_evaluate)
 
-    p = sub.add_parser("export", help="write the ONNX model and its JSON sidecar")
+    p = sub.add_parser("export", parents=[common], help="write the ONNX model and its JSON sidecar")
     task_argument(p)
     p.set_defaults(func=cmd_export)
     return parser

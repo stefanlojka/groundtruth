@@ -151,3 +151,36 @@ fn load_fails_when_tensor_names_do_not_match() {
         .expect("must fail");
     assert!(matches!(error, Error::InvalidModel(_)));
 }
+
+#[test]
+fn load_fails_when_tile_size_mismatches_onnx_shape() {
+    let mut meta = ModelMeta::load(&fixture("brightness.json")).unwrap();
+    meta.tile_size = TILE * 2;
+    let error = Classifier::with_meta(fixture("brightness.onnx"), meta, Device::Cpu)
+        .err()
+        .expect("must fail");
+    assert!(matches!(error, Error::InvalidModel(_)));
+}
+
+#[test]
+fn classify_supports_custom_threshold_and_chunked_batches() {
+    let red = RgbImage::from_pixel(TILE, TILE, Rgb([255, 0, 0])); // mean brightness 1/3
+    let mut c = classifier();
+    assert!(!c.classify(&red).unwrap().positive);
+    assert!(c.classify_with_threshold(&red, 0.3).unwrap().positive);
+    assert!(matches!(c.classify_with_threshold(&red, 1.5), Err(Error::InvalidOptions(_))));
+
+    // Exceeds internal batch chunk size (256).
+    let many: Vec<RgbImage> = (0..300)
+        .map(|i| {
+            if i % 2 == 0 {
+                RgbImage::from_pixel(TILE, TILE, WHITE)
+            } else {
+                RgbImage::new(TILE, TILE)
+            }
+        })
+        .collect();
+    let preds = c.classify_batch(&many).unwrap();
+    assert_eq!(preds.len(), 300);
+    assert!(preds.iter().enumerate().all(|(i, p)| p.positive == (i % 2 == 0)));
+}

@@ -8,12 +8,15 @@ use image::imageops::FilterType;
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::AutoDevicePolicy;
-use ort::value::TensorRef;
+use ort::value::{Outlet, TensorElementType, TensorRef, ValueType};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::meta::ModelMeta;
 use crate::scan::{Detection, Window, non_max_suppression, sliding_windows};
+
+/// Default batch size used internally when classifying large slices of tiles.
+const DEFAULT_BATCH_SIZE: usize = 256;
 
 /// The verdict for one tile.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -96,20 +99,18 @@ impl Classifier {
             .map_err(ort::Error::from)?;
         let session = builder.commit_from_file(model_path)?;
 
-        let has =
-            |outlets: &[ort::value::Outlet], name: &str| outlets.iter().any(|o| o.name() == name);
-        if !has(session.inputs(), &meta.input.name) {
-            return Err(Error::InvalidModel(format!(
-                "the model has no input named {:?}",
-                meta.input.name
-            )));
-        }
-        if !has(session.outputs(), &meta.output.name) {
-            return Err(Error::InvalidModel(format!(
-                "the model has no output named {:?}",
-                meta.output.name
-            )));
-        }
+        let input =
+            session.inputs().iter().find(|o| o.name() == meta.input.name).ok_or_else(|| {
+                Error::InvalidModel(format!("the model has no input named {:?}", meta.input.name))
+            })?;
+        validate_input_outlet(input, meta.tile_size)?;
+
+        let output =
+            session.outputs().iter().find(|o| o.name() == meta.output.name).ok_or_else(|| {
+                Error::InvalidModel(format!("the model has no output named {:?}", meta.output.name))
+            })?;
+        validate_output_outlet(output)?;
+
         Ok(Self { session, meta })
     }
 
@@ -118,30 +119,63 @@ impl Classifier {
         &self.meta
     }
 
-    /// Classify one tile. See [`Classifier::classify_batch`].
+    /// Classify one tile using the model's default threshold. See [`Classifier::classify_batch`].
     pub fn classify(&mut self, tile: &RgbImage) -> Result<Prediction> {
-        Ok(self.classify_batch(std::slice::from_ref(tile))?.remove(0))
+        self.classify_with_threshold(tile, self.meta.threshold)
     }
 
-    /// Classify tiles, one prediction per tile in the same order.
+    /// Classify one tile using an explicit decision threshold in `0..=1`.
+    pub fn classify_with_threshold(
+        &mut self,
+        tile: &RgbImage,
+        threshold: f32,
+    ) -> Result<Prediction> {
+        Ok(self.classify_batch_with_threshold(std::slice::from_ref(tile), threshold)?.remove(0))
+    }
+
+    /// Classify tiles using the model's default threshold, one prediction per tile in order.
     ///
     /// A tile whose size differs from the model's tile size is resized first. That keeps
     /// the call convenient, but the model was trained at one ground resolution, so tiles
     /// cut at a different scale will be classified less reliably.
     pub fn classify_batch(&mut self, tiles: &[RgbImage]) -> Result<Vec<Prediction>> {
-        let size = self.meta.tile_size;
-        let per_tile = tile_len(size);
-        let mut buffer = vec![0.0_f32; tiles.len() * per_tile];
-        for (tile, out) in tiles.iter().zip(buffer.chunks_exact_mut(per_tile)) {
-            if tile.dimensions() == (size, size) {
-                fill_chw(tile, Window { x: 0, y: 0, size }, out);
-            } else {
-                let resized = image::imageops::resize(tile, size, size, FilterType::Triangle);
-                fill_chw(&resized, Window { x: 0, y: 0, size }, out);
-            }
+        self.classify_batch_with_threshold(tiles, self.meta.threshold)
+    }
+
+    /// Like [`Classifier::classify_batch`], with an explicit decision threshold in `0..=1`.
+    pub fn classify_batch_with_threshold(
+        &mut self,
+        tiles: &[RgbImage],
+        threshold: f32,
+    ) -> Result<Vec<Prediction>> {
+        if !(0.0..=1.0).contains(&threshold) {
+            return Err(Error::InvalidOptions(format!("threshold {threshold} is outside 0..=1")));
         }
-        let scores = self.run(&buffer, tiles.len())?;
-        Ok(scores.into_iter().map(|score| self.prediction(score, self.meta.threshold)).collect())
+        if tiles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let size = self.meta.tile_size;
+        let per_tile = tile_len(size)?;
+        let chunk_len = tiles.len().min(DEFAULT_BATCH_SIZE);
+        let buf_len = chunk_len
+            .checked_mul(per_tile)
+            .ok_or_else(|| Error::InvalidOptions("batch buffer size overflow".into()))?;
+        let mut buffer = vec![0.0_f32; buf_len];
+        let mut predictions = Vec::with_capacity(tiles.len());
+        for chunk in tiles.chunks(DEFAULT_BATCH_SIZE) {
+            let used = &mut buffer[..chunk.len() * per_tile];
+            for (tile, out) in chunk.iter().zip(used.chunks_exact_mut(per_tile)) {
+                if tile.dimensions() == (size, size) {
+                    fill_chw(tile, Window { x: 0, y: 0, size }, out);
+                } else {
+                    let resized = image::imageops::resize(tile, size, size, FilterType::Triangle);
+                    fill_chw(&resized, Window { x: 0, y: 0, size }, out);
+                }
+            }
+            let scores = self.run(used, chunk.len())?;
+            predictions.extend(scores.into_iter().map(|score| self.prediction(score, threshold)));
+        }
+        Ok(predictions)
     }
 
     /// Slide the model's tile over a scene and report where the object was found.
@@ -173,9 +207,14 @@ impl Classifier {
             return Err(Error::SceneTooSmall { width, height, tile_size: size });
         }
 
-        let per_tile = tile_len(size);
+        let per_tile = tile_len(size)?;
         let windows = sliding_windows(width, height, size, stride);
-        let mut buffer = vec![0.0_f32; options.batch_size.min(windows.len()) * per_tile];
+        let buf_len = options
+            .batch_size
+            .min(windows.len())
+            .checked_mul(per_tile)
+            .ok_or_else(|| Error::InvalidOptions("batch size is too large".into()))?;
+        let mut buffer = vec![0.0_f32; buf_len];
         let mut candidates = Vec::new();
         for batch in windows.chunks(options.batch_size) {
             let used = &mut buffer[..batch.len() * per_tile];
@@ -212,7 +251,13 @@ impl Classifier {
         let size = self.meta.tile_size as usize;
         let input = TensorRef::from_array_view(([count, 3, size, size], data))?;
         let outputs = self.session.run(ort::inputs![self.meta.input.name.as_str() => input])?;
-        let (_, scores) = outputs[self.meta.output.name.as_str()].try_extract_tensor::<f32>()?;
+        let output = outputs.get(self.meta.output.name.as_str()).ok_or_else(|| {
+            Error::InvalidModel(format!(
+                "model run did not return output {:?}",
+                self.meta.output.name
+            ))
+        })?;
+        let (_, scores) = output.try_extract_tensor::<f32>()?;
         if scores.len() != count {
             return Err(Error::InvalidModel(format!(
                 "expected {count} scores from the model, got {}",
@@ -223,7 +268,64 @@ impl Classifier {
     }
 }
 
+fn validate_input_outlet(outlet: &Outlet, tile_size: u32) -> Result<()> {
+    let ValueType::Tensor { ty, shape, .. } = outlet.dtype() else {
+        return Err(Error::InvalidModel(format!(
+            "input {:?} must be a tensor, got {}",
+            outlet.name(),
+            outlet.dtype()
+        )));
+    };
+    if *ty != TensorElementType::Float32 {
+        return Err(Error::InvalidModel(format!(
+            "input {:?} must have element type f32, got {ty}",
+            outlet.name()
+        )));
+    }
+    let expected = i64::from(tile_size);
+    let dims: &[i64] = shape;
+    let valid = dims.len() == 4
+        && (dims[0] == -1 || dims[0] >= 1)
+        && (dims[1] == -1 || dims[1] == 3)
+        && (dims[2] == -1 || dims[2] == expected)
+        && (dims[3] == -1 || dims[3] == expected);
+    if !valid {
+        return Err(Error::InvalidModel(format!(
+            "input {:?} has shape {dims:?}, expected [batch, 3, {tile_size}, {tile_size}]",
+            outlet.name()
+        )));
+    }
+    Ok(())
+}
+
+fn validate_output_outlet(outlet: &Outlet) -> Result<()> {
+    let ValueType::Tensor { ty, shape, .. } = outlet.dtype() else {
+        return Err(Error::InvalidModel(format!(
+            "output {:?} must be a tensor, got {}",
+            outlet.name(),
+            outlet.dtype()
+        )));
+    };
+    if *ty != TensorElementType::Float32 {
+        return Err(Error::InvalidModel(format!(
+            "output {:?} must have element type f32, got {ty}",
+            outlet.name()
+        )));
+    }
+    let dims: &[i64] = shape;
+    if dims.len() != 1 || !(dims[0] == -1 || dims[0] >= 1) {
+        return Err(Error::InvalidModel(format!(
+            "output {:?} has shape {dims:?}, expected [batch]",
+            outlet.name()
+        )));
+    }
+    Ok(())
+}
+
 /// One ONNX Runtime environment shared by every classifier in the process.
+///
+/// ONNX Runtime environments are process-global; the first [`Classifier`] load initializes
+/// it with the name `"groundtruth"`.
 fn environment() -> Result<Environment> {
     static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
     let mut slot = ENVIRONMENT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -236,8 +338,11 @@ fn environment() -> Result<Environment> {
 }
 
 /// Number of floats one tile occupies in a tensor.
-fn tile_len(size: u32) -> usize {
-    3 * (size as usize).pow(2)
+fn tile_len(size: u32) -> Result<usize> {
+    let side = size as usize;
+    side.checked_mul(side)
+        .and_then(|plane| plane.checked_mul(3))
+        .ok_or_else(|| Error::InvalidModel(format!("tile_size {size} is too large")))
 }
 
 /// Copy one window of an image into `out` as planar RGB floats in `0..=1`.
@@ -248,16 +353,21 @@ fn fill_chw(image: &RgbImage, window: Window, out: &mut [f32]) {
     let size = window.size as usize;
     let plane = size * size;
     debug_assert_eq!(out.len(), 3 * plane);
+    let (r_plane, rest) = out.split_at_mut(plane);
+    let (g_plane, b_plane) = rest.split_at_mut(plane);
     let image_width = image.width() as usize;
     let pixels = image.as_raw();
     for row in 0..size {
         let start = ((window.y as usize + row) * image_width + window.x as usize) * 3;
         let source = &pixels[start..start + size * 3];
+        let row_offset = row * size;
+        let r_row = &mut r_plane[row_offset..row_offset + size];
+        let g_row = &mut g_plane[row_offset..row_offset + size];
+        let b_row = &mut b_plane[row_offset..row_offset + size];
         for (col, &[r, g, b]) in source.as_chunks::<3>().0.iter().enumerate() {
-            let at = row * size + col;
-            out[at] = f32::from(r) / 255.0;
-            out[plane + at] = f32::from(g) / 255.0;
-            out[2 * plane + at] = f32::from(b) / 255.0;
+            r_row[col] = f32::from(r) / 255.0;
+            g_row[col] = f32::from(g) / 255.0;
+            b_row[col] = f32::from(b) / 255.0;
         }
     }
 }
@@ -271,7 +381,7 @@ mod tests {
     fn fill_chw_separates_channels_and_respects_the_window() {
         // Each pixel encodes its own position: R = x, G = y, B = 255.
         let image = RgbImage::from_fn(4, 3, |x, y| Rgb([x as u8, y as u8, 255]));
-        let mut out = vec![0.0; tile_len(2)];
+        let mut out = vec![0.0; tile_len(2).unwrap()];
         fill_chw(&image, Window { x: 2, y: 1, size: 2 }, &mut out);
 
         let expect = |values: [u8; 4]| values.map(|v| f32::from(v) / 255.0);

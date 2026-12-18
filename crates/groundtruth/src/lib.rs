@@ -30,5 +30,5 @@ pub mod scan;
 pub use annotate::draw_detections;
 pub use classifier::{Classifier, Device, Prediction, ScanOptions};
 pub use error::{Error, Result};
-pub use meta::{ModelMeta, SCHEMA_VERSION, TensorSpec, TestMetrics};
+pub use meta::{InputSpec, ModelMeta, SCHEMA_VERSION, TensorSpec, TestMetrics};
 pub use scan::{Detection, Window};
