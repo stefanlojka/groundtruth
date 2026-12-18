@@ -16,20 +16,28 @@ from groundtruth.model import ProbabilityModel, TileClassifier
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _find_rust_binary() -> Path | None:
+def _rust_binary() -> Path:
+    """The binary to test: ``GROUNDTRUTH_BIN`` as given, else the newest local build.
+
+    Skips when there is no local build, or when it is older than the Rust sources, so a
+    stale binary never decides the result.
+    """
     if env_bin := os.environ.get("GROUNDTRUTH_BIN"):
         return Path(env_bin)
-    for profile in ("debug", "release"):
-        candidate = REPO_ROOT / "target" / profile / "groundtruth"
-        if candidate.is_file():
-            return candidate
-    return None
+    builds = [REPO_ROOT / "target" / profile / "groundtruth" for profile in ("debug", "release")]
+    builds = [b for b in builds if b.is_file()]
+    if not builds:
+        pytest.skip("Rust binary not built; run `cargo build` or set GROUNDTRUTH_BIN")
+    binary = max(builds, key=lambda b: b.stat().st_mtime_ns)
+    sources = [REPO_ROOT / "Cargo.toml", REPO_ROOT / "Cargo.lock"]
+    sources += [p for p in (REPO_ROOT / "crates").rglob("*") if p.is_file()]
+    if max(p.stat().st_mtime_ns for p in sources) > binary.stat().st_mtime_ns:
+        pytest.skip(f"{binary} is older than the Rust sources; run `cargo build`")
+    return binary
 
 
 def test_rust_cli_matches_python_onnx_scores(tmp_path):
-    binary = _find_rust_binary()
-    if binary is None:
-        pytest.skip("Rust binary not built; run `cargo build` or set GROUNDTRUTH_BIN")
+    binary = _rust_binary()
 
     torch.manual_seed(0)
     tile_size = 20
