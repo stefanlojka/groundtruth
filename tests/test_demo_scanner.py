@@ -1,6 +1,11 @@
-"""The web demo's NumPy scanner (demo/scanner.py) against the Rust runtime it ports."""
+"""The web demo's scanners against the Rust runtime.
+
+demo/scanner.py (NumPy, used to precompute window scores) is checked against the Rust CLI,
+and demo/detect.js (the browser's detection step) against demo/scanner.py.
+"""
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -8,9 +13,19 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from scanner import Detection, Model, axis_origins, draw_detections, non_max_suppression, scan
+from scanner import (
+    Detection,
+    Model,
+    axis_origins,
+    detect,
+    non_max_suppression,
+    scan,
+    score_windows,
+)
 
-FIXTURE = Path(__file__).resolve().parent.parent / "crates/groundtruth/tests/fixtures"
+TESTS = Path(__file__).resolve().parent
+FIXTURE = TESTS.parent / "crates/groundtruth/tests/fixtures"
+NODE = shutil.which("node")
 
 
 @pytest.fixture(scope="module")
@@ -69,13 +84,13 @@ def test_scan_rejects_a_scene_smaller_than_a_tile(brightness):
 
 
 @pytest.mark.parametrize("stride", [1, 3, 5])
-def test_scan_and_annotation_match_the_rust_cli(tmp_path, rust_binary, brightness, stride):
+def test_scan_matches_the_rust_cli(tmp_path, rust_binary, brightness, stride):
     scene = _scene()
-    scene_path, annotated_path = tmp_path / "scene.png", tmp_path / "annotated.png"
+    scene_path = tmp_path / "scene.png"
     Image.fromarray(scene).save(scene_path)
     proc = subprocess.run(
         [str(rust_binary), "scan", "-m", str(FIXTURE / "brightness.onnx"), str(scene_path),
-         "--stride", str(stride), "--device", "cpu", "--json", "--annotate", str(annotated_path)],
+         "--stride", str(stride), "--device", "cpu", "--json"],
         check=True, capture_output=True, text=True,
     )  # fmt: skip
     expected = json.loads(proc.stdout)["detections"]
@@ -87,5 +102,37 @@ def test_scan_and_annotation_match_the_rust_cli(tmp_path, rust_binary, brightnes
         (e["label"], e["x"], e["y"], e["size"]) for e in expected
     ]
     np.testing.assert_allclose([d.score for d in found], [e["score"] for e in expected], atol=1e-6)
-    annotated = draw_detections(scene, found, (255, 64, 64))
-    np.testing.assert_array_equal(annotated, np.asarray(Image.open(annotated_path)))
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+@pytest.mark.parametrize("stride", [1, 3, 5])
+def test_browser_detection_matches_the_python_scanner(tmp_path, brightness, stride):
+    scene = _scene()
+    xs, ys, scores = score_windows(brightness, scene, stride)
+    scores_path = tmp_path / "scores.bin"
+    scores.astype("<f4").tofile(scores_path)  # the format the web page loads
+    # Just above a real score, but equal to it once rounded to float32: the window counts
+    # only if the comparison rounds the threshold the way the Rust runtime does.
+    middle = float(np.sort(scores, axis=None)[scores.size // 2])
+    thresholds = [brightness.threshold, 0.3, 0.71, middle + 1e-9]
+    runs = [{"threshold": t, "iou": i} for t in thresholds for i in (0.0, 0.2, 0.5)]
+    case = {"scores_path": str(scores_path), "width": scene.shape[1], "height": scene.shape[0],
+            "size": brightness.tile_size, "stride": stride, "label": brightness.label,
+            "runs": runs}  # fmt: skip
+    case_path = tmp_path / "case.json"
+    case_path.write_text(json.dumps(case))
+
+    proc = subprocess.run(
+        [NODE, str(TESTS / "js" / "detect_cli.mjs"), str(case_path)],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    result = json.loads(proc.stdout)
+
+    assert (result["xs"], result["ys"]) == (xs, ys)
+    for run, got in zip(runs, result["detections"], strict=True):
+        expected = detect(xs, ys, scores, brightness.tile_size, brightness.label,
+                          run["threshold"], run["iou"])  # fmt: skip
+        assert [(d["label"], d["x"], d["y"], d["size"], d["score"]) for d in got] == [
+            (d.label, d.x, d.y, d.size, d.score) for d in expected
+        ], run
+    assert any(result["detections"]), "the cases should produce detections to compare"

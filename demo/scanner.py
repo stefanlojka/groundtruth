@@ -1,9 +1,10 @@
 """Scene scanning with an exported groundtruth model, using only NumPy and ONNX Runtime.
 
 A Python port of the Rust runtime's ``scan`` (``crates/groundtruth/src/scan.rs`` and
-``Classifier::scan``), for the web demo: windows are placed, scored and merged the same way,
-so the demo reports the same detections as ``groundtruth scan --device cpu``.
-``tests/test_demo_scanner.py`` checks this against the Rust CLI.
+``Classifier::scan``): windows are placed, scored and merged the same way, so it reports the
+same detections as ``groundtruth scan --device cpu``. The web demo's build uses it to
+precompute window scores, and its tests use it as the reference for ``demo/detect.js``.
+``tests/test_demo_scanner.py`` checks it against the Rust CLI.
 """
 
 from __future__ import annotations
@@ -90,55 +91,68 @@ def non_max_suppression(detections: list[Detection], iou_threshold: float) -> li
     return kept
 
 
+def score_windows(
+    model: Model, scene: np.ndarray, stride: int | None = None, batch_size: int = 256
+) -> tuple[list[int], list[int], np.ndarray]:
+    """Score every window of an ``(H, W, 3)`` uint8 scene.
+
+    Returns the window origins along x and y, and a float32 ``(len(ys), len(xs))`` array of
+    scores. The default stride is a quarter tile, as in the Rust CLI.
+    """
+    size = model.tile_size
+    stride = stride if stride is not None else max(size // 4, 1)
+    if scene.ndim != 3 or scene.shape[2] != 3 or scene.dtype != np.uint8:
+        raise ValueError("scene must be an (H, W, 3) uint8 RGB array")
+    height, width = scene.shape[:2]
+    if width < size or height < size:
+        raise ValueError(f"the scene is {width}x{height}; it must be at least {size}x{size}")
+    xs = axis_origins(width, size, stride)
+    ys = axis_origins(height, size, stride)
+    windows = [(x, y) for y in ys for x in xs]  # row by row, like the Rust runtime
+    scores = np.empty(len(windows), dtype=np.float32)
+    for start in range(0, len(windows), batch_size):
+        batch = windows[start : start + batch_size]
+        tiles = np.stack([scene[y : y + size, x : x + size] for x, y in batch])
+        scores[start : start + len(batch)] = model.scores(tiles)
+    return xs, ys, scores.reshape(len(ys), len(xs))
+
+
+def detect(
+    xs: list[int],
+    ys: list[int],
+    scores: np.ndarray,
+    size: int,
+    label: str,
+    threshold: float,
+    iou_threshold: float = 0.2,
+) -> list[Detection]:
+    """Keep the windows scoring at least ``threshold`` and merge overlapping ones."""
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"threshold {threshold} is outside 0..=1")
+    if not 0.0 <= iou_threshold <= 1.0:
+        raise ValueError(f"IoU threshold {iou_threshold} is outside 0..=1")
+    rows, cols = np.nonzero(scores >= np.float32(threshold))  # row-major: scan order
+    candidates = [
+        Detection(label, xs[c], ys[r], size, float(scores[r, c]))
+        for r, c in zip(rows, cols, strict=True)
+    ]
+    return non_max_suppression(candidates, iou_threshold)
+
+
 def scan(
     model: Model,
     scene: np.ndarray,
     stride: int | None = None,
     threshold: float | None = None,
     iou_threshold: float = 0.2,
-    batch_size: int = 256,
 ) -> list[Detection]:
     """Slide the model's tile over an ``(H, W, 3)`` uint8 scene and return merged detections.
 
     Defaults match the Rust CLI: a stride of a quarter tile, the threshold stored with the
     model, and an IoU of 0.2 for merging.
     """
-    size = model.tile_size
-    stride = stride if stride is not None else max(size // 4, 1)
     threshold = threshold if threshold is not None else model.threshold
-    if not 0.0 <= threshold <= 1.0:
+    if not 0.0 <= threshold <= 1.0:  # checked before the slow part
         raise ValueError(f"threshold {threshold} is outside 0..=1")
-    if not 0.0 <= iou_threshold <= 1.0:
-        raise ValueError(f"IoU threshold {iou_threshold} is outside 0..=1")
-    if scene.ndim != 3 or scene.shape[2] != 3 or scene.dtype != np.uint8:
-        raise ValueError("scene must be an (H, W, 3) uint8 RGB array")
-    height, width = scene.shape[:2]
-    if width < size or height < size:
-        raise ValueError(f"the scene is {width}x{height}; it must be at least {size}x{size}")
-
-    xs = axis_origins(width, size, stride)
-    ys = axis_origins(height, size, stride)
-    windows = [(x, y) for y in ys for x in xs]  # row by row, like the Rust runtime
-    candidates = []
-    for start in range(0, len(windows), batch_size):
-        batch = windows[start : start + batch_size]
-        tiles = np.stack([scene[y : y + size, x : x + size] for x, y in batch])
-        for (x, y), score in zip(batch, model.scores(tiles), strict=True):
-            if score >= np.float32(threshold):
-                candidates.append(Detection(model.label, x, y, size, float(score)))
-    return non_max_suppression(candidates, iou_threshold)
-
-
-def draw_detections(
-    scene: np.ndarray, detections: list[Detection], color: tuple[int, int, int], thickness: int = 2
-) -> np.ndarray:
-    """Return a copy of ``scene`` with a square frame drawn around each detection."""
-    out = scene.copy()
-    for d in detections:
-        t = min(thickness, (d.size + 1) // 2)
-        box = out[d.y : d.y + d.size, d.x : d.x + d.size]
-        box[:t] = color
-        box[-t:] = color
-        box[:, :t] = color
-        box[:, -t:] = color
-    return out
+    xs, ys, scores = score_windows(model, scene, stride)
+    return detect(xs, ys, scores, model.tile_size, model.label, threshold, iou_threshold)

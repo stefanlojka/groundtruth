@@ -3,24 +3,28 @@ title: groundtruth
 emoji: 🛰️
 colorFrom: blue
 colorTo: gray
-sdk: gradio
-sdk_version: 6.34.0
-python_version: "3.12"
-app_file: app.py
+sdk: static
+app_file: index.html
 license: mit
 short_description: Find planes and ships in satellite imagery
 ---
 
 # groundtruth: planes and ships in satellite imagery
 
-Upload a 3 m per pixel satellite image, or pick an example, and choose whether to look for
-planes or ships. A ResNet-18 tile classifier scores a window sliding across the image, and
-overlapping hits are merged so each object is reported once.
+Pick an example scene, or scan your own 3 m per pixel satellite image for planes or ships.
+A ResNet-18 tile classifier scores a window sliding across the image, and overlapping hits
+are merged so each object is reported once.
 
 This is the web demo of [groundtruth](https://github.com/stefanlojka/groundtruth), which
-trains the models in Python and runs them in Rust. The demo runs the same ONNX models with a
-NumPy port of the Rust scanner, which the project's tests check against the Rust command-line
-tool, so it reports the same detections.
+trains the models in Python and runs them in Rust. Everything runs in your browser:
+
+- **Examples** come with the score of every window computed in advance, so they open
+  instantly and download no model. The threshold and overlap sliders re-run detection live.
+- **Your own image** is scored with [ONNX Runtime Web](https://onnxruntime.ai) on your CPU.
+  The model (about 43 MB) downloads on the first scan and is cached by the browser.
+
+Detection follows the Rust runtime step for step; the project's tests check the page's code
+against the Python port of the scanner, and that against the Rust command-line tool.
 
 ## Models
 
@@ -37,13 +41,14 @@ Test tiles come from scenes held out of training. The small ship test set means 
 - Trained on Planet imagery of Californian airports and harbours at 3 m per pixel. Other
   resolutions, sensors or regions need retraining; resizing an image does not fix this.
 - Boxes have the fixed size of the model's tile. Ships moored along a quay are often missed.
-- This free CPU Space scans at most 3,000 windows per image. Crop large scenes, or raise the
-  stride in the options.
+- Scanning an uploaded image uses one CPU thread of your machine, at roughly 20 to 100
+  windows a second; the page scans at most 20,000 windows. Crop large images, or raise the
+  stride.
 
 ## Licence and attribution
 
 The code is released under the MIT License. PlanesNet and ShipsNet were assembled by Robert
 Hammell from Planet imagery and are licensed under
-[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The example images are crops
-of sample scenes from those datasets and are distributed under the same licence; those scenes
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The example images are sample
+scenes from those datasets and are distributed under the same licence; those scenes
 may have contributed training tiles.
