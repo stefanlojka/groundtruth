@@ -1,64 +1,37 @@
 # groundtruth
 
-Aircraft and ship detection in satellite imagery, with model training in Python and
-inference in Rust.
+groundtruth finds aircraft and ships in satellite images. It fine-tunes two ResNet-18
+classifiers in Python on public tile datasets and exports them to ONNX. A Rust library and
+command-line tool then classify single tiles, or slide a window across a whole scene and
+report where each plane or ship is and how sure the model is.
+
+**Try it:** [demo on Hugging Face](https://huggingface.co/spaces/stefanlojka/groundtruth)
+(or [full window](https://stefanlojka-groundtruth.static.hf.space)), with three scored
+example scenes, and your own images scanned in the browser; no installation or sign-in.
 
 ![Aircraft detected at San Francisco International Airport](docs/planes-scan.jpg)
 
-*Aircraft detected by `groundtruth scan` on a 3 m per pixel scene of San Francisco
+*Aircraft found by `groundtruth scan` in a 3 m per pixel scene of San Francisco
 International Airport.*
-
-## Overview
-
-groundtruth is an end-to-end machine learning pipeline in two parts:
-
-- **Training (Python, PyTorch).** Fine-tunes two ImageNet-pretrained ResNet-18 classifiers
-  on public satellite tile datasets and exports them to ONNX.
-- **Inference (Rust, ONNX Runtime).** A library and command-line tool that classify
-  individual tiles or scan full scenes with a sliding window, reporting the location and
-  confidence of each detection.
-
-The two halves share one contract: an ONNX file containing the network and its
-preprocessing, and a JSON file describing how to use it. The Rust side reproduces the
-Python scores exactly on CPU, which is verified tile by tile across both datasets.
-
-### Highlights
-
-- 99.5% test accuracy on aircraft and 100% on ships, measured on scenes the models never
-  saw during training.
-- Leak-free evaluation: data is split by source scene, not by tile.
-- Verified numerical parity: the ONNX export matches PyTorch to within 1e-6, and the Rust
-  runtime matches the Python ONNX scores exactly.
-- Optional hardware acceleration through CoreML, roughly ten times faster on Apple
-  Silicon, with the accuracy trade-off measured and documented.
-- 95 automated tests across both languages, with linting and formatting enforced in CI.
-
-### Technology
-
-| Area      | Tools                                                             |
-| --------- | ----------------------------------------------------------------- |
-| Training  | Python 3.11+, PyTorch, torchvision, ONNX, ONNX Runtime            |
-| Inference | Rust (2024 edition), `ort`, `image`, `clap`                       |
-| Tooling   | uv, ruff, pytest, rustfmt, clippy, GitHub Actions                 |
 
 ## Results
 
-Metrics are computed on the held-out test split using the exported ONNX models, the same
-files the Rust runtime loads.
+Metrics come from the held-out test split and are computed with the exported ONNX models:
+the same files the Rust runtime loads.
 
 | Model  | Test tiles (positive) | Accuracy | Precision | Recall | F1     |
 | ------ | --------------------- | -------- | --------- | ------ | ------ |
 | planes | 5,036 (1,152)         | 0.9950   | 0.9887    | 0.9896 | 0.9892 |
 | ships  | 559 (118)             | 1.0000   | 1.0000    | 1.0000 | 1.0000 |
 
-The ship test split is small, so its result should be read as "no errors in 559 tiles"
-and not as evidence of a perfect model. Training takes about three minutes for planes and
-under one minute for ships on an Apple M1 Pro.
+The ship test split is small: read its result as "no errors in 559 tiles", not as a perfect
+model. Training takes about three minutes for planes and under one minute for ships on an
+Apple M1 Pro.
 
 ![Ships detected in San Francisco Bay](docs/ships-scan.jpg)
 
-*Ships detected in San Francisco Bay. Vessels in open water are found reliably; vessels
-moored along a quay are a known weakness (see [Limitations](#limitations)).*
+*Ships found in San Francisco Bay. Ships in open water are found reliably; ships moored
+along a quay are often missed (see [known limitations](#known-limitations)).*
 
 ## Architecture
 
@@ -69,20 +42,30 @@ moored along a quay are a known weakness (see [Limitations](#limitations)).*
  (Kaggle)          (train/val/test)   ResNet-18     ships.onnx  + ships.json  ─► scan scenes
 ```
 
-Each model answers a single yes/no question and is trained at the native tile size of its
-dataset:
+Python and Rust share one contract: an ONNX file with the network and its preprocessing,
+and a JSON file that says how to use it. On CPU, Rust reproduces the Python scores exactly,
+checked tile by tile across both datasets.
+
+Each model answers one yes/no question, at the tile size of its dataset:
 
 | Model  | Question                    | Tile size | Training data                                                                                |
 | ------ | --------------------------- | --------- | -------------------------------------------------------------------------------------------- |
 | planes | Does this tile show a plane? | 20×20 px  | [PlanesNet](https://www.kaggle.com/datasets/rhammell/planesnet), 32,000 tiles                 |
 | ships  | Does this tile show a ship?  | 80×80 px  | [ShipsNet](https://www.kaggle.com/datasets/rhammell/ships-in-satellite-imagery), 4,000 tiles |
 
-Both datasets are drawn from 3 m per pixel Planet imagery of California.
+Both datasets come from 3 m per pixel Planet imagery of California.
 
-## Getting started
+| Area      | Implementation                                                    |
+| --------- | ----------------------------------------------------------------- |
+| Training  | Python 3.11+, PyTorch, torchvision, ONNX, ONNX Runtime            |
+| Inference | Rust (2024 edition), `ort`, `image`, `clap`                       |
+| Web demo  | A static page with ONNX Runtime Web                               |
+| Tooling   | uv, ruff, pytest, rustfmt, clippy, GitHub Actions                 |
 
-Requirements: [uv](https://docs.astral.sh/uv/) and Rust 1.92 or newer. uv installs
-Python 3.14 and all Python dependencies on first use.
+## Quick start
+
+Prerequisites: [uv](https://docs.astral.sh/uv/) and Rust 1.92 or newer. uv installs
+Python 3.14 and the Python dependencies on first use.
 
 ```sh
 # Train and export (Python)
@@ -102,7 +85,7 @@ cargo build --release
 
 ### Command line
 
-`classify` returns one verdict per tile. Arguments may be image files or directories.
+`classify` gives one verdict per tile. Arguments can be image files or directories.
 
 ```
 $ groundtruth classify -m models/ships.onnx tile_a.png tile_b.png
@@ -111,10 +94,10 @@ ship     1.000  tile_b.png
 2 tiles: 1 ship, 1 no-ship
 ```
 
-`scan` slides the model's tile across a scene, keeps every window scoring above the
-decision threshold, and merges overlapping windows with non-maximum suppression so that
-each object is reported once. Supplying `--model` more than once searches for several
-object types in a single run.
+`scan` slides the model's tile across a scene and keeps every window that scores at or
+above the decision threshold. It then merges overlapping windows (non-maximum suppression),
+so each object is reported once. Give `--model` more than once to look for several kinds of
+object in one run.
 
 ```
 $ groundtruth scan -m models/ships.onnx data/ships/scenes/sfbay_1.png --device fast
@@ -130,26 +113,28 @@ ship     2180     460    80  0.999
 | `--stride N`      | Pixels between windows (default: a quarter of the tile size)      |
 | `--threshold T`   | Minimum score for a detection (default: stored with the model)    |
 | `--iou F`         | Overlap above which two detections are merged (default: 0.2)      |
-| `--device D`      | `cpu` (default) or `fast`; see [Performance](#performance)        |
+| `--device D`      | `cpu` (default) or `fast`; see [performance](#performance)        |
 | `--annotate FILE` | Save the scene with a frame drawn around each detection           |
-| `--json`          | Emit machine-readable output                                      |
+| `--json`          | Print machine-readable output                                     |
 
 ### Web demo
 
-`demo/` is a static web page, published as a Hugging Face Space:
-[stefanlojka/groundtruth](https://huggingface.co/spaces/stefanlojka/groundtruth). It runs
-entirely in the browser:
+`demo/` is a static page, published as a
+[Hugging Face Space](https://huggingface.co/spaces/stefanlojka/groundtruth). Everything
+runs in the browser:
 
-- Example scenes ship with the score of every window, computed at build time, so they open
-  instantly without a model; the threshold and overlap sliders re-run detection live.
-- An uploaded image is scored with ONNX Runtime Web, which downloads the model on first use.
+- The example scenes come with the score of every window, computed when the Space is built.
+  They open instantly and download no model, and the threshold and overlap sliders re-run
+  detection straight away.
+- An uploaded image is scored with ONNX Runtime Web. The model (about 43 MB) downloads on
+  the first scan.
 
-`demo/detect.js` follows the Rust runtime's detection step, and the tests check it against
-`demo/scanner.py`, a NumPy port of the scanner that is itself checked against the Rust CLI.
+`demo/detect.js` follows the Rust detection step. The tests check it against
+`demo/scanner.py`, a NumPy port of the scanner, and check that against the Rust CLI.
 
 ```sh
-uv run python scripts/build_space.py     # assemble dist/space: page, models, scored examples
-python3 -m http.server -d dist/space     # try it at http://localhost:8000
+uv run python scripts/build_space.py     # build dist/space: page, models, scored examples
+python3 -m http.server -d dist/space     # then open http://localhost:8000
 hf upload <user>/<space> dist/space . --repo-type space --exclude .groundtruth-space
 ```
 
@@ -159,7 +144,7 @@ hf upload <user>/<space> dist/space . --repo-type space --exclude .groundtruth-s
 use groundtruth::{Classifier, Device, ScanOptions};
 
 let mut ships = Classifier::load_on("models/ships.onnx", Device::Accelerated)?;
-let scene = image::open("harbour.png")?.to_rgb8();
+let scene = image::open("harbor.png")?.to_rgb8();
 for hit in ships.scan(&scene, &ScanOptions::default())? {
     println!("{} at ({}, {}), score {:.2}", hit.label, hit.x, hit.y, hit.score);
 }
@@ -174,40 +159,40 @@ Scan times on an Apple M1 Pro:
 | `sfbay_1.png`, ships model     | 11,954  | 45 s           | 4 s             |
 | `scene_1.png`, planes model    | 54,450  | 189 s          | 15 s            |
 
-- **`cpu`** (default) runs in full 32-bit precision. Its scores are identical to those
-  computed in Python at export time, so the results table applies exactly.
-- **`fast`** delegates to Apple's CoreML, which is roughly ten times faster but computes
-  at reduced precision. Scores of borderline tiles shift by up to 0.03. Across all 36,000
-  dataset tiles this changed 3 verdicts, all in the planes dataset.
+- **`cpu`** (default) computes in full 32-bit precision. Its scores are identical to the
+  ones Python computed at export, so the results table applies exactly.
+- **`fast`** hands the model to Apple's CoreML. It's roughly ten times faster but computes
+  at lower precision: scores of borderline tiles shift by up to 0.03. Across all 36,000
+  dataset tiles, this changed 3 verdicts, all in the planes dataset.
 
 ## Engineering decisions
 
-- **Scene-based data split.** Tiles cut from the same satellite pass are near-duplicates.
-  A random per-tile split would place them in both training and test data and inflate the
-  metrics, so each scene is assigned wholly to train (70%), validation (15%) or test
-  (15%) by a stable hash of its identifier.
-- **Preprocessing inside the model graph.** Upscaling and ImageNet normalisation are
-  exported as part of the ONNX graph. The Rust side only crops pixels and scales them to
-  the 0–1 range, which removes the usual risk of training and serving preprocessing
-  drifting apart.
-- **Decision threshold stored with the model.** The threshold is selected on validation
-  data to maximise F1, frozen before test evaluation, and written to the JSON sidecar
-  together with the tile size and labels.
-- **Verified export.** `gt-train export` runs the ONNX file through ONNX Runtime and
-  fails if its output differs from PyTorch by more than 1e-4.
-- **Explicit execution device.** The `ort` crate selects a hardware accelerator by
-  default, which silently changes model outputs. This project always sets the device
-  explicitly and defaults to the reproducible one.
+- **Split by scene.** Tiles cut from the same satellite pass are near-duplicates. A random
+  split by tile would put them in both training and test data and inflate the metrics, so
+  each scene goes wholly to train (70%), validation (15%) or test (15%), by a stable hash
+  of its identifier.
+- **Preprocessing inside the model.** Upscaling and ImageNet normalization are part of the
+  exported ONNX graph. The Rust side only crops pixels and scales them to 0–1, so training
+  and serving preprocessing can't drift apart.
+- **Threshold stored with the model.** The threshold is chosen on validation data to
+  maximize F1, fixed before the test evaluation, and written to the JSON file along with
+  the tile size and labels.
+- **Checked export.** `gt-train export` runs the ONNX file through ONNX Runtime and fails
+  if its output differs from PyTorch by more than 1e-4. The exported models match to
+  within 1e-6.
+- **Explicit device.** By default, the `ort` crate picks a hardware accelerator, which
+  quietly changes model outputs. groundtruth always sets the device, and defaults to the
+  reproducible one.
 
 ## Testing and quality
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 58 tests: data parsing and splitting, metrics, model, CLI, cross-language parity (model scores, and the web demo's detection against the Python scanner and the Rust CLI), and a full train-and-export run on a synthetic dataset |
-| Rust   | 37 tests: window geometry, non-maximum suppression, metadata/shape validation, CLI end-to-end, and inference through ONNX Runtime |
+| Python | 58 tests: data parsing and splitting, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), and a full train-and-export run on a synthetic dataset |
+| Rust   | 37 tests: window geometry, non-maximum suppression, metadata and shape validation, CLI end to end, and inference through ONNX Runtime |
 
-The Rust integration tests run against a 172-byte ONNX model that scores a tile by its
-mean brightness, so the suite needs neither trained weights nor downloaded data.
+The Rust integration tests use a 172-byte ONNX model that scores a tile by its mean
+brightness, so they need no trained weights or downloaded data.
 
 ```sh
 uv run pytest
@@ -216,27 +201,28 @@ cargo test
 cargo clippy --all-targets -- -D warnings && cargo fmt --all --check
 ```
 
-A GitHub Actions workflow (`.github/workflows/ci.yml`) runs the same checks on every push
-and pull request.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same checks on every
+push and pull request.
 
-## Limitations
+## Known limitations
 
-- **Sample scenes overlap the training data.** The scenes bundled with the datasets are
-  likely the source of some training tiles. Scans of them demonstrate the tool but are
-  not evidence of generalisation; the results table, computed on held-out scenes, is.
-- **Narrow domain.** The models were trained on 3 m per pixel imagery of Californian
-  airports and harbours. Other resolutions, sensors or regions require retraining.
-- **Classifier, not detector.** A sliding window over a binary classifier yields
+- **The sample scenes overlap the training data.** The scenes bundled with the datasets
+  are probably the source of some training tiles. Scans of them show what the tool does,
+  but they aren't evidence that it generalizes; the results table, computed on held-out
+  scenes, is.
+- **Narrow domain.** The models were trained on 3 m per pixel imagery of airports and
+  harbors in California. Other resolutions, sensors or regions need retraining.
+- **A classifier, not a detector.** A sliding window over a yes/no classifier gives
   fixed-size boxes and one class per model. Ships moored along a quay are often missed,
-  because the positive training examples are mostly ships in open water.
+  because most ships in the training data are in open water.
 
-### Possible extensions
+Possible next steps:
 
 - Hard-negative mining: retrain on false positives collected from full-scene scans.
-- GeoTIFF input, with detections reported in geographic coordinates.
-- A dedicated object detection model for variable-size and oriented bounding boxes.
+- GeoTIFF input, with detections in geographic coordinates.
+- An object detection model, for boxes of varying size and orientation.
 
-## Project structure
+## Repository layout
 
 ```
 python/groundtruth/     training package: data, model, train, metrics, export, cli
@@ -249,14 +235,13 @@ docs/                   images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
 
-`gt-train train` also accepts `--arch mobilenet_v3_small` for a lighter network, along
-with `--epochs`, `--seed` and learning-rate options; see `uv run gt-train train --help`.
+`gt-train train` also takes `--arch mobilenet_v3_small` for a lighter network, plus
+`--epochs`, `--seed` and learning-rate options (`uv run gt-train train --help`).
 
-## Licence and attribution
+## License
 
-The code is released under the [MIT License](LICENSE).
-
+[MIT](LICENSE). The datasets aren't part of this repository and keep their own license:
 PlanesNet and ShipsNet were assembled by Robert Hammell from Planet imagery and are
 licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The images
-in `docs/` are derived from sample scenes in those datasets and are distributed under the
-same licence.
+in `docs/` come from sample scenes in those datasets and are distributed under the same
+license.
