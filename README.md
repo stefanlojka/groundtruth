@@ -232,7 +232,9 @@ data/, models/          downloaded datasets and trained models (not tracked in g
 `gt-train train` also accepts `--arch mobilenet_v3_small` for a lighter network, along
 with `--epochs`, `--seed` and learning-rate options; see `uv run gt-train train --help`.
 
-## Data and attribution
+## Licence and attribution
+
+The code is released under the [MIT License](LICENSE).
 
 PlanesNet and ShipsNet were assembled by Robert Hammell from Planet imagery and are
 licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The images
