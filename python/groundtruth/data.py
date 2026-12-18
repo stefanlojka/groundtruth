@@ -154,15 +154,23 @@ def download(task: str, data_dir: Path, *, force: bool = False) -> Path:
             partial.unlink(missing_ok=True)
             raise
 
-    if force:
-        shutil.rmtree(tiles_dir, ignore_errors=True)
-        shutil.rmtree(scenes_dir, ignore_errors=True)
-
+    # Unpack beside the dataset and swap the result in only once it is complete. A non-empty
+    # tiles folder is what marks a dataset as downloaded, so an interrupted extraction must
+    # never leave a partial one, and a failed forced download must not destroy the old one.
+    staged_tiles, staged_scenes = out / "tiles.extracting", out / "scenes.extracting"
+    for staged in (staged_tiles, staged_scenes):
+        shutil.rmtree(staged, ignore_errors=True)  # left over from an earlier interruption
     try:
-        _extract(archive, spec, tiles_dir, scenes_dir)
-    except zipfile.BadZipFile:
-        archive.unlink(missing_ok=True)
+        _extract(archive, spec, staged_tiles, staged_scenes)
+    except BaseException as error:  # including Ctrl-C, which also leaves a partial folder
+        shutil.rmtree(staged_tiles, ignore_errors=True)
+        shutil.rmtree(staged_scenes, ignore_errors=True)
+        if isinstance(error, zipfile.BadZipFile):
+            archive.unlink(missing_ok=True)  # a broken archive must be downloaded again
         raise
+    for staged, final in ((staged_scenes, scenes_dir), (staged_tiles, tiles_dir)):  # tiles last
+        shutil.rmtree(final, ignore_errors=True)
+        staged.replace(final)
     (out / "tiles.npz").unlink(missing_ok=True)  # cache is stale after a fresh extract
     archive.unlink()
     return out

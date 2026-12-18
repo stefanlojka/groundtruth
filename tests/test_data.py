@@ -1,3 +1,5 @@
+import io
+import shutil
 import zipfile
 from collections import Counter
 
@@ -5,10 +7,12 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from groundtruth import data
 from groundtruth.data import (
     DATASETS,
     TileInfo,
     _extract,
+    download,
     load_tiles,
     parse_tile_name,
     split_for_scene,
@@ -121,3 +125,56 @@ def test_extract_keeps_files_inside_the_target_folders(tmp_path):
         "out/tiles/1__s__-1.0_2.0.png",
         "out/tiles/escaped.png",  # base name only: it cannot leave the tiles folder
     ]
+
+
+def _write_planes_archive(path, tiles: int) -> None:
+    with zipfile.ZipFile(path, "w") as zf:
+        for i in range(tiles):
+            zf.writestr(f"planesnet/planesnet/1__scene{i}__-1.0_2.0.png", b"tile")
+        zf.writestr("scenes/scenes/scene_1.png", b"scene")
+
+
+def test_interrupted_extraction_is_not_mistaken_for_a_complete_dataset(tmp_path, monkeypatch):
+    out = tmp_path / "planes"
+    out.mkdir()
+    _write_planes_archive(out / "archive.zip", tiles=20)  # downloaded earlier, not yet unpacked
+
+    real_copy = shutil.copyfileobj
+    copied = 0
+
+    def interrupt_after_five(src, dst, *args):
+        nonlocal copied
+        copied += 1
+        if copied > 5:
+            raise KeyboardInterrupt
+        return real_copy(src, dst, *args)
+
+    monkeypatch.setattr(data.shutil, "copyfileobj", interrupt_after_five)
+    with pytest.raises(KeyboardInterrupt):
+        download("planes", tmp_path)
+    monkeypatch.undo()
+
+    assert not list(out.glob("tiles/*.png")), "partial tiles look like a finished download"
+    assert (out / "archive.zip").exists(), "the archive is kept so the next run can resume"
+
+    download("planes", tmp_path)  # resumes from the kept archive, no network needed
+    assert len(list(out.glob("tiles/*.png"))) == 20
+    assert sorted(p.name for p in out.iterdir()) == ["scenes", "tiles"]
+
+
+def test_failed_forced_download_keeps_the_existing_dataset(tmp_path, monkeypatch):
+    out = tmp_path / "planes"
+    (out / "tiles").mkdir(parents=True)
+    (out / "scenes").mkdir()
+    (out / "tiles" / "1__old__-1.0_2.0.png").write_bytes(b"old tile")
+    (out / "scenes" / "old_scene.png").write_bytes(b"old scene")
+
+    monkeypatch.setattr(
+        data.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"not a zip file")
+    )
+    with pytest.raises(zipfile.BadZipFile):
+        download("planes", tmp_path, force=True)
+
+    assert (out / "tiles" / "1__old__-1.0_2.0.png").read_bytes() == b"old tile"
+    assert (out / "scenes" / "old_scene.png").read_bytes() == b"old scene"
+    assert sorted(p.name for p in out.iterdir()) == ["scenes", "tiles"]
