@@ -285,7 +285,6 @@ fn validate_input_outlet(outlet: &Outlet, tile_size: u32) -> Result<()> {
     let expected = i64::from(tile_size);
     let dims: &[i64] = shape;
     let valid = dims.len() == 4
-        && (dims[0] == -1 || dims[0] >= 1)
         && (dims[1] == -1 || dims[1] == 3)
         && (dims[2] == -1 || dims[2] == expected)
         && (dims[3] == -1 || dims[3] == expected);
@@ -293,6 +292,15 @@ fn validate_input_outlet(outlet: &Outlet, tile_size: u32) -> Result<()> {
         return Err(Error::InvalidModel(format!(
             "input {:?} has shape {dims:?}, expected [batch, 3, {tile_size}, {tile_size}]",
             outlet.name()
+        )));
+    }
+    // Classification and scanning both run many tiles per call, so a fixed batch size
+    // would load fine and then fail on the first batch of a different size.
+    if dims[0] != -1 {
+        return Err(Error::InvalidModel(format!(
+            "input {:?} has a fixed batch size of {}; export it with a dynamic batch dimension",
+            outlet.name(),
+            dims[0]
         )));
     }
     Ok(())

@@ -153,6 +153,15 @@ fn load_fails_when_tensor_names_do_not_match() {
 }
 
 #[test]
+fn load_fails_when_the_batch_dimension_is_fixed() {
+    let meta = ModelMeta::load(&fixture("brightness.json")).unwrap();
+    let error = Classifier::with_meta(fixture("brightness_fixed_batch.onnx"), meta, Device::Cpu)
+        .err()
+        .expect("must fail");
+    assert!(matches!(&error, Error::InvalidModel(message) if message.contains("batch")), "{error}");
+}
+
+#[test]
 fn load_fails_when_tile_size_mismatches_onnx_shape() {
     let mut meta = ModelMeta::load(&fixture("brightness.json")).unwrap();
     meta.tile_size = TILE * 2;
