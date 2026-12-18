@@ -17,6 +17,17 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest
 
+  python-minimum:
+    # The oldest supported Python with every direct dependency at its lowest allowed
+    # version, so the lower bounds in pyproject.toml stay true.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.11
+      - run: uv pip install --resolution lowest-direct -e . --group dev
+      - run: .venv/bin/python -m pytest
+
   rust:
     strategy:
       fail-fast: false

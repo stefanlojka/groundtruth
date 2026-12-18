@@ -138,7 +138,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0" },
     { name = "onnx", specifier = ">=1.19" },
     { name = "onnxruntime", specifier = ">=1.22" },
-    { name = "onnxscript", specifier = ">=0.5" },
+    { name = "onnxscript", specifier = ">=0.6.1" },
     { name = "pillow", specifier = ">=11.0" },
     { name = "torch", specifier = ">=2.8" },
     { name = "torchvision", specifier = ">=0.23" },
