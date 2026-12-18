@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import shutil
 import urllib.request
 import zipfile
@@ -191,21 +192,32 @@ def _extract(archive: Path, spec: DatasetSpec, tiles_dir: Path, scenes_dir: Path
 
 
 def load_tiles(task: str, data_dir: Path) -> TileSet:
-    """Load every tile of a dataset, using an ``.npz`` cache after the first read."""
+    """Load every tile of a dataset, using an ``.npz`` cache after the first read.
+
+    The cache records a fingerprint of the tile files and is used only while it matches,
+    so adding, removing, renaming or overwriting a PNG makes the next call re-read them.
+    """
     spec = DATASETS[task]
     out = dataset_dir(data_dir, task)
     tiles_dir = out / "tiles"
     cache = out / "tiles.npz"
-    cache_fresh = cache.exists() and (
-        not tiles_dir.is_dir() or tiles_dir.stat().st_mtime_ns <= cache.stat().st_mtime_ns
-    )
-    if cache_fresh:
-        with np.load(cache) as z:
-            return TileSet(spec, z["images"], z["labels"], z["scene_ids"])
 
     if not tiles_dir.is_dir():
+        if cache.exists():  # the PNGs were deleted after caching; the cache is all there is
+            with np.load(cache) as z:
+                return TileSet(spec, z["images"], z["labels"], z["scene_ids"])
         raise FileNotFoundError(f"{tiles_dir} does not exist; run `gt-train download {task}` first")
-    paths = sorted(p for p in tiles_dir.iterdir() if p.is_file() and p.suffix.lower() == ".png")
+    # scandir knows each entry's type without a stat call, unlike Path.is_file; this
+    # listing runs on every call, cached or not.
+    with os.scandir(tiles_dir) as entries:
+        names = sorted(e.name for e in entries if e.is_file() and e.name.lower().endswith(".png"))
+    paths = [tiles_dir / name for name in names]
+    fingerprint = _fingerprint(paths)
+    if cache.exists():
+        with np.load(cache) as z:
+            if "fingerprint" in z.files and str(z["fingerprint"]) == fingerprint:
+                return TileSet(spec, z["images"], z["labels"], z["scene_ids"])
+
     if not paths:
         raise FileNotFoundError(f"no tiles found in {tiles_dir}")
 
@@ -226,9 +238,24 @@ def load_tiles(task: str, data_dir: Path) -> TileSet:
     tmp_cache = cache.with_suffix(".part")
     try:
         with tmp_cache.open("wb") as fh:
-            np.savez(fh, images=tiles.images, labels=tiles.labels, scene_ids=tiles.scene_ids)
+            np.savez(
+                fh,
+                images=tiles.images,
+                labels=tiles.labels,
+                scene_ids=tiles.scene_ids,
+                fingerprint=np.array(fingerprint),
+            )
         tmp_cache.replace(cache)
     except Exception:
         tmp_cache.unlink(missing_ok=True)
         raise
     return tiles
+
+
+def _fingerprint(paths: list[Path]) -> str:
+    """Identify a set of files by name, size and modification time, without reading them."""
+    digest = hashlib.sha256()
+    for path in paths:
+        stat = path.stat()
+        digest.update(f"{path.name}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+    return digest.hexdigest()

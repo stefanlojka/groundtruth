@@ -3,6 +3,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from groundtruth.data import (
     DATASETS,
@@ -68,18 +69,25 @@ def test_load_tiles_reads_labels_and_caches(synthetic_planes):
     np.testing.assert_array_equal(again.images, tiles.images)
     np.testing.assert_array_equal(again.scene_ids, tiles.scene_ids)
 
-    # Adding a new PNG invalidates the cache.
-    import os
 
-    from PIL import Image
+def test_load_tiles_cache_follows_changes_to_the_tiles(synthetic_planes):
+    tiles_dir = synthetic_planes / "planes" / "tiles"
+    tiles = load_tiles("planes", synthetic_planes)
 
-    extra = synthetic_planes / "planes" / "tiles" / "1__20170101_999999_0c0c__-122.0_37.0.png"
+    # Adding a PNG.
+    extra = tiles_dir / "1__20170101_999999_0c0c__-122.0_37.0.png"
     Image.fromarray(np.zeros((20, 20, 3), dtype=np.uint8)).save(extra)
-    cache = synthetic_planes / "planes" / "tiles.npz"
-    future = cache.stat().st_mtime_ns + 1_000_000_000
-    os.utime(extra.parent, ns=(future, future))
-    reloaded = load_tiles("planes", synthetic_planes)
-    assert len(reloaded) == len(tiles) + 1
+    assert len(load_tiles("planes", synthetic_planes)) == len(tiles) + 1
+
+    # Overwriting a PNG in place, which leaves the directory's modification time alone.
+    first = sorted(tiles_dir.glob("*.png"))[0]  # load_tiles orders tiles by file name
+    assert not (tiles.images[0] == 255).all()
+    Image.fromarray(np.full((20, 20, 3), 255, dtype=np.uint8)).save(first)
+    assert (load_tiles("planes", synthetic_planes).images[0] == 255).all()
+
+    # Removing a PNG.
+    extra.unlink()
+    assert len(load_tiles("planes", synthetic_planes)) == len(tiles)
 
 
 def test_no_scene_appears_in_two_splits(synthetic_planes):
