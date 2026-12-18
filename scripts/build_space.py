@@ -27,7 +27,7 @@ DEMO = ROOT / "demo"
 sys.path.insert(0, str(DEMO))
 from scanner import Model, score_windows  # noqa: E402
 
-DEMO_FILES = ["index.html", "app.js", "detect.js", "style.css", "README.md"]
+DEMO_FILES = ["index.html", "app.js", "detect.js", "scan-worker.js", "style.css", "README.md"]
 TASKS = ("planes", "ships")
 # (id, title, task, scene under the data directory), shown in this order.
 EXAMPLES = [

@@ -1,18 +1,16 @@
 // The groundtruth web demo. Examples come with every window's score computed in advance
 // (scripts/build_space.py), so they need no model; an uploaded image is scored in the browser
-// with ONNX Runtime Web, which, like the model, is only downloaded for that.
+// by scan-worker.js with ONNX Runtime Web, which, like the model, is only downloaded for that.
 
 import { axisOrigins, detect } from "./detect.js";
 
-const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js";
 const TASKS = ["planes", "ships"];
 const COLORS = { planes: "rgb(255, 64, 64)", ships: "rgb(64, 224, 255)" }; // the CLI's palette
-const BATCH = 8; // windows per model call: a fraction of a second, so the page stays responsive
 // Scoring runs on one CPU thread in the browser, roughly 20-100 windows a second.
 const MAX_WINDOWS = 20000;
 
 const $ = (id) => document.getElementById(id);
-const state = { meta: {}, sessions: {}, result: null, upload: null, cancelled: false };
+const state = { meta: {}, result: null, upload: null, worker: null, cancelScan: null };
 
 async function fetchOk(url) {
   const response = await fetch(url);
@@ -110,75 +108,37 @@ async function loadExample(example, button) {
 
 // --- Scanning an uploaded image -----------------------------------------------------------
 
-function loadOrt() {
-  if (window.ort) return Promise.resolve(window.ort);
+/**
+ * Score every window of an RGBA image in the scan worker, which keeps the model loaded between
+ * scans. Returns a Float32Array in scan order, or null if the scan is cancelled.
+ */
+function scoreInWorker(task, pixels, width, xs, ys, onProgress) {
+  state.worker ??= new Worker("scan-worker.js");
+  const worker = state.worker;
   return new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = ORT_URL;
-    script.onload = () => resolve(window.ort);
-    script.onerror = () => reject(new Error("cannot load ONNX Runtime Web"));
-    document.head.append(script);
-  });
-}
-
-async function modelSession(task) {
-  if (state.sessions[task]) return state.sessions[task];
-  const ort = await loadOrt();
-  const response = await fetchOk(`models/${task}.onnx`);
-  const total = Number(response.headers.get("content-length")) || 0;
-  const reader = response.body.getReader();
-  const chunks = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    const mb = (n) => (n / 1e6).toFixed(0);
-    setStatus(`Downloading the ${task} model: ${mb(received)}${total ? ` of ${mb(total)}` : ""} MB`);
-  }
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  setStatus(`Preparing the ${task} model…`);
-  // The CPU (WebAssembly) backend computes in float32, like the Rust runtime's default.
-  state.sessions[task] = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
-  return state.sessions[task];
-}
-
-/** Score every window of the uploaded image; returns a Float32Array in scan order. */
-async function scoreWindows(session, meta, pixels, width, xs, ys, onProgress) {
-  const ort = window.ort;
-  const size = meta.tile_size;
-  const windows = ys.flatMap((y) => xs.map((x) => [x, y]));
-  const scores = new Float32Array(windows.length);
-  const plane = size * size;
-  const unit = new Float32Array(256).map((_, v) => v / 255); // pixel / 255, as in Rust
-  for (let start = 0; start < windows.length; start += BATCH) {
-    if (state.cancelled) return null;
-    const batch = windows.slice(start, start + BATCH);
-    const data = new Float32Array(batch.length * 3 * plane);
-    batch.forEach(([x, y], i) => {
-      const base = i * 3 * plane;
-      for (let row = 0; row < size; row++) {
-        for (let col = 0; col < size; col++) {
-          const p = ((y + row) * width + x + col) * 4; // RGBA
-          const o = base + row * size + col;
-          data[o] = unit[pixels[p]];
-          data[o + plane] = unit[pixels[p + 1]];
-          data[o + 2 * plane] = unit[pixels[p + 2]];
-        }
-      }
-    });
-    const input = new ort.Tensor("float32", data, [batch.length, 3, size, size]);
-    const output = await session.run({ [meta.input.name]: input });
-    scores.set(output[meta.output.name].data, start);
-    onProgress(start + batch.length, windows.length);
-  }
-  return scores;
+    state.cancelScan = () => {
+      // The worker is busy inside the model and cannot read messages: stop it outright.
+      worker.terminate();
+      state.worker = null;
+      resolve(null);
+    };
+    worker.onmessage = ({ data }) => {
+      if (data.type === "status") setStatus(data.text);
+      else if (data.type === "progress") onProgress(data.done, data.total);
+      else if (data.type === "done") resolve(data.scores);
+      else reject(new Error(data.message));
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      worker.terminate();
+      state.worker = null;
+      reject(new Error(event.message || "the scan worker failed to start"));
+    };
+    const { tile_size, input, output } = state.meta[task];
+    const meta = { tile_size, input, output };
+    const message = { task, modelUrl: `models/${task}.onnx`, meta, pixels, width, xs, ys };
+    worker.postMessage(message, [pixels.buffer]);
+  }).finally(() => (state.cancelScan = null));
 }
 
 function currentTask() {
@@ -224,19 +184,20 @@ async function scanUpload() {
   const stride = Number($("stride").value);
   const xs = axisOrigins(upload.width, size, stride);
   const ys = axisOrigins(upload.height, size, stride);
-  state.cancelled = false;
   $("scan").disabled = true;
   $("cancel").hidden = false;
   try {
-    const session = await modelSession(task);
     const canvas = new OffscreenCanvas(upload.width, upload.height);
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(upload.bitmap, 0, 0);
     const pixels = ctx.getImageData(0, 0, upload.width, upload.height).data;
     const progress = $("progress");
+    progress.value = 0;
     progress.hidden = false;
-    const started = performance.now();
-    const scores = await scoreWindows(session, state.meta[task], pixels, upload.width, xs, ys, (done, total) => {
+    setStatus(`Starting the ${task} model…`);
+    let started;
+    const scores = await scoreInWorker(task, pixels, upload.width, xs, ys, (done, total) => {
+      started ??= performance.now(); // time the scan, not the model download
       progress.value = done / total;
       const rate = done / ((performance.now() - started) / 1000);
       const left = Math.round((total - done) / rate);
@@ -246,7 +207,7 @@ async function scanUpload() {
       setStatus("Scan cancelled.");
       return;
     }
-    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    const seconds = ((performance.now() - (started ?? performance.now())) / 1000).toFixed(1);
     document.querySelectorAll(".examples button").forEach((b) => b.classList.remove("active"));
     showResult({ title: upload.name, task, image: upload.bitmap, width: upload.width,
                  height: upload.height, stride, scores });
@@ -305,7 +266,7 @@ async function init() {
   );
   $("stride").addEventListener("input", updateEstimate);
   $("scan").addEventListener("click", scanUpload);
-  $("cancel").addEventListener("click", () => (state.cancelled = true));
+  $("cancel").addEventListener("click", () => state.cancelScan?.());
 
   $("examples").querySelector("button")?.click();
 }
