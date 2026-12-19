@@ -115,7 +115,15 @@ ship     2180     460    80  0.999
 | `--iou F`         | Overlap above which two detections are merged (default: 0.2)      |
 | `--device D`      | `cpu` (default) or `fast`; see [performance](#performance)        |
 | `--annotate FILE` | Save the scene with a frame drawn around each detection           |
+| `--geojson FILE`  | Save the detections as GeoJSON boxes, for a GeoTIFF scene         |
 | `--json`          | Print machine-readable output                                     |
+
+A scene can be a GeoTIFF, such as a Planet visual product (8-bit colour; 16-bit analytic
+products are refused). `scan` then also reports the longitude and latitude of each
+detection's centre, and `--geojson` saves the boxes for GIS tools. Coordinates are
+converted from WGS 84, its UTM zones and Web Mercator; other projections give pixel
+positions only. On GDAL-written GeoTIFFs of an airport scene, the coordinates agree with
+GDAL and PROJ to within a millimetre.
 
 ### Web demo
 
@@ -191,7 +199,7 @@ Scan times on an Apple M1 Pro:
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
 | Python | 68 tests: data parsing and splitting, finding tiles in scenes, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome on the GPU and the CPU, and a full train-and-export run on a synthetic dataset |
-| Rust   | 37 tests: window geometry, non-maximum suppression, metadata and shape validation, CLI end to end, and inference through ONNX Runtime |
+| Rust   | 43 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that
 scores a tile by its mean brightness, so they need no trained weights or downloaded data.
@@ -226,7 +234,6 @@ push and pull request.
 Possible next steps:
 
 - Labelled examples of ships moored along quays, to find the ships the model misses there.
-- GeoTIFF input, with detections in geographic coordinates.
 - An object detection model, for boxes of varying size and orientation.
 
 Hard-negative mining, retraining on false positives collected from full-scene scans, is

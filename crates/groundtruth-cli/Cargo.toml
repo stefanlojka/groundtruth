@@ -17,3 +17,6 @@ groundtruth = { path = "../groundtruth" }
 image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tiff.workspace = true

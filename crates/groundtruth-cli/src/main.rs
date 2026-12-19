@@ -8,7 +8,8 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use groundtruth::{
-    Classifier, Detection, Device, ModelMeta, Prediction, ScanOptions, draw_detections,
+    Classifier, Detection, Device, GeoReference, ModelMeta, Prediction, ScanOptions,
+    draw_detections,
 };
 use image::{Rgb, RgbImage};
 use serde::Serialize;
@@ -119,6 +120,9 @@ enum Command {
         /// Save a copy of the scene with a frame around each detection.
         #[arg(long, value_name = "FILE")]
         annotate: Option<PathBuf>,
+        /// Save the detections as GeoJSON, for a GeoTIFF scene.
+        #[arg(long, value_name = "FILE")]
+        geojson: Option<PathBuf>,
         /// Print JSON instead of a table.
         #[arg(long)]
         json: bool,
@@ -142,7 +146,31 @@ struct ScanReport<'a> {
     scene: &'a Path,
     width: u32,
     height: u32,
-    detections: &'a [&'a Detection],
+    /// The scene's map projection, such as `EPSG:32610`, for a GeoTIFF that names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    crs: Option<String>,
+    detections: Vec<Located<'a>>,
+}
+
+/// A detection, with the longitude and latitude of its centre when the scene has them.
+#[derive(Serialize)]
+struct Located<'a> {
+    #[serde(flatten)]
+    detection: &'a Detection,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lon: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lat: Option<f64>,
+}
+
+impl<'a> Located<'a> {
+    fn new(detection: &'a Detection, geo: Option<&GeoReference>) -> Self {
+        let half = f64::from(detection.size) / 2.0;
+        let centre = geo.and_then(|g| {
+            g.to_lon_lat(f64::from(detection.x) + half, f64::from(detection.y) + half)
+        });
+        Self { detection, lon: centre.map(|c| c.0), lat: centre.map(|c| c.1) }
+    }
 }
 
 fn main() -> Result<()> {
@@ -159,10 +187,13 @@ fn main() -> Result<()> {
             batch_size,
             device,
             annotate,
+            geojson,
             json,
         } => {
             let options = ScanOptions { stride, threshold, iou_threshold: iou, batch_size };
-            scan(&model, &scene, &options, device.into(), annotate.as_deref(), json)
+            let outputs =
+                Outputs { annotate: annotate.as_deref(), geojson: geojson.as_deref(), json };
+            scan(&model, &scene, &options, device.into(), &outputs)
         }
         Command::Info { model } => info(&model),
     }
@@ -176,6 +207,17 @@ fn load_model(path: &Path, device: Device) -> Result<Classifier> {
 fn load_image(path: &Path) -> Result<RgbImage> {
     let image =
         image::open(path).with_context(|| format!("cannot read image {}", path.display()))?;
+    let color = image.color();
+    if color.bytes_per_pixel() != color.channel_count() {
+        // Scaling, say, 12-bit values stored in 16 bits down to 8 bits gives a nearly black
+        // image, which the models would score without complaint.
+        bail!(
+            "{} has {} bits per channel; the models expect 8-bit colour images, such as \
+             Planet's visual products",
+            path.display(),
+            color.bits_per_pixel() / u16::from(color.channel_count())
+        );
+    }
     Ok(image.to_rgb8())
 }
 
@@ -256,20 +298,40 @@ fn classify(
     Ok(())
 }
 
+/// Where `scan` reports its results.
+struct Outputs<'a> {
+    annotate: Option<&'a Path>,
+    geojson: Option<&'a Path>,
+    json: bool,
+}
+
 fn scan(
     models: &[PathBuf],
     scene_path: &Path,
     options: &ScanOptions,
     device: Device,
-    annotate: Option<&Path>,
-    json: bool,
+    outputs: &Outputs,
 ) -> Result<()> {
+    let json = outputs.json;
     // Load models before decoding the scene so bad model paths fail fast.
     let mut classifiers: Vec<(&PathBuf, Classifier)> = models
         .iter()
         .map(|path| load_model(path, device).map(|c| (path, c)))
         .collect::<Result<_>>()?;
     let mut scene = load_image(scene_path)?;
+    let geo = GeoReference::read(scene_path)?;
+    if outputs.geojson.is_some() && geo.and_then(|g| g.to_lon_lat(0.0, 0.0)).is_none() {
+        bail!(
+            "--geojson needs a GeoTIFF scene in WGS 84 (EPSG:4326), a WGS 84 UTM zone or Web \
+             Mercator (EPSG:3857); {} {}",
+            scene_path.display(),
+            match geo.map(|g| g.epsg()) {
+                None => "has no georeference".to_string(),
+                Some(None) => "does not name its projection".to_string(),
+                Some(Some(code)) => format!("is in EPSG:{code}"),
+            }
+        );
+    }
     let mut per_model: Vec<Vec<Detection>> = Vec::with_capacity(classifiers.len());
 
     for (model_path, classifier) in &mut classifiers {
@@ -288,31 +350,49 @@ fn scan(
         per_model.push(detections);
     }
 
-    let all: Vec<&Detection> = per_model.iter().flat_map(|ds| ds.iter()).collect();
+    let all: Vec<Located> =
+        per_model.iter().flatten().map(|d| Located::new(d, geo.as_ref())).collect();
     if json {
         let report = ScanReport {
             scene: scene_path,
             width: scene.width(),
             height: scene.height(),
-            detections: &all,
+            crs: geo.and_then(|g| g.epsg()).map(|code| format!("EPSG:{code}")),
+            detections: all,
         };
         outln!("{}", serde_json::to_string_pretty(&report)?)?;
     } else if !all.is_empty() {
-        let label_width = all.iter().map(|d| d.label.len()).max().unwrap_or(0).max(5);
-        outln!("{:<label_width$}  {:>6}  {:>6}  {:>4}  score", "label", "x", "y", "size")?;
+        let label_width = all.iter().map(|d| d.detection.label.len()).max().unwrap_or(0).max(5);
+        let located = all.iter().any(|d| d.lon.is_some());
+        let place = if located { "         lon         lat" } else { "" };
+        outln!("{:<label_width$}  {:>6}  {:>6}  {:>4}  score{place}", "label", "x", "y", "size")?;
         for d in &all {
+            let place = match (d.lon, d.lat) {
+                (Some(lon), Some(lat)) => format!("  {lon:>10.6}  {lat:>10.6}"),
+                _ => String::new(),
+            };
+            let det = d.detection;
             outln!(
-                "{:<label_width$}  {:>6}  {:>6}  {:>4}  {:.3}",
-                d.label,
-                d.x,
-                d.y,
-                d.size,
-                d.score
+                "{:<label_width$}  {:>6}  {:>6}  {:>4}  {:.3}{place}",
+                det.label,
+                det.x,
+                det.y,
+                det.size,
+                det.score
             )?;
         }
     }
 
-    if let Some(path) = annotate {
+    if let (Some(path), Some(geo)) = (outputs.geojson, geo) {
+        let text = serde_json::to_string_pretty(&geojson(&per_model, &geo))?;
+        std::fs::write(path, text + "\n")
+            .with_context(|| format!("cannot write {}", path.display()))?;
+        if !json {
+            outln!("wrote {}", path.display())?;
+        }
+    }
+
+    if let Some(path) = outputs.annotate {
         for (index, detections) in per_model.iter().enumerate() {
             draw_detections(&mut scene, detections, PALETTE[index % PALETTE.len()], 2);
         }
@@ -322,6 +402,35 @@ fn scan(
         }
     }
     Ok(())
+}
+
+/// The detections as a GeoJSON feature collection of boxes in longitude and latitude.
+/// The caller checks that the georeference converts to longitude and latitude.
+fn geojson(per_model: &[Vec<Detection>], geo: &GeoReference) -> serde_json::Value {
+    let features: Vec<_> = per_model
+        .iter()
+        .flatten()
+        .map(|d| {
+            let (x0, y0) = (f64::from(d.x), f64::from(d.y));
+            let (x1, y1) = (x0 + f64::from(d.size), y0 + f64::from(d.size));
+            // Counter-clockwise on a north-up map, as RFC 7946 asks of an outer ring.
+            let ring: Vec<_> = [(x0, y0), (x0, y1), (x1, y1), (x1, y0), (x0, y0)]
+                .iter()
+                .map(|&(col, row)| {
+                    let (lon, lat) = geo.to_lon_lat(col, row).expect("checked by the caller");
+                    [lon, lat]
+                })
+                .collect();
+            serde_json::json!({
+                "type": "Feature",
+                "geometry": { "type": "Polygon", "coordinates": [ring] },
+                "properties": {
+                    "label": d.label, "score": d.score, "x": d.x, "y": d.y, "size": d.size,
+                },
+            })
+        })
+        .collect();
+    serde_json::json!({ "type": "FeatureCollection", "features": features })
 }
 
 fn info(model: &Path) -> Result<()> {

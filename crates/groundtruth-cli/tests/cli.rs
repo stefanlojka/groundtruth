@@ -126,3 +126,130 @@ fn scan_json_and_annotate_output() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A 32x32 scene with a white 8x8 square at (12, 8), the brightness model's one detection.
+fn scene_with_square() -> RgbImage {
+    let mut scene = RgbImage::new(32, 32);
+    for y in 8..16 {
+        for x in 12..20 {
+            scene.put_pixel(x, y, Rgb([255, 255, 255]));
+        }
+    }
+    scene
+}
+
+/// Save a scene as a GeoTIFF in UTM zone 10N, 3 m per pixel, with map (500000, 4200000)
+/// at the top-left corner of the top-left pixel, or at its centre if `pixel_is_point`.
+fn write_geotiff(path: &std::path::Path, scene: &RgbImage, pixel_is_point: bool) {
+    use tiff::encoder::{TiffEncoder, colortype::RGB8};
+    use tiff::tags::Tag;
+    let raster_type = if pixel_is_point { 2 } else { 1 };
+    let keys: [u16; 16] = [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, raster_type, 3072, 0, 1, 32610];
+    let mut file = std::fs::File::create(path).unwrap();
+    let mut tiff = TiffEncoder::new(&mut file).unwrap();
+    let mut image = tiff.new_image::<RGB8>(scene.width(), scene.height()).unwrap();
+    let tags = image.encoder();
+    tags.write_tag(Tag::ModelTiepointTag, &[0.0, 0.0, 0.0, 500_000.0, 4_200_000.0, 0.0][..])
+        .unwrap();
+    tags.write_tag(Tag::ModelPixelScaleTag, &[3.0, 3.0, 0.0][..]).unwrap();
+    tags.write_tag(Tag::GeoKeyDirectoryTag, &keys[..]).unwrap();
+    image.write_data(scene.as_raw()).unwrap();
+}
+
+#[test]
+fn scan_reports_longitude_and_latitude_of_a_geotiff() {
+    let dir = temp_dir("geotiff");
+    // With pixel-is-point tags, the tie point is a pixel centre, half a pixel (1.5 m)
+    // right of and below the top-left corner.
+    for (pixel_is_point, corner) in
+        [(false, (500_000.0, 4_200_000.0)), (true, (499_998.5, 4_200_001.5))]
+    {
+        let scene_path = dir.join(format!("scene-{pixel_is_point}.tif"));
+        let geojson_path = dir.join(format!("found-{pixel_is_point}.geojson"));
+        write_geotiff(&scene_path, &scene_with_square(), pixel_is_point);
+
+        let out = bin()
+            .args(["scan", "-m"])
+            .arg(fixture("brightness.onnx"))
+            .arg(&scene_path)
+            .args(["--stride", "2", "--json", "--geojson"])
+            .arg(&geojson_path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["crs"], "EPSG:32610");
+        let found = &report["detections"][0];
+        assert_eq!((found["x"].as_u64(), found["y"].as_u64()), (Some(12), Some(8)));
+
+        let at = |col: f64, row: f64| {
+            groundtruth::geo::lon_lat(32610, corner.0 + 3.0 * col, corner.1 - 3.0 * row).unwrap()
+        };
+        let (lon, lat) = at(16.0, 12.0); // the centre of the 8x8 window at (12, 8)
+        assert!((found["lon"].as_f64().unwrap() - lon).abs() < 1e-12, "{found}");
+        assert!((found["lat"].as_f64().unwrap() - lat).abs() < 1e-12, "{found}");
+
+        let geojson: Value =
+            serde_json::from_str(&std::fs::read_to_string(&geojson_path).unwrap()).unwrap();
+        assert_eq!(geojson["type"], "FeatureCollection");
+        let feature = &geojson["features"][0];
+        assert_eq!(feature["properties"]["label"], "bright");
+        let ring = feature["geometry"]["coordinates"][0].as_array().unwrap();
+        let expected =
+            [at(12.0, 8.0), at(12.0, 16.0), at(20.0, 16.0), at(20.0, 8.0), at(12.0, 8.0)];
+        assert_eq!(ring.len(), expected.len());
+        for (point, (lon, lat)) in ring.iter().zip(expected) {
+            assert!((point[0].as_f64().unwrap() - lon).abs() < 1e-12, "{point}");
+            assert!((point[1].as_f64().unwrap() - lat).abs() < 1e-12, "{point}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_of_a_plain_image_has_no_coordinates_and_refuses_geojson() {
+    let dir = temp_dir("plain");
+    let scene_path = dir.join("scene.png");
+    scene_with_square().save(&scene_path).unwrap();
+    let scan = |extra: &[&str]| {
+        bin()
+            .args(["scan", "-m"])
+            .arg(fixture("brightness.onnx"))
+            .arg(&scene_path)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+
+    let out = scan(&["--json"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(report.get("crs").is_none(), "{report}");
+    assert!(report["detections"][0].get("lon").is_none(), "{report}");
+
+    let out = scan(&["--geojson", dir.join("found.geojson").to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("has no georeference"), "{stderr}");
+    assert!(!dir.join("found.geojson").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_refuses_images_with_more_than_8_bits_per_channel() {
+    let dir = temp_dir("16-bit");
+    let scene_path = dir.join("scene.png");
+    image::ImageBuffer::<Rgb<u16>, _>::from_pixel(32, 32, Rgb([4095, 4095, 4095]))
+        .save(&scene_path)
+        .unwrap();
+    let out = bin()
+        .args(["scan", "-m"])
+        .arg(fixture("brightness.onnx"))
+        .arg(&scene_path)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("has 16 bits per channel"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

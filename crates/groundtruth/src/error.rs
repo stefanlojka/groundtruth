@@ -29,6 +29,9 @@ pub enum Error {
     )]
     SceneTooSmall { width: u32, height: u32, tile_size: u32 },
 
+    #[error("cannot read the georeference of {0}")]
+    GeoTiff(String),
+
     #[error("ONNX Runtime error: {0}")]
     Runtime(#[from] ort::Error),
 }

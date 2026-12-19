@@ -292,6 +292,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tiff",
 ]
 
 [[package]]
@@ -304,6 +305,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "tiff",
 ]
 
 [[package]]
