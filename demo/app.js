@@ -10,7 +10,8 @@ const COLORS = { planes: "rgb(255, 64, 64)", ships: "rgb(64, 224, 255)" }; // th
 const MAX_WINDOWS = 20000;
 
 const $ = (id) => document.getElementById(id);
-const state = { meta: {}, result: null, upload: null, worker: null, cancelScan: null };
+// `threshold` is kept apart from its slider, which would round the model's to 0.001.
+const state = { meta: {}, result: null, threshold: 0.5, upload: null, worker: null, cancelScan: null };
 
 async function fetchOk(url) {
   const response = await fetch(url);
@@ -38,6 +39,7 @@ function showResult({ title, task, image, width, height, stride, scores }) {
     throw new Error(`${title}: ${scores.length} scores for ${xs.length * ys.length} windows`);
   }
   state.result = { title, task, image, width, height, stride, xs, ys, scores };
+  state.threshold = meta.threshold;
   $("threshold").value = meta.threshold;
   $("iou").value = 0.2;
   const m = meta.test_metrics;
@@ -51,7 +53,7 @@ function showResult({ title, task, image, width, height, stride, scores }) {
 
 function redraw() {
   const r = state.result;
-  const threshold = Number($("threshold").value);
+  const threshold = state.threshold;
   const iou = Number($("iou").value);
   $("threshold-value").textContent = threshold.toFixed(3);
   $("iou-value").textContent = iou.toFixed(2);
@@ -239,7 +241,10 @@ async function init() {
     $("examples").append(button);
   }
 
-  $("threshold").addEventListener("input", redraw);
+  $("threshold").addEventListener("input", (e) => {
+    state.threshold = Number(e.target.value);
+    redraw();
+  });
   $("iou").addEventListener("input", redraw);
   $("actual-size").addEventListener("change", (e) => {
     $("frame").classList.toggle("actual", e.target.checked);
