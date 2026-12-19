@@ -210,10 +210,13 @@ push and pull request.
 
 ## Known limitations
 
-- **The sample scenes overlap the training data.** The scenes bundled with the datasets
-  are probably the source of some training tiles. Scans of them show what the tool does,
-  but they aren't evidence that it generalizes; the results table, computed on held-out
-  scenes, is.
+- **Some sample scenes were used in training.** Matching every tile of the datasets pixel
+  for pixel against the scenes bundled with them shows that `scene_3.png` and `sfbay_1.png`
+  to `sfbay_3.png` supplied training tiles, and `sfbay_4.png` validation tiles, so scans of
+  them aren't evidence that the models generalize. `scene_1.png` and `scene_2.png` supplied
+  only test tiles, and `scene_4.png` and `lb_1.png` to `lb_4.png` contain no tile at all. On
+  those last five, checked by eye, 2 of the ships model's 27 detections are false (warehouse
+  roofs), and at most 6 of the planes model's 173.
 - **Narrow domain.** The models were trained on 3 m per pixel imagery of airports and
   harbors in California. Other resolutions, sensors or regions need retraining.
 - **A classifier, not a detector.** A sliding window over a yes/no classifier gives
@@ -222,9 +225,13 @@ push and pull request.
 
 Possible next steps:
 
-- Hard-negative mining: retrain on false positives collected from full-scene scans.
+- Labelled examples of ships moored along quays, to find the ships the model misses there.
 - GeoTIFF input, with detections in geographic coordinates.
 - An object detection model, for boxes of varying size and orientation.
+
+Hard-negative mining, retraining on false positives collected from full-scene scans, is
+not on the list: on the scenes held out of training, false positives are rare, and too few
+to show that retraining reduced them.
 
 ## Repository layout
 
