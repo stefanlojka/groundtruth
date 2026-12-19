@@ -58,7 +58,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: groundtruth-*.*
+          # The archives only: groundtruth-*.* would also match the folder, whose name has dots.
+          path: |
+            groundtruth-*.tar.gz
+            groundtruth-*.zip
           if-no-files-found: error
 
   release:

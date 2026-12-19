@@ -73,7 +73,9 @@ groundtruth scan -m models/planes.onnx airport.png --annotate planes.png
 ```
 
 The macOS binary is not signed. If macOS refuses to open it, run
-`xattr -d com.apple.quarantine groundtruth` once. To build from source instead, see below.
+`xattr -d com.apple.quarantine groundtruth` once. The Linux binaries need glibc 2.38 and
+GCC 14's libstdc++, as in Ubuntu 24.04 and Debian 13 or newer. To build from source
+instead, see below.
 
 ## Quick start
 
