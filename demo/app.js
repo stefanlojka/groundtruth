@@ -1,17 +1,22 @@
 // The groundtruth web demo. Examples come with every window's score computed in advance
 // (scripts/build_space.py), so they need no model; an uploaded image is scored in the browser
-// by scan-worker.js with ONNX Runtime Web, which, like the model, is only downloaded for that.
+// by scan-worker.js with ONNX Runtime Web, on the GPU where the browser offers WebGPU. The
+// runtime, like the model, is only downloaded for that.
 
 import { axisOrigins, detect } from "./detect.js";
 
 const TASKS = ["planes", "ships"];
 const COLORS = { planes: "rgb(255, 64, 64)", ships: "rgb(64, 224, 255)" }; // the CLI's palette
-// Scoring runs on one CPU thread in the browser, roughly 20-100 windows a second.
-const MAX_WINDOWS = 20000;
+// The most windows a scan may have: on an Apple M1 Pro the GPU scored about 900 (ships) to 2,000
+// (planes) windows a second, one CPU thread 45 to 80, so these take at most a few minutes.
+const MAX_WINDOWS = { GPU: 100000, CPU: 20000 };
 
 const $ = (id) => document.getElementById(id);
 // `threshold` is kept apart from its slider, which would round the model's to 0.001.
-const state = { meta: {}, result: null, threshold: 0.5, upload: null, worker: null, cancelScan: null };
+// `device` is where scans are expected to run, "GPU" or "CPU"; the worker reports where they did.
+const state = {
+  meta: {}, result: null, threshold: 0.5, device: "CPU", upload: null, worker: null, cancelScan: null,
+};
 
 async function fetchOk(url) {
   const response = await fetch(url);
@@ -112,7 +117,7 @@ async function loadExample(example, button) {
 
 /**
  * Score every window of an RGBA image in the scan worker, which keeps the model loaded between
- * scans. Returns a Float32Array in scan order, or null if the scan is cancelled.
+ * scans. Resolves to { scores (Float32Array in scan order), device }, or null if cancelled.
  */
 function scoreInWorker(task, pixels, width, xs, ys, onProgress) {
   state.worker ??= new Worker("scan-worker.js");
@@ -126,8 +131,8 @@ function scoreInWorker(task, pixels, width, xs, ys, onProgress) {
     };
     worker.onmessage = ({ data }) => {
       if (data.type === "status") setStatus(data.text);
-      else if (data.type === "progress") onProgress(data.done, data.total);
-      else if (data.type === "done") resolve(data.scores);
+      else if (data.type === "progress") onProgress(data.done, data.total, data.device);
+      else if (data.type === "done") resolve({ scores: data.scores, device: data.device });
       else reject(new Error(data.message));
     };
     worker.onerror = (event) => {
@@ -156,9 +161,9 @@ function updateEstimate() {
     axisOrigins(upload.width, size, stride).length * axisOrigins(upload.height, size, stride).length;
   let text = `${upload.width}x${upload.height} px: ${count.toLocaleString("en")} windows.`;
   if (count === 0) text += ` The ${currentTask()} model needs at least ${size}x${size} px.`;
-  else if (count > MAX_WINDOWS) text += ` At most ${MAX_WINDOWS.toLocaleString("en")} can be scanned here: crop the image or raise the stride.`;
+  else if (count > MAX_WINDOWS[state.device]) text += ` At most ${MAX_WINDOWS[state.device].toLocaleString("en")} can be scanned here: crop the image or raise the stride.`;
   $("estimate").textContent = text;
-  $("scan").disabled = count === 0 || count > MAX_WINDOWS;
+  $("scan").disabled = count === 0 || count > MAX_WINDOWS[state.device];
 }
 
 async function chooseFile(file) {
@@ -198,22 +203,23 @@ async function scanUpload() {
     progress.hidden = false;
     setStatus(`Starting the ${task} model…`);
     let started;
-    const scores = await scoreInWorker(task, pixels, upload.width, xs, ys, (done, total) => {
+    const scanned = await scoreInWorker(task, pixels, upload.width, xs, ys, (done, total, device) => {
       started ??= performance.now(); // time the scan, not the model download
       progress.value = done / total;
       const rate = done / ((performance.now() - started) / 1000);
       const left = Math.round((total - done) / rate);
-      setStatus(`Scanning: ${done.toLocaleString("en")} of ${total.toLocaleString("en")} windows, about ${left} s left`);
+      setStatus(`Scanning on the ${device}: ${done.toLocaleString("en")} of ${total.toLocaleString("en")} windows, about ${left} s left`);
     });
-    if (!scores) {
+    if (!scanned) {
       setStatus("Scan cancelled.");
       return;
     }
     const seconds = ((performance.now() - (started ?? performance.now())) / 1000).toFixed(1);
     document.querySelectorAll(".examples button").forEach((b) => b.classList.remove("active"));
     showResult({ title: upload.name, task, image: upload.bitmap, width: upload.width,
-                 height: upload.height, stride, scores });
-    setStatus(`Scanned in ${seconds} s.`);
+                 height: upload.height, stride, scores: scanned.scores });
+    setStatus(`Scanned on the ${scanned.device} in ${seconds} s.`);
+    state.device = scanned.device; // the size limit follows where scans really run
   } catch (error) {
     setStatus(`Scan failed: ${error.message}`, true);
   } finally {
@@ -226,6 +232,8 @@ async function scanUpload() {
 // --- Start-up ----------------------------------------------------------------------------
 
 async function init() {
+  const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+  state.device = adapter ? "GPU" : "CPU";
   const metas = await Promise.all(TASKS.map((t) => fetchOk(`models/${t}.json`).then((r) => r.json())));
   TASKS.forEach((task, i) => (state.meta[task] = metas[i]));
   const examples = await fetchOk("examples/index.json").then((r) => r.json());

@@ -126,8 +126,10 @@ runs in the browser:
 - The example scenes come with the score of every window, computed when the Space is built.
   They open instantly and download no model, and the threshold and overlap sliders re-run
   detection straight away.
-- An uploaded image is scored with ONNX Runtime Web. The model (about 43 MB) downloads on
-  the first scan.
+- An uploaded image is scored with ONNX Runtime Web, on the GPU where the browser supports
+  WebGPU and otherwise on the CPU. On an Apple M1 Pro the GPU is 20 to 25 times faster, with
+  the same detections on the example scenes. The model (about 43 MB) downloads on the first
+  scan.
 
 `demo/detect.js` follows the Rust detection step. The tests check it against
 `demo/scanner.py`, a NumPy port of the scanner, and check that against the Rust CLI.
@@ -188,7 +190,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 62 tests: data parsing and splitting, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome, and a full train-and-export run on a synthetic dataset |
+| Python | 66 tests: data parsing and splitting, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome on the GPU and the CPU, and a full train-and-export run on a synthetic dataset |
 | Rust   | 37 tests: window geometry, non-maximum suppression, metadata and shape validation, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that

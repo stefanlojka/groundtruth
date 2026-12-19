@@ -2,8 +2,10 @@
 
 Serves a site laid out like the Space, with the 8x8 brightness model standing in for both
 trained models, so no trained weights are needed; ONNX Runtime Web still comes from its CDN.
-Runs the installed Google Chrome through Playwright. When Chrome cannot be started the tests
-are skipped, unless GROUNDTRUTH_BROWSER_TESTS=required (as in CI), which makes that a failure.
+Runs the installed Google Chrome through Playwright, once as it comes, which scans on the GPU
+where Chrome offers WebGPU, and once with the GPU switched off, which scans on the CPU. When
+Chrome cannot be started the tests are skipped, unless GROUNDTRUTH_BROWSER_TESTS=required (as
+in CI), which makes that a failure.
 """
 
 import json
@@ -94,11 +96,12 @@ def base_url(site):
     server.shutdown()
 
 
-@pytest.fixture(scope="module")
-def browser():
+@pytest.fixture(scope="module", params=["as-installed", "no-gpu"])
+def browser(request):
+    args = ["--disable-gpu"] if request.param == "no-gpu" else []
     with playwright.sync_playwright() as p:
         try:
-            browser = p.chromium.launch(channel="chrome")
+            browser = p.chromium.launch(channel="chrome", args=args)
         except playwright.Error as error:
             if os.environ.get("GROUNDTRUTH_BROWSER_TESTS") == "required":
                 raise
@@ -108,7 +111,7 @@ def browser():
 
 
 @pytest.fixture
-def page(browser, base_url):
+def page(browser, base_url, request):
     page = browser.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -120,18 +123,26 @@ def page(browser, base_url):
     page.on("console", console)
     page.goto(base_url)
     playwright.expect(page.locator("#summary")).to_contain_text("Test scene")
+    # Where scans should run: on the GPU if this Chrome offers a WebGPU adapter.
+    has_gpu = page.evaluate("async () => Boolean(await navigator.gpu?.requestAdapter())")
+    page.expected_device = "GPU" if has_gpu else "CPU"
+    if request.node.callspec.params["browser"] == "no-gpu":
+        assert page.expected_device == "CPU", "--disable-gpu no longer hides the GPU"
     yield page
     page.close()
     assert errors == []
 
 
 def _wait_for_scan(page):
-    """Wait until the scan ends, and fail at once with the page's message if it failed."""
+    """Wait until the scan ends; fail at once with the page's message if it failed, or ran
+    somewhere other than expected."""
     status = page.locator("#status")
     playwright.expect(status).to_have_text(
-        re.compile(r"^(Scanned in |Scan failed|Scan cancelled)"), timeout=SCAN_TIMEOUT_MS
+        re.compile(r"^(Scanned on |Scan failed|Scan cancelled)"), timeout=SCAN_TIMEOUT_MS
     )
-    assert status.inner_text().startswith("Scanned in "), status.inner_text()
+    assert status.inner_text().startswith(f"Scanned on the {page.expected_device} in "), (
+        status.inner_text()
+    )
 
 
 def _table(page) -> list[tuple[int, int, float]]:

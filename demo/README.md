@@ -20,8 +20,9 @@ trains the models in Python and runs them in Rust. Everything runs in your brows
 
 - **Examples** come with the score of every window computed in advance, so they open
   instantly and download no model. The threshold and overlap sliders re-run detection live.
-- **Your own image** is scored with [ONNX Runtime Web](https://onnxruntime.ai) on your CPU.
-  The model (about 43 MB) downloads on the first scan and is cached by the browser.
+- **Your own image** is scored with [ONNX Runtime Web](https://onnxruntime.ai), on your GPU
+  where the browser supports WebGPU and otherwise on your CPU. The model (about 43 MB)
+  downloads on the first scan and is cached by the browser.
 
 Detection follows the Rust runtime step for step; the project's tests check the page's code
 against the Python port of the scanner, and that against the Rust command-line tool.
@@ -41,9 +42,12 @@ Test tiles come from scenes held out of training. The small ship test set means 
 - Trained on Planet imagery of airports and harbors in California at 3 m per pixel. Other
   resolutions, sensors or regions need retraining; resizing an image does not fix this.
 - Boxes have the fixed size of the model's tile. Ships moored along a quay are often missed.
-- Scanning an uploaded image uses one CPU thread of your machine, at roughly 20 to 100
-  windows a second; the page scans at most 20,000 windows. Crop large images, or raise the
+- On the GPU of an Apple M1 Pro, a scan covers about 900 (ships) to 2,000 (planes) windows a
+  second, and the page scans up to 100,000 windows. Without WebGPU it runs on one CPU thread,
+  at 45 to 80 windows a second, and scans up to 20,000. Crop large images, or raise the
   stride.
+- GPU scores have been compared with the CPU's only on an Apple M1 Pro, where they agreed to
+  within 1e-5. Other GPUs may round differently, which can rarely change a borderline result.
 
 ## License and attribution
 
