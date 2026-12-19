@@ -23,6 +23,8 @@ jobs:
       - run: uv run pytest
         env:
           GROUNDTRUTH_BIN: target/debug/groundtruth
+          # The web demo's page tests drive the runner's Google Chrome; fail if it can't start.
+          GROUNDTRUTH_BROWSER_TESTS: required
 
   python-minimum:
     # The oldest supported Python with every direct dependency at its lowest allowed

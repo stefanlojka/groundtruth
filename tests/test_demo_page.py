@@ -1,0 +1,203 @@
+"""The web demo's page in a real browser, checked against the Python scanner.
+
+Serves a site laid out like the Space, with the 8x8 brightness model standing in for both
+trained models, so no trained weights are needed; ONNX Runtime Web still comes from its CDN.
+Runs the installed Google Chrome through Playwright. When Chrome cannot be started the tests
+are skipped, unless GROUNDTRUTH_BROWSER_TESTS=required (as in CI), which makes that a failure.
+"""
+
+import json
+import os
+import re
+import shutil
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from build_space import DEMO, DEMO_FILES
+from scanner import Model, axis_origins, detect, scan, score_windows
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+FIXTURE = Path(__file__).resolve().parent.parent / "crates/groundtruth/tests/fixtures"
+# Off the threshold slider's 0.001 grid, like a trained model's threshold. The scene has a
+# window scoring exactly 0.5, which counts only if the page uses the threshold unrounded.
+THRESHOLD = 0.5004
+EXAMPLE_STRIDE = 4
+UPLOAD_STRIDE = 2  # the page's default for an 8 px tile
+SCAN_TIMEOUT_MS = 60_000  # includes fetching ONNX Runtime Web from its CDN
+
+
+def _scene() -> np.ndarray:
+    """Dark noise with bright patches, and an 8x8 checkerboard on black at (8, 40).
+
+    The window exactly on the checkerboard scores 0.5; every window around it covers at
+    most half of it, so it is the only window there that reaches 0.5.
+    """
+    rng = np.random.default_rng(3)
+    scene = rng.integers(0, 80, size=(60, 72, 3), dtype=np.uint8)
+    for x, y, w, h, value in [(4, 4, 8, 8, 250), (30, 10, 10, 6, 220), (50, 40, 8, 8, 240)]:
+        scene[y : y + h, x : x + w] = value
+    scene[32:56, 0:24] = 0
+    checks = (np.indices((8, 8)).sum(axis=0) % 2) * 255
+    scene[40:48, 8:16] = checks[..., None]
+    return scene
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory) -> Path:
+    root = tmp_path_factory.mktemp("site")
+    for name in DEMO_FILES:
+        shutil.copy2(DEMO / name, root / name)
+    sidecar = json.loads((FIXTURE / "brightness.json").read_text())
+    sidecar |= {
+        "threshold": THRESHOLD,
+        "test_metrics": {"accuracy": 1.0, "precision": 1.0, "recall": 1.0},
+        "dataset": {"splits": {"test": {"tiles": 1}}},
+    }
+    (root / "models").mkdir()
+    for task in ("planes", "ships"):
+        shutil.copy2(FIXTURE / "brightness.onnx", root / "models" / f"{task}.onnx")
+        (root / "models" / f"{task}.json").write_text(json.dumps(sidecar))
+
+    scene = _scene()
+    (root / "examples").mkdir()
+    Image.fromarray(scene).save(root / "examples" / "scene.png")
+    Image.fromarray(scene).save(root / "examples" / "thumb.png")
+    _, _, scores = score_windows(Model(root / "models" / "planes.onnx"), scene, EXAMPLE_STRIDE)
+    scores.astype("<f4").tofile(root / "examples" / "scene.bin")
+    example = {"id": "scene", "title": "Test scene", "task": "planes",
+               "image": "examples/scene.png", "thumbnail": "examples/thumb.png",
+               "scores": "examples/scene.bin", "width": scene.shape[1],
+               "height": scene.shape[0], "stride": EXAMPLE_STRIDE}  # fmt: skip
+    (root / "examples" / "index.json").write_text(json.dumps([example]))
+    Image.fromarray(scene).save(root / "upload.png")
+    big = np.zeros((140, 140, 3), dtype=np.uint8)  # at stride 1, 17,689 windows: under the cap
+    Image.fromarray(big).save(root / "big.png")
+    return root
+
+
+@pytest.fixture(scope="module")
+def base_url(site):
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(site)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/"
+    server.shutdown()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel="chrome")
+        except playwright.Error as error:
+            if os.environ.get("GROUNDTRUTH_BROWSER_TESTS") == "required":
+                raise
+            pytest.skip(f"Google Chrome could not be started: {error.message.splitlines()[0]}")
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def page(browser, base_url):
+    page = browser.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def console(message):
+        if message.type == "error" and not message.location["url"].endswith("/favicon.ico"):
+            errors.append(message.text)
+
+    page.on("console", console)
+    page.goto(base_url)
+    playwright.expect(page.locator("#summary")).to_contain_text("Test scene")
+    yield page
+    page.close()
+    assert errors == []
+
+
+def _wait_for_scan(page):
+    """Wait until the scan ends, and fail at once with the page's message if it failed."""
+    status = page.locator("#status")
+    playwright.expect(status).to_have_text(
+        re.compile(r"^(Scanned in |Scan failed|Scan cancelled)"), timeout=SCAN_TIMEOUT_MS
+    )
+    assert status.inner_text().startswith("Scanned in "), status.inner_text()
+
+
+def _table(page) -> list[tuple[int, int, float]]:
+    rows = page.locator("#table tbody tr").all()
+    cells = [row.locator("td").all_inner_texts() for row in rows]
+    return [(int(c[1]), int(c[2]), float(c[4])) for c in cells]
+
+
+def _assert_shows(page, title, task, found, windows):
+    noun = "bright" if len(found) == 1 else task  # the label for one, the task for several
+    playwright.expect(page.locator("#summary")).to_contain_text(
+        f"{title}: {len(found)} {noun} found among {windows:,} windows"
+    )
+    shown = _table(page)
+    assert [(x, y) for x, y, _ in shown] == [(d.x, d.y) for d in found]
+    for (_, _, score), d in zip(shown, found, strict=True):
+        assert abs(score - d.score) <= 0.0005 + 1e-9  # the table shows 3 decimals
+
+
+def test_an_example_shows_the_detections_of_its_precomputed_scores(page, site):
+    xs, ys = axis_origins(72, 8, EXAMPLE_STRIDE), axis_origins(60, 8, EXAMPLE_STRIDE)
+    scores = np.fromfile(site / "examples" / "scene.bin", dtype="<f4").reshape(len(ys), len(xs))
+    assert scores[ys.index(40), xs.index(8)] == np.float32(0.5), "scene lost its 0.5 window"
+
+    found = detect(xs, ys, scores, 8, "bright", THRESHOLD, 0.2)
+    assert all((d.x, d.y) != (8, 40) for d in found)
+    _assert_shows(page, "Test scene", "planes", found, len(xs) * len(ys))
+
+
+def test_the_sliders_rerun_detection(page, site):
+    xs, ys = axis_origins(72, 8, EXAMPLE_STRIDE), axis_origins(60, 8, EXAMPLE_STRIDE)
+    scores = np.fromfile(site / "examples" / "scene.bin", dtype="<f4").reshape(len(ys), len(xs))
+
+    page.locator("#threshold").fill("0.3")
+    page.locator("#iou").fill("0.5")
+
+    found = detect(xs, ys, scores, 8, "bright", 0.3, 0.5)
+    assert len(found) > len(detect(xs, ys, scores, 8, "bright", THRESHOLD, 0.2))
+    _assert_shows(page, "Test scene", "planes", found, len(xs) * len(ys))
+
+
+def test_an_uploaded_image_is_scanned_in_the_browser(page, site):
+    page.locator("#file").set_input_files(site / "upload.png")
+    page.locator('input[name="task"][value="ships"]').check()
+    playwright.expect(page.locator("#stride")).to_have_value(str(UPLOAD_STRIDE))
+    page.locator("#scan").click()
+    _wait_for_scan(page)
+
+    found = scan(Model(site / "models" / "ships.onnx"), _scene(), stride=UPLOAD_STRIDE)
+    windows = len(axis_origins(72, 8, UPLOAD_STRIDE)) * len(axis_origins(60, 8, UPLOAD_STRIDE))
+    assert len(found) > 1
+    _assert_shows(page, "upload.png", "ships", found, windows)
+
+
+def test_a_scan_can_be_cancelled_and_another_started(page, site):
+    page.locator("#file").set_input_files(site / "big.png")
+    page.locator("#stride").fill("1")
+    page.locator("#scan").click()
+    page.locator("#cancel").click()
+
+    playwright.expect(page.locator("#status")).to_have_text("Scan cancelled.")
+    playwright.expect(page.locator("#cancel")).to_be_hidden()
+    playwright.expect(page.locator("#scan")).to_be_enabled()
+    playwright.expect(page.locator("#summary")).to_contain_text("Test scene")  # result kept
+
+    page.locator("#file").set_input_files(site / "upload.png")
+    page.locator("#scan").click()
+    _wait_for_scan(page)
+    playwright.expect(page.locator("#summary")).to_contain_text("upload.png:")

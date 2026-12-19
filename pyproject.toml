@@ -21,6 +21,7 @@ gt-train = "groundtruth.cli:main"
 
 [dependency-groups]
 dev = [
+    "playwright>=1.66",
     "pytest>=8.4",
     "ruff>=0.14",
 ]
@@ -46,11 +47,11 @@ torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["demo"]
+pythonpath = ["demo", "scripts"]
 
 [tool.ruff]
 line-length = 100
-src = ["python", "demo"]
+src = ["python", "demo", "scripts"]
 target-version = "py311"
 
 [tool.ruff.lint]
