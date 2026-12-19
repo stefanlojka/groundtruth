@@ -190,7 +190,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 66 tests: data parsing and splitting, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome on the GPU and the CPU, and a full train-and-export run on a synthetic dataset |
+| Python | 68 tests: data parsing and splitting, finding tiles in scenes, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome on the GPU and the CPU, and a full train-and-export run on a synthetic dataset |
 | Rust   | 37 tests: window geometry, non-maximum suppression, metadata and shape validation, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that
@@ -211,7 +211,7 @@ push and pull request.
 ## Known limitations
 
 - **Some sample scenes were used in training.** Matching every tile of the datasets pixel
-  for pixel against the scenes bundled with them shows that `scene_3.png` and `sfbay_1.png`
+  for pixel against the scenes bundled with them (`scripts/scene_sources.py`) shows that `scene_3.png` and `sfbay_1.png`
   to `sfbay_3.png` supplied training tiles, and `sfbay_4.png` validation tiles, so scans of
   them aren't evidence that the models generalize. `scene_1.png` and `scene_2.png` supplied
   only test tiles, and `scene_4.png` and `lb_1.png` to `lb_4.png` contain no tile at all. On
@@ -241,7 +241,7 @@ tests/                  Python test suite
 crates/groundtruth/     Rust library: model loading, tile classification, scene scanning
 crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
-scripts/                ONNX test fixture generator; Space builder for the demo
+scripts/                ONNX test fixture generator; Space builder for the demo; scene sources
 docs/                   images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
