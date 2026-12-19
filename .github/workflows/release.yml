@@ -1,0 +1,102 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds the command-line tool for each platform, checks that
+# every build runs a model, and creates a draft GitHub release with the archives and the
+# trained models. Nothing is public until the draft is published by hand.
+# Running the workflow by hand builds and checks the archives without releasing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          # The oldest supported Ubuntu, so the binaries need no newer glibc than 2.35.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p groundtruth-cli
+      - name: Check that the build runs a model
+        run: |
+          bin=target/release/groundtruth
+          fixtures=crates/groundtruth/tests/fixtures
+          "$bin" --version
+          "$bin" scan -m "$fixtures/brightness.onnx" "$fixtures/square.png" --stride 2 \
+            | tee scan.txt
+          grep -E '^bright +12 +8 +8 +1\.000' scan.txt
+      - name: Package
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "groundtruth-cli") | .version')
+          name="groundtruth-$version-${{ matrix.target }}"
+          mkdir "$name"
+          cp README.md LICENSE "$name/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/groundtruth.exe "$name/"
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            cp target/release/groundtruth "$name/"
+            tar -czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: groundtruth-*.*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the crate version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "groundtruth-cli") | .version')
+          test "$GITHUB_REF_NAME" = "v$version" \
+            || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Fetch the trained models from the web demo
+        run: |
+          mkdir models
+          for file in planes.onnx planes.json ships.onnx ships.json; do
+            curl -sSfL -o "models/$file" \
+              "https://huggingface.co/spaces/stefanlojka/groundtruth/resolve/main/models/$file"
+          done
+          tar -xzf dist/groundtruth-*-x86_64-unknown-linux-gnu.tar.gz
+          bin=$(echo groundtruth-*-x86_64-unknown-linux-gnu/groundtruth)
+          for task in planes ships; do
+            "$bin" info "models/$task.onnx"
+            "$bin" classify -m "models/$task.onnx" crates/groundtruth/tests/fixtures/square.png
+          done
+          zip -q "dist/groundtruth-models-$GITHUB_REF_NAME.zip" models/*  # unpacks to models/
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "groundtruth $GITHUB_REF_NAME" --generate-notes ./*

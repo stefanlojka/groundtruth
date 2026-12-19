@@ -62,6 +62,19 @@ Both datasets come from 3 m per pixel Planet imagery of California.
 | Web demo  | A static page with ONNX Runtime Web                               |
 | Tooling   | uv, ruff, pytest, rustfmt, clippy, GitHub Actions                 |
 
+## Install
+
+Each [release](https://github.com/stefanlojka/groundtruth/releases) has the command-line
+tool for macOS (Apple silicon), Linux (x86_64 and ARM) and Windows (x86_64), and the
+trained models. Unpack the tool and the models side by side:
+
+```sh
+groundtruth scan -m models/planes.onnx airport.png --annotate planes.png
+```
+
+The macOS binary is not signed. If macOS refuses to open it, run
+`xattr -d com.apple.quarantine groundtruth` once. To build from source instead, see below.
+
 ## Quick start
 
 Prerequisites: [uv](https://docs.astral.sh/uv/) and Rust 1.92 or newer. uv installs
