@@ -96,6 +96,15 @@ function redraw() {
 
 // --- Examples ----------------------------------------------------------------------------
 
+/** Scroll to the result if it is out of sight, as on a phone, where it sits below the controls. */
+function revealResult() {
+  const view = document.querySelector(".view");
+  if (view.getBoundingClientRect().top > window.innerHeight - 120) {
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    view.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
+  }
+}
+
 async function loadExample(example, button) {
   document.querySelectorAll(".examples button").forEach((b) => b.classList.remove("active"));
   button.classList.add("active");
@@ -225,6 +234,7 @@ async function scanUpload() {
     showResult({ title: upload.name, task, image: upload.bitmap, width: upload.width,
                  height: upload.height, stride, scores: scanned.scores });
     setStatus(`Scanned on the ${scanned.device} in ${seconds} s.`);
+    revealResult();
     state.device = scanned.device; // the size limit follows where scans really run
   } catch (error) {
     setStatus(`Scan failed: ${error.message}`, true);
@@ -250,7 +260,7 @@ async function init() {
     button.innerHTML = `<img src="${example.thumbnail}" alt="" /><span>${example.title}</span>` +
       `<small>${example.task}</small>`;
     button.addEventListener("click", () =>
-      loadExample(example, button).catch((e) => setStatus(e.message, true)),
+      loadExample(example, button).then(revealResult).catch((e) => setStatus(e.message, true)),
     );
     $("examples").append(button);
   }
@@ -287,7 +297,8 @@ async function init() {
   $("scan").addEventListener("click", scanUpload);
   $("cancel").addEventListener("click", () => state.cancelScan?.());
 
-  $("examples").querySelector("button")?.click();
+  const first = $("examples").querySelector("button");
+  if (first) loadExample(examples[0], first).catch((e) => setStatus(e.message, true)); // no scroll
 }
 
 init().catch((error) => setStatus(`The demo failed to start: ${error.message}`, true));

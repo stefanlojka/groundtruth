@@ -111,8 +111,14 @@ def browser(request):
 
 
 @pytest.fixture
-def page(browser, base_url, request):
-    page = browser.new_page()
+def viewport():
+    """The browser window's size; wide enough for the page's two columns."""
+    return {"width": 1280, "height": 720}
+
+
+@pytest.fixture
+def page(browser, base_url, request, viewport):
+    page = browser.new_page(viewport=viewport)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
 
@@ -212,3 +218,38 @@ def test_a_scan_can_be_cancelled_and_another_started(page, site):
     page.locator("#scan").click()
     _wait_for_scan(page)
     playwright.expect(page.locator("#summary")).to_contain_text("upload.png:")
+
+
+def test_on_a_wide_screen_the_result_is_beside_the_controls_and_nothing_scrolls(page, site):
+    scroll = "window.scrollY"
+    # Playwright scrolls a button into view to click it, so compare with just after.
+    page.locator(".examples button").first.click()
+    clicked_at = page.evaluate(scroll)
+    page.wait_for_timeout(500)  # long enough for a smooth scroll to have started
+    assert page.evaluate(scroll) == clicked_at
+
+    page.locator("#file").set_input_files(site / "upload.png")
+    page.locator("#scan").click()
+    clicked_at = page.evaluate(scroll)
+    _wait_for_scan(page)
+    page.wait_for_timeout(500)
+    assert page.evaluate(scroll) == clicked_at
+    playwright.expect(page.locator(".view")).to_be_in_viewport()
+
+
+@pytest.mark.parametrize("viewport", [{"width": 390, "height": 844}], ids=["phone"])
+def test_on_a_phone_the_result_comes_into_view_after_a_choice(page, site):
+    view = page.locator(".view")
+    # Opening the page shows its top, although the first example's result is further down.
+    page.wait_for_timeout(500)  # long enough for a smooth scroll to have started
+    assert page.evaluate("window.scrollY") == 0
+    playwright.expect(view).not_to_be_in_viewport()
+
+    page.locator(".examples button").first.click()
+    playwright.expect(view).to_be_in_viewport()
+
+    page.evaluate("window.scrollTo(0, 0)")
+    page.locator("#file").set_input_files(site / "upload.png")
+    page.locator("#scan").click()
+    _wait_for_scan(page)
+    playwright.expect(view).to_be_in_viewport()

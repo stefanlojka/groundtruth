@@ -212,7 +212,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 68 tests: data parsing and splitting, finding tiles in scenes, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome on the GPU and the CPU, and a full train-and-export run on a synthetic dataset |
+| Python | 72 tests: data parsing and splitting, finding tiles in scenes, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome on the GPU and the CPU (including phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 45 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that
