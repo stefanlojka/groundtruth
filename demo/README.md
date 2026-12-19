@@ -23,6 +23,8 @@ trains the models in Python and runs them in Rust. Everything runs in your brows
 - **Your own image** is scored with [ONNX Runtime Web](https://onnxruntime.ai), on your GPU
   where the browser supports WebGPU and otherwise on your CPU. The model (about 43 MB)
   downloads on the first scan and is cached by the browser.
+- **A GeoTIFF**, such as a Planet visual product, also gets the longitude and latitude of each
+  detection, which you can save as GeoJSON.
 
 Detection follows the Rust runtime step for step; the project's tests check the page's code
 against the Python port of the scanner, and that against the Rust command-line tool.

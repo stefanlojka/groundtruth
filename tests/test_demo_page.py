@@ -81,7 +81,31 @@ def site(tmp_path_factory) -> Path:
     Image.fromarray(scene).save(root / "upload.png")
     big = np.zeros((140, 140, 3), dtype=np.uint8)  # at stride 1, 17,689 windows: under the cap
     Image.fromarray(big).save(root / "big.png")
+    _save_geotiff(root / "geo.tif", scene, GEO_SCALE)
+    _save_geotiff(root / "coarse.tif", scene, (3e-4, 3e-4))  # pixels about 26 m on the ground
+    Image.fromarray(scene[..., 0].astype(np.uint16) * 257).save(root / "deep.tif")
     return root
+
+
+# Where geo.tif is: the top-left corner of its top-left pixel, and pixel width and height, in
+# degrees of longitude and latitude (about 3 m on the ground at this latitude).
+GEO_ORIGIN = (-122.4, 37.6)
+GEO_SCALE = (3.4e-5, 2.7e-5)
+
+
+def _save_geotiff(path, scene, scale):
+    """Save `scene` as a GeoTIFF in longitude and latitude (EPSG:4326) at GEO_ORIGIN."""
+    from PIL.TiffImagePlugin import ImageFileDirectory_v2
+
+    short, double = 3, 12
+    tags = ImageFileDirectory_v2()
+    tags[33550], tags.tagtype[33550] = (*scale, 0.0), double  # ModelPixelScale
+    tags[33922], tags.tagtype[33922] = (0.0, 0.0, 0.0, *GEO_ORIGIN, 0.0), double  # ModelTiepoint
+    # GeoKeyDirectory: version 1.1.0 with 3 keys, then geographic model (1024 = 2), pixels as
+    # areas (1025 = 1) and WGS 84 (2048 = 4326).
+    keys = (1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326)
+    tags[34735], tags.tagtype[34735] = keys, short
+    Image.fromarray(scene).save(path, tiffinfo=tags)
 
 
 @pytest.fixture(scope="module")
@@ -248,8 +272,64 @@ def test_on_a_phone_the_result_comes_into_view_after_a_choice(page, site):
     page.locator(".examples button").first.click()
     playwright.expect(view).to_be_in_viewport()
 
+    # A GeoTIFF's table has two more columns, which must not widen the page.
     page.evaluate("window.scrollTo(0, 0)")
-    page.locator("#file").set_input_files(site / "upload.png")
+    page.locator("#file").set_input_files(site / "geo.tif")
     page.locator("#scan").click()
     _wait_for_scan(page)
     playwright.expect(view).to_be_in_viewport()
+    playwright.expect(page.locator("th.geo").first).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") == 390
+
+
+def test_a_geotiff_is_scanned_and_its_detections_located_and_saved(page, site):
+    page.locator("#file").set_input_files(site / "geo.tif")
+    playwright.expect(page.locator("#status")).to_contain_text("pixels are 3.00 m on the ground")
+    page.locator("#scan").click()
+    _wait_for_scan(page)
+
+    found = scan(Model(site / "models" / "planes.onnx"), _scene(), stride=UPLOAD_STRIDE)
+    assert len(found) > 1
+    windows = len(axis_origins(72, 8, UPLOAD_STRIDE)) * len(axis_origins(60, 8, UPLOAD_STRIDE))
+    _assert_shows(page, "geo.tif", "planes", found, windows)
+
+    (lon0, lat0), (sx, sy) = GEO_ORIGIN, GEO_SCALE
+
+    def lon_lat(x, y):
+        return [lon0 + x * sx, lat0 - y * sy]
+
+    playwright.expect(page.locator("th.geo").first).to_be_visible()
+    rows = page.locator("#table tbody tr").all_inner_texts()
+    for row, d in zip(rows, found, strict=True):
+        lon, lat = (float(v) for v in row.split("\t")[5:7])
+        centre = lon_lat(d.x + d.size / 2, d.y + d.size / 2)
+        assert [lon, lat] == pytest.approx(centre, abs=1e-6), row
+
+    with page.expect_download() as download:
+        page.locator("#geojson").click()
+    assert download.value.suggested_filename == "geo.geojson"
+    features = json.loads(Path(download.value.path()).read_text())["features"]
+    assert len(features) == len(found)
+    d, ring = found[0], features[0]["geometry"]["coordinates"][0]
+    x0, y0, x1, y1 = d.x, d.y, d.x + d.size, d.y + d.size
+    corners = [lon_lat(x0, y0), lon_lat(x0, y1), lon_lat(x1, y1), lon_lat(x1, y0), lon_lat(x0, y0)]
+    assert np.allclose(ring, corners, rtol=0, atol=1e-9)
+    assert features[0]["properties"]["label"] == "bright"
+
+    # A plain image has no coordinates to show or save.
+    page.locator("#file").set_input_files(site / "upload.png")
+    page.locator("#scan").click()
+    _wait_for_scan(page)
+    playwright.expect(page.locator("th.geo").first).to_be_hidden()
+    playwright.expect(page.locator("#geojson")).to_be_hidden()
+
+
+def test_a_geotiff_with_the_wrong_pixel_size_warns_and_a_16_bit_one_is_refused(page, site):
+    status = page.locator("#status")
+    page.locator("#file").set_input_files(site / "coarse.tif")
+    playwright.expect(status).to_contain_text("may miss or invent objects")
+    playwright.expect(status).to_have_class(re.compile("error"))
+    playwright.expect(page.locator("#upload")).to_be_visible()  # it can still be scanned
+
+    page.locator("#file").set_input_files(site / "deep.tif")
+    playwright.expect(status).to_contain_text("has 16 bits per channel")

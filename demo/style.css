@@ -46,6 +46,9 @@ progress { width: 100%; }
 .frame { overflow: auto; max-height: 80vh; border-radius: 4px; }
 .frame canvas { display: block; width: 100%; height: auto; }
 .frame.actual canvas { width: auto; }
+/* On a phone the table, with longitude and latitude, is wider than the card: scroll it there. */
+.view { min-width: 0; }
+.table-scroll { overflow-x: auto; }
 table { border-collapse: collapse; margin-top: 0.8rem; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
 th, td { padding: 0.2rem 0.8rem 0.2rem 0; text-align: right; border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child { text-align: left; }

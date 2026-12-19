@@ -152,6 +152,10 @@ runs in the browser:
   WebGPU and otherwise on the CPU. On an Apple M1 Pro the GPU is 20 to 25 times faster, with
   the same detections on the example scenes. The model (about 43 MB) downloads on the first
   scan.
+- An uploaded GeoTIFF is read with [geotiff.js](https://geotiffjs.github.io), and its
+  detections get longitude and latitude and can be saved as GeoJSON, as with the CLI.
+  `demo/geo.js` follows the Rust georeferencing, with the same projections and pixel-size
+  warning; the tests check it against PROJ, and the page against the CLI.
 
 `demo/detect.js` follows the Rust detection step. The tests check it against
 `demo/scanner.py`, a NumPy port of the scanner, and check that against the Rust CLI.
@@ -212,7 +216,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 72 tests: data parsing and splitting, finding tiles in scenes, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome on the GPU and the CPU (including phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 78 tests: data parsing and splitting, finding tiles in scenes, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 45 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that

@@ -29,8 +29,8 @@
           downloads on the first scan and is cached.
         </p>
         <label id="drop" class="drop">
-          <input id="file" type="file" accept="image/png,image/jpeg,image/webp" />
-          <span>Drop an image here, or click to choose one</span>
+          <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/tiff,.tif,.tiff" />
+          <span>Drop an image or GeoTIFF here, or choose one</span>
         </label>
         <div id="upload" hidden>
           <fieldset>
@@ -66,13 +66,21 @@
       <section class="view">
         <p id="summary" class="summary"></p>
         <div id="frame" class="frame"><canvas id="canvas"></canvas></div>
-        <label class="row"><input id="actual-size" type="checkbox" /> Show at actual size</label>
-        <table id="table">
-          <thead>
-            <tr><th>label</th><th>x</th><th>y</th><th>size</th><th>score</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
+        <div class="row">
+          <label><input id="actual-size" type="checkbox" /> Show at actual size</label>
+          <button id="geojson" type="button" hidden>Save as GeoJSON</button>
+        </div>
+        <div class="table-scroll">
+          <table id="table">
+            <thead>
+              <tr>
+                <th>label</th><th>x</th><th>y</th><th>size</th><th>score</th>
+                <th class="geo" hidden>lon</th><th class="geo" hidden>lat</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </section>
     </main>
 
