@@ -123,7 +123,8 @@ products are refused). `scan` then also reports the longitude and latitude of ea
 detection's centre, and `--geojson` saves the boxes for GIS tools. Coordinates are
 converted from WGS 84, its UTM zones and Web Mercator; other projections give pixel
 positions only. On GDAL-written GeoTIFFs of an airport scene, the coordinates agree with
-GDAL and PROJ to within a millimetre.
+GDAL and PROJ to within a millimetre. A warning goes to stderr when a GeoTIFF's pixels are
+smaller than 2 m or larger than 4.5 m on the ground, since the models were trained on 3 m.
 
 ### Web demo
 
@@ -199,7 +200,7 @@ Scan times on an Apple M1 Pro:
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
 | Python | 68 tests: data parsing and splitting, finding tiles in scenes, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's page in Google Chrome on the GPU and the CPU, and a full train-and-export run on a synthetic dataset |
-| Rust   | 43 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
+| Rust   | 45 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that
 scores a tile by its mean brightness, so they need no trained weights or downloaded data.

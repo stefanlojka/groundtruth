@@ -138,9 +138,10 @@ fn scene_with_square() -> RgbImage {
     scene
 }
 
-/// Save a scene as a GeoTIFF in UTM zone 10N, 3 m per pixel, with map (500000, 4200000)
-/// at the top-left corner of the top-left pixel, or at its centre if `pixel_is_point`.
-fn write_geotiff(path: &std::path::Path, scene: &RgbImage, pixel_is_point: bool) {
+/// Save a scene as a GeoTIFF in UTM zone 10N, `pixel_m` map units per pixel, with map
+/// (500000, 4200000) at the top-left corner of the top-left pixel, or at its centre if
+/// `pixel_is_point`.
+fn write_geotiff(path: &std::path::Path, scene: &RgbImage, pixel_is_point: bool, pixel_m: f64) {
     use tiff::encoder::{TiffEncoder, colortype::RGB8};
     use tiff::tags::Tag;
     let raster_type = if pixel_is_point { 2 } else { 1 };
@@ -151,7 +152,7 @@ fn write_geotiff(path: &std::path::Path, scene: &RgbImage, pixel_is_point: bool)
     let tags = image.encoder();
     tags.write_tag(Tag::ModelTiepointTag, &[0.0, 0.0, 0.0, 500_000.0, 4_200_000.0, 0.0][..])
         .unwrap();
-    tags.write_tag(Tag::ModelPixelScaleTag, &[3.0, 3.0, 0.0][..]).unwrap();
+    tags.write_tag(Tag::ModelPixelScaleTag, &[pixel_m, pixel_m, 0.0][..]).unwrap();
     tags.write_tag(Tag::GeoKeyDirectoryTag, &keys[..]).unwrap();
     image.write_data(scene.as_raw()).unwrap();
 }
@@ -166,7 +167,7 @@ fn scan_reports_longitude_and_latitude_of_a_geotiff() {
     {
         let scene_path = dir.join(format!("scene-{pixel_is_point}.tif"));
         let geojson_path = dir.join(format!("found-{pixel_is_point}.geojson"));
-        write_geotiff(&scene_path, &scene_with_square(), pixel_is_point);
+        write_geotiff(&scene_path, &scene_with_square(), pixel_is_point, 3.0);
 
         let out = bin()
             .args(["scan", "-m"])
@@ -179,6 +180,11 @@ fn scan_reports_longitude_and_latitude_of_a_geotiff() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let report: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["crs"], "EPSG:32610");
+        // 3 m in UTM is 3 / 0.9996 m on the ground near the zone's central meridian.
+        let pixel_size = report["pixel_size_m"].as_f64().unwrap();
+        assert!((pixel_size - 3.0 / 0.9996).abs() < 0.01, "{pixel_size}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("warning"), "{stderr}");
         let found = &report["detections"][0];
         assert_eq!((found["x"].as_u64(), found["y"].as_u64()), (Some(12), Some(8)));
 
@@ -251,5 +257,30 @@ fn scan_refuses_images_with_more_than_8_bits_per_channel() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("has 16 bits per channel"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_warns_when_pixels_are_far_from_the_trained_size() {
+    let dir = temp_dir("pixel-size");
+    for (pixel_m, warned) in [(1.9, true), (2.1, false), (4.4, false), (4.6, true), (0.5, true)] {
+        let scene_path = dir.join(format!("scene-{pixel_m}.tif"));
+        write_geotiff(&scene_path, &scene_with_square(), false, pixel_m);
+        let out = bin()
+            .args(["scan", "-m"])
+            .arg(fixture("brightness.onnx"))
+            .arg(&scene_path)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.contains("warning:"), warned, "{pixel_m} m: {stderr}");
+        if warned {
+            assert!(stderr.contains("trained on 3 m pixels"), "{stderr}");
+        }
+        // The warning goes to stderr, so the JSON on stdout still parses.
+        serde_json::from_slice::<Value>(&out.stdout).unwrap();
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

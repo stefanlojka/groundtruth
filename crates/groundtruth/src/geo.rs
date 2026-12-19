@@ -131,6 +131,26 @@ impl GeoReference {
         let (x, y) = self.to_map(col, row);
         lon_lat(self.epsg?, x, y)
     }
+
+    /// The size of a pixel on the ground in metres, as the mean of its width and height at
+    /// `(col, row)`, when the map coordinates convert to longitude and latitude.
+    pub fn pixel_size_m(&self, col: f64, row: f64) -> Option<f64> {
+        let here = self.to_lon_lat(col, row)?;
+        let right = self.to_lon_lat(col + 1.0, row)?;
+        let below = self.to_lon_lat(col, row + 1.0)?;
+        Some((ground_distance_m(here, right) + ground_distance_m(here, below)) / 2.0)
+    }
+}
+
+/// Great-circle distance between two longitude and latitude pairs, on a sphere of the
+/// Earth's mean radius: within half a percent of the ellipsoid, plenty for a pixel size.
+fn ground_distance_m(a: (f64, f64), b: (f64, f64)) -> f64 {
+    const MEAN_RADIUS_M: f64 = 6_371_008.8;
+    let (lat1, lat2) = (a.1.to_radians(), b.1.to_radians());
+    let half_dlat = (lat2 - lat1) / 2.0;
+    let half_dlon = (b.0 - a.0).to_radians() / 2.0;
+    let h = half_dlat.sin().powi(2) + lat1.cos() * lat2.cos() * half_dlon.sin().powi(2);
+    2.0 * MEAN_RADIUS_M * h.sqrt().asin()
 }
 
 fn is_tiff(magic: &[u8; 4]) -> bool {
@@ -252,5 +272,29 @@ mod tests {
         let (lon, lat) = reference.to_lon_lat(0.0, 0.0).unwrap();
         assert!((lon + 123.0).abs() < 1e-9 && (37.0..38.0).contains(&lat));
         assert_eq!(GeoReference::new([0.0; 6], None).to_lon_lat(0.0, 0.0), None);
+    }
+
+    #[test]
+    fn measures_pixels_on_the_ground() {
+        let size =
+            |transform, epsg| GeoReference::new(transform, Some(epsg)).pixel_size_m(0.0, 0.0);
+        let close = |got: Option<f64>, want: f64| {
+            let got = got.unwrap();
+            assert!((got / want - 1.0).abs() < 0.005, "{got} m, expected {want} m");
+        };
+        // UTM shrinks distances by 0.9996 on the central meridian.
+        close(size([500_000.0, 3.0, 0.0, 4_166_000.0, 0.0, -3.0], 32610), 3.0 / 0.9996);
+        close(size([500_000.0, 0.5, 0.0, 4_166_000.0, 0.0, -0.5], 32610), 0.5 / 0.9996);
+        // Web Mercator stretches distances by 1 / cos(latitude): 3.8 m at 37.6 degrees.
+        close(
+            size([-13_627_000.0, 3.8, 0.0, 4_524_000.0, 0.0, -3.8], 3857),
+            3.8 * 37.6f64.to_radians().cos(),
+        );
+        // Degrees: 3.4e-5 of longitude and 2.7e-5 of latitude, about 3 m each at 37.6 degrees.
+        close(size([-122.4, 3.4e-5, 0.0, 37.6, 0.0, -2.7e-5], 4326), 3.0);
+        assert_eq!(
+            GeoReference::new([0.0, 3.0, 0.0, 0.0, 0.0, -3.0], Some(27700)).pixel_size_m(0.0, 0.0),
+            None
+        );
     }
 }

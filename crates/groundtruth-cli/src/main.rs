@@ -46,6 +46,11 @@ fn write_line(line: std::fmt::Arguments) -> Result<()> {
 /// Tiles go through the model in groups of this size when classifying files.
 const CLASSIFY_BATCH: usize = 256;
 
+/// Both datasets are Planet imagery at 3 m per pixel. A scene whose pixels are more than
+/// this factor larger or smaller gets a warning: the models have not seen objects that size.
+const TRAINED_PIXEL_SIZE_M: f64 = 3.0;
+const PIXEL_SIZE_TOLERANCE: f64 = 1.5;
+
 /// Frame colours for annotated scenes, one per `--model` in the order given.
 const PALETTE: [Rgb<u8>; 4] =
     [Rgb([255, 64, 64]), Rgb([64, 224, 255]), Rgb([255, 224, 64]), Rgb([224, 96, 255])];
@@ -149,6 +154,9 @@ struct ScanReport<'a> {
     /// The scene's map projection, such as `EPSG:32610`, for a GeoTIFF that names one.
     #[serde(skip_serializing_if = "Option::is_none")]
     crs: Option<String>,
+    /// Ground size of a pixel at the centre of the scene, for a GeoTIFF.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pixel_size_m: Option<f64>,
     detections: Vec<Located<'a>>,
 }
 
@@ -332,6 +340,20 @@ fn scan(
             }
         );
     }
+    let pixel_size_m = geo.and_then(|g| {
+        g.pixel_size_m(f64::from(scene.width()) / 2.0, f64::from(scene.height()) / 2.0)
+    });
+    if let Some(size) = pixel_size_m {
+        let ratio = size / TRAINED_PIXEL_SIZE_M;
+        if !(1.0 / PIXEL_SIZE_TOLERANCE..=PIXEL_SIZE_TOLERANCE).contains(&ratio) {
+            eprintln!(
+                "warning: {} has {size:.2} m pixels, but the models were trained on \
+                 {TRAINED_PIXEL_SIZE_M} m pixels and may miss or invent objects; resample it \
+                 to {TRAINED_PIXEL_SIZE_M} m pixels first",
+                scene_path.display()
+            );
+        }
+    }
     let mut per_model: Vec<Vec<Detection>> = Vec::with_capacity(classifiers.len());
 
     for (model_path, classifier) in &mut classifiers {
@@ -358,6 +380,7 @@ fn scan(
             width: scene.width(),
             height: scene.height(),
             crs: geo.and_then(|g| g.epsg()).map(|code| format!("EPSG:{code}")),
+            pixel_size_m,
             detections: all,
         };
         outln!("{}", serde_json::to_string_pretty(&report)?)?;
