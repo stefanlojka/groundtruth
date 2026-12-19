@@ -204,17 +204,23 @@ async function scanUpload() {
     setStatus(`Starting the ${task} model…`);
     let started;
     const scanned = await scoreInWorker(task, pixels, upload.width, xs, ys, (done, total, device) => {
-      started ??= performance.now(); // time the scan, not the model download
-      progress.value = done / total;
+      started ??= performance.now(); // the first report comes before the first window: time
+      progress.value = done / total; // the scan, not the model download
+      const counted = `${done.toLocaleString("en")} of ${total.toLocaleString("en")} windows`;
+      if (done === 0) {
+        setStatus(`Scanning on the ${device}: ${counted}`);
+        return;
+      }
       const rate = done / ((performance.now() - started) / 1000);
       const left = Math.round((total - done) / rate);
-      setStatus(`Scanning on the ${device}: ${done.toLocaleString("en")} of ${total.toLocaleString("en")} windows, about ${left} s left`);
+      setStatus(`Scanning on the ${device}: ${counted}, about ${left} s left`);
     });
     if (!scanned) {
       setStatus("Scan cancelled.");
       return;
     }
-    const seconds = ((performance.now() - (started ?? performance.now())) / 1000).toFixed(1);
+    const elapsed = (performance.now() - (started ?? performance.now())) / 1000;
+    const seconds = elapsed.toFixed(elapsed < 1 ? 2 : 1);
     document.querySelectorAll(".examples button").forEach((b) => b.classList.remove("active"));
     showResult({ title: upload.name, task, image: upload.bitmap, width: upload.width,
                  height: upload.height, stride, scores: scanned.scores });

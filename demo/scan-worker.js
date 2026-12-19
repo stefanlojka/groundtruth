@@ -73,6 +73,7 @@ async function scan({ task, modelUrl, meta, pixels, width, xs, ys }) {
   const total = xs.length * ys.length;
   const scores = new Float32Array(total);
   const unit = new Float32Array(256).map((_, v) => v / 255); // pixel / 255, as in Rust
+  postMessage({ type: "progress", done: 0, total, device }); // the scan starts now
   for (let start = 0; start < total; start += BATCH[device]) {
     const count = Math.min(BATCH[device], total - start);
     const data = new Float32Array(count * 3 * plane);
