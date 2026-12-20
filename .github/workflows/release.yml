@@ -47,7 +47,7 @@ jobs:
             | jq -r '.packages[] | select(.name == "groundtruth-cli") | .version')
           name="groundtruth-$version-${{ matrix.target }}"
           mkdir "$name"
-          cp README.md LICENSE "$name/"
+          cp README.md LICENSE DISCLAIMER.md "$name/"
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/release/groundtruth.exe "$name/"
             7z a "$name.zip" "$name" > /dev/null

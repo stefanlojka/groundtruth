@@ -6,7 +6,7 @@ members = ["crates/groundtruth", "crates/groundtruth-cli"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license-file = "LICENSE"
 
 [workspace.dependencies]
 anyhow = "1"

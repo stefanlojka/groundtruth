@@ -4,7 +4,7 @@ description = "Find planes and ships in satellite imagery with ONNX tile classif
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 image.workspace = true

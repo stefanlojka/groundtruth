@@ -5,7 +5,9 @@ colorFrom: blue
 colorTo: gray
 sdk: static
 app_file: index.html
-license: mit
+license: other
+license_name: mit-no-military
+license_link: https://github.com/stefanlojka/groundtruth/blob/main/LICENSE
 short_description: Find planes and ships in satellite imagery
 ---
 
@@ -54,7 +56,10 @@ Test tiles come from scenes held out of training. The small ship test set means 
 
 ## License and attribution
 
-The code is released under the MIT License. PlanesNet and ShipsNet were assembled by Robert
+The code is source-available under
+[MIT with a no-military condition](https://github.com/stefanlojka/groundtruth/blob/main/LICENSE):
+it may not be used for military purposes, while open source intelligence is allowed. The
+condition doesn't cover the models or the example images. PlanesNet and ShipsNet were assembled by Robert
 Hammell from Planet imagery and are licensed under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The example images are sample
 scenes from those datasets and are distributed under the same license. The San Francisco

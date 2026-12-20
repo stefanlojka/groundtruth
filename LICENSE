@@ -1,4 +1,4 @@
-MIT License
+MIT License with a No Military Use Condition
 
 Copyright (c) 2026 stefanlojka
 
@@ -9,8 +9,48 @@ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+The above copyright notice, this permission notice and the No Military Use
+Condition below shall be included in all copies or substantial portions of the
+Software.
+
+No Military Use Condition
+
+1. Neither the Software nor any of the rights granted above may be used for a
+   Military Purpose, by anyone.
+
+2. "Military Purpose" means any of the following:
+
+   (a) the military work of an armed force, a defense ministry or department,
+       a military intelligence service, or a defense contractor;
+
+   (b) intelligence, surveillance, reconnaissance or battle damage assessment
+       carried out for an armed force or for any party to an armed conflict;
+
+   (c) selecting, tracking or engaging targets; developing, testing or
+       operating weapons or weapon systems; and military planning, training
+       or operations; and
+
+   (d) developing, training, testing or improving models or systems for any
+       of the purposes in (a) to (c).
+
+3. Open source intelligence is not a Military Purpose. This condition does not
+   restrict civilian research, education, journalism, fact-checking, human
+   rights documentation, humanitarian work, disaster response, or the
+   monitoring of armed conflicts, arms control agreements or military activity
+   from publicly available sources, including observing military aircraft,
+   ships and installations and publishing the results, when it is done
+   independently of, and not on behalf of, any armed force or party to an
+   armed conflict. That an armed force may read published results does not by
+   itself make the work a Military Purpose.
+
+4. The permission granted above does not extend to any use for a Military
+   Purpose, and it ends automatically for any person or entity that uses the
+   Software for one.
+
+5. This license covers the Software in this repository. The datasets the
+   models are trained on, models trained on them, and images derived from
+   them are licensed separately, under the terms their sources set, as the
+   README describes; this condition does not apply to them.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

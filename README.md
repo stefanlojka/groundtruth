@@ -350,10 +350,21 @@ uv run gt-train train-detector --planet-share 0.2
 
 ## License
 
-[MIT](LICENSE). The datasets aren't part of this repository and keep their own license:
+The code is source-available under [MIT with a no-military condition](LICENSE): MIT's
+terms, except that it may not be used for military purposes. Open source intelligence, such
+as journalism, human rights research and monitoring of conflicts and military activity from
+public sources, is explicitly allowed. Earlier versions, up to commit `f710b4a`, remain
+under the plain MIT License.
+
+The datasets aren't part of this repository and keep their own license:
 PlanesNet and ShipsNet were assembled by Robert Hammell from Planet imagery and are
 licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The images
 in `docs/` come from sample scenes in those datasets and are distributed under the same
 license. RarePlanes (J. Shermeyer, T. Hossler, A. Van Etten, D. Hogan, R. Lewis and
 D. Kim, In-Q-Tel CosmiQ Works and AI.Reverie, June 2020) is also licensed under
-CC BY-SA 4.0; credit it when sharing results or models trained on it.
+CC BY-SA 4.0; credit it when sharing results or models trained on it. The no military use
+condition covers the code only: the datasets, the models trained on them and the images
+derived from them come under the datasets' terms.
+
+See [DISCLAIMER.md](DISCLAIMER.md) for the intended use, the limits of the models' results,
+and the terms for imagery you scan.
