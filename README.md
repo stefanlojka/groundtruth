@@ -319,7 +319,7 @@ crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
-                        PlanetScope import, hand-labeling page
+                        PlanetScope import, hand-labeling page; xView3 scoring and baseline
 docs/                   roadmap; images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
@@ -354,6 +354,15 @@ each scene with its labels to check and correct by hand:
 ```sh
 uv run --group rareplanes python scripts/planet_import.py downloads/*_Visual*.tif
 uv run python scripts/label_scenes.py                 # opens http://127.0.0.1:8765/
+```
+
+For ships in Sentinel-1 radar scenes, `scripts/xview3.py` scores detections on
+[xView3](https://iuu.xview.us/) the way xView3 does (its detection F1), and runs a
+classical CFAR detector as the baseline to beat:
+
+```sh
+uv run --group sentinel1 python scripts/xview3.py baseline data/xview3/validation \
+    --labels data/xview3/validation.csv
 ```
 
 ## License

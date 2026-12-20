@@ -72,7 +72,8 @@ Core goals:
   Sentinel-1 data is free worldwide. Comparing detections with ships' public position
   reports (AIS) shows ships that don't report their position: a key question for research
   on illegal fishing, sanctions evasion and maritime safety. Measured on the public
-  [xView3](https://iuu.xview.us/) dataset.
+  [xView3](https://iuu.xview.us/) dataset, against a classical CFAR detector as the
+  baseline to beat (`scripts/xview3.py`).
 - **Running in the Copernicus Data Space Ecosystem,** for example as an openEO process, so
   that researchers can scan an area and time range without downloading imagery.
 - **Verifiable reports.** Each scan records the scene's identifier and checksum, the model

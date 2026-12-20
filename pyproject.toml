@@ -29,6 +29,11 @@ dev = [
 rareplanes = [
     "rasterio>=1.4",
 ]
+# Sentinel-1 radar scenes of xView3, and their scoring (scripts/xview3.py).
+sentinel1 = [
+    "rasterio>=1.4",
+    "scipy>=1.13",
+]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.14"]
