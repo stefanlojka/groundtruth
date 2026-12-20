@@ -368,3 +368,6 @@ derived from them come under the datasets' terms.
 
 See [DISCLAIMER.md](DISCLAIMER.md) for the intended use, the limits of the models' results,
 and the terms for imagery you scan.
+
+Contributions are welcome under the [Contributor License Agreement](CLA.md); see
+[CONTRIBUTING.md](CONTRIBUTING.md).

@@ -1,0 +1,26 @@
+name: CLA
+
+# A pull request can be merged only once its author has accepted CLA.md by ticking the box
+# from the pull request template. The maintainer's own pull requests need no agreement.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  cla:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that the Contributor License Agreement is accepted
+        if: github.event.pull_request.user.login != github.repository_owner
+        env:
+          # Through the environment, never spliced into the script: the body is untrusted text.
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if printf '%s\n' "$BODY" | grep -Eiq '^[[:space:]]*[-*] \[x\] I agree to the \[Contributor License Agreement\]'; then
+            echo "The Contributor License Agreement is accepted."
+          else
+            echo "::error::Tick the Contributor License Agreement box in the pull request description (see CLA.md)."
+            exit 1
+          fi
