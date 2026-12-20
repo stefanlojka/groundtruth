@@ -1,0 +1,172 @@
+"""Check and correct the plane labels of scenes by hand, in the browser.
+
+Opens a page on this computer that shows one scene at a time with its labels: planes
+(20 m or longer, which the detector should find) and spots to ignore (smaller planes, and
+anything unsure), which training and evaluation leave out. Drag to draw a box, click a box
+to switch its kind, right-click it to remove it, and save: the scene's JSON file gets the
+new labels and is marked as reviewed, which scripts/planet_import.py then keeps.
+
+    uv run python scripts/label_scenes.py                  # data/planet/train and test
+    uv run python scripts/label_scenes.py data/planet/test --unreviewed
+
+Labels follow the importer's convention: lengths are nominal, 30 m for a plane and 0 m
+for a spot to ignore. The server listens on 127.0.0.1 only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import threading
+import webbrowser
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = Path(__file__).with_name("label_scenes.html")
+PLANE_M, IGNORE_M = 30.0, 0.0
+
+
+def scene_files(paths: list[Path], unreviewed: bool = False) -> list[Path]:
+    """The scenes' JSON files, from files and folders, each with its PNG beside it."""
+    files = []
+    for path in paths:
+        found = sorted(path.glob("*.json")) if path.is_dir() else [path]
+        files += [f.resolve() for f in found if f.with_suffix(".png").exists()]
+    if unreviewed:
+        files = [f for f in files if not json.loads(f.read_text()).get("reviewed")]
+    return files
+
+
+def summary(index: int, path: Path) -> dict:
+    info = json.loads(path.read_text())
+    lengths = [p["length_m"] for p in info["planes"]]
+    return {
+        "index": index,
+        "image_id": info["image_id"],
+        "split": info.get("split"),
+        "reviewed": bool(info.get("reviewed")),
+        "planes": sum(length >= 20 for length in lengths),
+        "ignored": sum(length < 20 for length in lengths),
+    }
+
+
+def checked_planes(planes, width: int, height: int) -> list[dict]:
+    """The labels a page sent, as the scene JSON's ``planes`` list; a ValueError if they
+    are not a list of boxes inside the scene, each a plane or a spot to ignore."""
+    if not isinstance(planes, list):
+        raise ValueError("planes must be a list")
+    out = []
+    for plane in planes:
+        box, length = plane.get("box"), plane.get("length_m")
+        if (
+            not isinstance(box, list)
+            or len(box) != 4
+            or not all(isinstance(v, int | float) and math.isfinite(v) for v in box)
+        ):
+            raise ValueError(f"not a box: {box!r}")
+        x0, y0, x1, y1 = box
+        if not (-width <= x0 < x1 <= 2 * width and -height <= y0 < y1 <= 2 * height):
+            raise ValueError(f"box outside the scene: {box!r}")
+        if length not in (PLANE_M, IGNORE_M):
+            raise ValueError(f"length_m must be {PLANE_M} or {IGNORE_M}, not {length!r}")
+        out.append({"box": [round(float(v), 1) for v in box], "length_m": float(length)})
+    return out
+
+
+class Handler(BaseHTTPRequestHandler):
+    def __init__(self, *args, files: list[Path], lock: threading.Lock, **kwargs):
+        self.files, self.lock = files, lock
+        super().__init__(*args, **kwargs)
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status: int, body: bytes, kind: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, value, status: int = 200) -> None:
+        self._send(status, json.dumps(value).encode(), "application/json")
+
+    def _scene(self) -> tuple[int, Path] | None:
+        match = re.fullmatch(r"/api/scenes/(\d+)(\.png)?", self.path)
+        if not match or int(match[1]) >= len(self.files):
+            self._json({"error": "no such scene"}, 404)
+            return None
+        return int(match[1]), self.files[int(match[1])]
+
+    def do_GET(self):
+        if self.path == "/":
+            self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif self.path == "/api/scenes":
+            self._json([summary(i, f) for i, f in enumerate(self.files)])
+        elif scene := self._scene():
+            index, path = scene
+            if self.path.endswith(".png"):
+                self._send(200, path.with_suffix(".png").read_bytes(), "image/png")
+            else:
+                self._json(json.loads(path.read_text()) | {"index": index})
+
+    def do_PUT(self):
+        if self.path.endswith(".png"):
+            self._json({"error": "images are read-only"}, 405)
+            return
+        if not (scene := self._scene()):
+            return
+        index, path = scene
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            with self.lock:
+                info = json.loads(path.read_text())
+                planes = checked_planes(body.get("planes"), info["width"], info["height"])
+                info |= {"planes": planes, "reviewed": True}
+                partial_path = path.with_suffix(".json.part")
+                partial_path.write_text(json.dumps(info, indent=1))
+                partial_path.replace(path)
+        except (ValueError, AttributeError) as error:
+            self._json({"error": str(error)}, 400)
+            return
+        self._json(summary(index, path))
+
+
+def serve(files: list[Path], port: int = 0) -> ThreadingHTTPServer:
+    """A server for the labeling page on 127.0.0.1, not yet started."""
+    handler = partial(Handler, files=files, lock=threading.Lock())
+    return ThreadingHTTPServer(("127.0.0.1", port), handler)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    default = [ROOT / "data" / "planet" / "train", ROOT / "data" / "planet" / "test"]
+    parser.add_argument("scenes", type=Path, nargs="*", default=default, help="JSONs or folders")
+    parser.add_argument("--unreviewed", action="store_true", help="only scenes not yet reviewed")
+    parser.add_argument("--port", type=int, default=8765, help="0 picks a free port")
+    parser.add_argument("--no-browser", action="store_true", help="don't open the page")
+    args = parser.parse_args(argv)
+
+    files = scene_files(args.scenes, args.unreviewed)
+    if not files:
+        parser.error("no scenes found (a scene is a JSON file with a PNG beside it)")
+    server = serve(files, args.port)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    print(f"{len(files)} scenes at {url}; Ctrl-C stops", flush=True)
+    if not args.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -40,13 +40,15 @@ untracked `data/` folder, like the other datasets. Before models or labels made 
 are published, its license terms have to allow that; if they don't, only the code and the
 results are published.
 
-**Labels.** `scripts/planet_labels.py` labels each scene first: a plane is where one model
+**Labels.** `scripts/planet_import.py` clips each scene to its airport and labels the
+training scenes with the two models (`scripts/planet_labels.py`): a plane is where one model
 is sure and the other half sure. Every training scene is then checked and corrected by
-hand. Test scenes are labeled entirely by hand, so the test doesn't inherit the models'
-own mistakes.
+hand in `scripts/label_scenes.py`. Test scenes are labeled entirely by hand, so the test
+doesn't inherit the models' own mistakes.
 
 **Split.** 22 airports for training and 8, on different continents, as test sites never
-seen in training. Epochs and the threshold are chosen on held-back scenes of training
+seen in training: Madrid, Helsinki, Denver, Bogotá, Nairobi, Doha, Seoul Incheon and
+Auckland. Epochs and the threshold are chosen on held-back scenes of training
 airports, never on test airports.
 
 **Training.** The detector learns from the training airports together with the RarePlanes

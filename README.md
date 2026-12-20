@@ -318,7 +318,8 @@ crates/groundtruth/     Rust library: model loading, tile classification, scene 
 crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
-                        RarePlanes download, whole-scene evaluation, Planet pseudo-labels
+                        RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
+                        PlanetScope import, hand-labeling page
 docs/                   roadmap; images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
@@ -344,6 +345,15 @@ train again (this overwrites `models/plane_detector.pt`):
 ```sh
 uv run python scripts/planet_labels.py data/planes/scenes/scene_4.png data/ships/scenes/*.png
 uv run gt-train train-detector --planet-share 0.2
+```
+
+PlanetScope scenes of the [roadmap's](docs/roadmap.md) airports go in the same way, clipped
+to 5 × 5 km around each airport and split by airport; a page on this computer then shows
+each scene with its labels to check and correct by hand:
+
+```sh
+uv run --group rareplanes python scripts/planet_import.py downloads/*_Visual*.tif
+uv run python scripts/label_scenes.py                 # opens http://127.0.0.1:8765/
 ```
 
 ## License

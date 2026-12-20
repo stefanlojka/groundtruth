@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>groundtruth labels</title>
+<style>
+  :root { color-scheme: dark; --plane: #3ddc84; --ignore: #ffb02e; }
+  body { margin: 0; font: 14px system-ui, sans-serif; background: #111; color: #ddd;
+         display: flex; flex-direction: column; height: 100vh; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+           padding: 8px 12px; background: #1c1c1c; border-bottom: 1px solid #333; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  button, select { font: inherit; background: #2a2a2a; color: #ddd; border: 1px solid #444;
+                   border-radius: 4px; padding: 3px 9px; cursor: pointer; }
+  button[aria-pressed="true"] { border-color: currentColor; background: #333; }
+  #kind-plane { color: var(--plane); } #kind-ignore { color: var(--ignore); }
+  #status { display: block; color: #ddd; }
+  .unsaved { color: #ff6b6b; } .saved { color: var(--plane); }
+  #view { flex: 1; overflow: auto; position: relative; }
+  #stage { position: relative; display: inline-block; vertical-align: top; }
+  #stage img { display: block; image-rendering: pixelated; user-select: none; }
+  #stage svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  rect { fill: none; stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: all; }
+  rect.plane { stroke: var(--plane); } rect.ignore { stroke: var(--ignore); stroke-dasharray: 3 2; }
+  rect.draft { stroke: #fff; stroke-dasharray: 2 2; }
+  footer { padding: 4px 12px; background: #1c1c1c; border-top: 1px solid #333; color: #999; }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid #555; border-radius: 3px; padding: 0 3px; }
+</style>
+</head>
+<body>
+<header>
+  <button id="prev" title="previous scene (p)">◀</button>
+  <select id="scene-list" aria-label="scene"></select>
+  <button id="next" title="next scene (n)">▶</button>
+  <h1 id="title"></h1>
+  <span>Draw:
+    <button id="kind-plane" aria-pressed="true" title="1">plane</button>
+    <button id="kind-ignore" aria-pressed="false" title="2">ignore</button>
+  </span>
+  <label>Zoom <input id="zoom" type="range" min="1" max="8" step="1" value="3"></label>
+  <button id="undo" title="undo (z)">Undo</button>
+  <button id="save" title="save and mark reviewed (s)">Save</button>
+</header>
+<div id="view"><div id="stage"><img id="image" alt="scene"><svg id="boxes" preserveAspectRatio="none"></svg></div></div>
+<footer>
+  <span id="status" role="status"></span>
+  Drag to draw a box · click inside a box to switch plane / ignore · right-click to remove ·
+  <kbd>1</kbd> <kbd>2</kbd> kind · <kbd>z</kbd> undo · <kbd>s</kbd> save · <kbd>n</kbd> <kbd>p</kbd> next / previous ·
+  <kbd>+</kbd> <kbd>-</kbd> zoom. Plane: 20 m or longer. Ignore: smaller planes and anything unsure.
+</footer>
+<script>
+"use strict";
+const PLANE_M = 30, IGNORE_M = 0, CLICK_BOX_PX = 20, SVG = "http://www.w3.org/2000/svg";
+const $ = (id) => document.getElementById(id);
+let scenes = [], current = null, planes = [], history = [], dirty = false, kind = PLANE_M;
+let leaving = false;  // a second Next or Previous with unsaved changes discards them
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || response.statusText);
+  return body;
+}
+
+function setStatus(text, cls = "") { const s = $("status"); s.textContent = text; s.className = cls; }
+
+function counts() {
+  const n = planes.filter((p) => p.length_m >= 20).length;
+  return `${n} planes, ${planes.length - n} ignored`;
+}
+
+function markDirty() { dirty = true; leaving = false; setStatus(`${counts()} · unsaved`, "unsaved"); draw(); }
+
+function draw() {
+  const svg = $("boxes");
+  svg.replaceChildren();
+  planes.forEach((p, i) => {
+    const [x0, y0, x1, y1] = p.box, r = document.createElementNS(SVG, "rect");
+    Object.entries({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }).forEach(([k, v]) => r.setAttribute(k, v));
+    r.setAttribute("class", p.length_m >= 20 ? "plane" : "ignore");
+    r.dataset.index = i;
+    svg.append(r);
+  });
+}
+
+function fillList() {
+  const list = $("scene-list"), keep = list.value;
+  list.replaceChildren(...scenes.map((s) => {
+    const o = document.createElement("option");
+    o.value = s.index;
+    o.textContent = `${s.reviewed ? "✓" : "·"} ${s.image_id} (${s.split})`;
+    return o;
+  }));
+  if (keep) list.value = keep;
+}
+
+async function openScene(index) {
+  if (dirty && !leaving) { leaving = true; setStatus("Unsaved changes: save (s), or go again to discard them", "unsaved"); return; }
+  current = await api(`/api/scenes/${index}`);
+  planes = current.planes.map((p) => ({ box: [...p.box], length_m: p.length_m }));
+  history = []; dirty = false; leaving = false;
+  const img = $("image");
+  img.src = `/api/scenes/${index}.png`;
+  await img.decode();
+  const svg = $("boxes");
+  svg.setAttribute("viewBox", `0 0 ${img.naturalWidth} ${img.naturalHeight}`);
+  $("scene-list").value = index;
+  $("title").textContent = [current.airport, current.acquired].filter(Boolean).join(" · ");
+  zoom();
+  draw();
+  setStatus(`${counts()} · ${current.reviewed ? "reviewed" : "not reviewed"}`, current.reviewed ? "saved" : "");
+}
+
+function zoom() {
+  const z = Number($("zoom").value), img = $("image");
+  img.style.width = `${img.naturalWidth * z}px`;
+  img.style.height = `${img.naturalHeight * z}px`;
+}
+
+function change(update) { history.push(planes.map((p) => ({ box: [...p.box], length_m: p.length_m }))); update(); markDirty(); }
+
+function scenePoint(event) {
+  const rect = $("image").getBoundingClientRect(), z = Number($("zoom").value);
+  return [(event.clientX - rect.left) / z, (event.clientY - rect.top) / z];
+}
+
+let start = null, startHit, draft = null;  // the hit box is known only on pointerdown: capture retargets later events
+$("boxes").addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  start = scenePoint(event);
+  startHit = event.target.dataset?.index;
+  $("boxes").setPointerCapture(event.pointerId);
+});
+$("boxes").addEventListener("pointermove", (event) => {
+  if (!start) return;
+  const [x, y] = scenePoint(event);
+  if (!draft) { draft = document.createElementNS(SVG, "rect"); draft.setAttribute("class", "draft"); $("boxes").append(draft); }
+  draft.setAttribute("x", Math.min(x, start[0])); draft.setAttribute("y", Math.min(y, start[1]));
+  draft.setAttribute("width", Math.abs(x - start[0])); draft.setAttribute("height", Math.abs(y - start[1]));
+});
+$("boxes").addEventListener("pointerup", (event) => {
+  if (!start) return;
+  const [x, y] = scenePoint(event), [sx, sy] = start, z = Number($("zoom").value);
+  start = null; draft?.remove(); draft = null;
+  const dragged = Math.hypot(x - sx, y - sy) * z >= 4;
+  if (dragged) {
+    if (Math.abs(x - sx) < 1 || Math.abs(y - sy) < 1) return;
+    change(() => planes.push({ box: [Math.min(x, sx), Math.min(y, sy), Math.max(x, sx), Math.max(y, sy)], length_m: kind }));
+    return;
+  }
+  if (startHit !== undefined) {
+    change(() => { const p = planes[Number(startHit)]; p.length_m = p.length_m >= 20 ? IGNORE_M : PLANE_M; });
+  } else {
+    const h = CLICK_BOX_PX / 2;
+    change(() => planes.push({ box: [x - h, y - h, x + h, y + h], length_m: kind }));
+  }
+});
+$("boxes").addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+  const hit = event.target.dataset?.index;
+  if (hit !== undefined) change(() => planes.splice(Number(hit), 1));
+});
+
+async function save() {
+  try {
+    const result = await api(`/api/scenes/${current.index}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ planes }),
+    });
+    scenes[current.index] = result; current.reviewed = true; dirty = false; leaving = false;
+    fillList();
+    setStatus(`${counts()} · saved`, "saved");
+  } catch (error) {
+    setStatus(`Not saved: ${error.message}`, "unsaved");
+  }
+}
+
+function undo() {
+  if (!history.length) return;
+  planes = history.pop();
+  markDirty();
+}
+
+function setKind(value) {
+  kind = value;
+  $("kind-plane").setAttribute("aria-pressed", value === PLANE_M);
+  $("kind-ignore").setAttribute("aria-pressed", value === IGNORE_M);
+}
+
+function step(delta) {
+  if (!current) return;
+  const next = current.index + delta;
+  if (next >= 0 && next < scenes.length) openScene(next);
+}
+
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("scene-list").onchange = (e) => { const to = Number(e.target.value); e.target.value = current.index; openScene(to); };
+$("kind-plane").onclick = () => setKind(PLANE_M);
+$("kind-ignore").onclick = () => setKind(IGNORE_M);
+$("zoom").oninput = zoom;
+$("undo").onclick = undo;
+$("save").onclick = save;
+document.addEventListener("keydown", (event) => {
+  if (event.target.tagName === "SELECT" || event.target.tagName === "INPUT" || event.metaKey || event.ctrlKey) return;
+  const actions = {
+    1: () => setKind(PLANE_M), 2: () => setKind(IGNORE_M), z: undo, s: save, n: () => step(1), p: () => step(-1),
+    "+": () => { $("zoom").stepUp(); zoom(); }, "=": () => { $("zoom").stepUp(); zoom(); }, "-": () => { $("zoom").stepDown(); zoom(); },
+  };
+  if (actions[event.key]) { event.preventDefault(); actions[event.key](); }
+});
+window.addEventListener("beforeunload", (event) => { if (dirty) event.preventDefault(); });
+
+(async () => {
+  scenes = await api("/api/scenes");
+  fillList();
+  const first = scenes.find((s) => !s.reviewed) ?? scenes[0];
+  await openScene(first.index);
+})();
+</script>
+</body>
+</html>
