@@ -72,6 +72,30 @@ def test_load_tiles_reads_labels_and_caches(synthetic_planes):
     again = load_tiles("planes", synthetic_planes)  # served from the cache
     np.testing.assert_array_equal(again.images, tiles.images)
     np.testing.assert_array_equal(again.scene_ids, tiles.scene_ids)
+    np.testing.assert_array_equal(again.coordinates, tiles.coordinates)
+
+
+def test_load_tiles_reads_each_tiles_coordinates(synthetic_planes):
+    tiles_dir = synthetic_planes / "planes" / "tiles"
+    names = sorted(p.name for p in tiles_dir.glob("*.png"))  # load_tiles orders tiles by name
+    tiles = load_tiles("planes", synthetic_planes)
+    expected = [(parse_tile_name(n).longitude, parse_tile_name(n).latitude) for n in names]
+    np.testing.assert_array_equal(tiles.coordinates, expected)
+    assert tiles.coordinates.dtype == np.float64
+
+
+def test_a_cache_without_coordinates_is_read_again(synthetic_planes):
+    tiles = load_tiles("planes", synthetic_planes)
+    cache = synthetic_planes / "planes" / "tiles.npz"
+    with np.load(cache) as z:
+        old = {k: z[k] for k in z.files if k != "coordinates"}
+    np.savez(cache, **old)  # as written before coordinates were recorded
+
+    np.testing.assert_array_equal(
+        load_tiles("planes", synthetic_planes).coordinates, tiles.coordinates
+    )
+    with np.load(cache) as z:
+        assert "coordinates" in z.files  # and the cache was brought up to date
 
 
 def test_load_tiles_cache_follows_changes_to_the_tiles(synthetic_planes):

@@ -111,6 +111,9 @@ class TileSet:
     images: np.ndarray  # uint8, shape (N, H, W, 3), RGB
     labels: np.ndarray  # uint8, shape (N,), 1 = positive
     scene_ids: np.ndarray  # str, shape (N,)
+    # float64, shape (N, 2): longitude and latitude of each tile's centre, from its file name
+    # (NaN when only a cache from before they were recorded is left).
+    coordinates: np.ndarray
 
     def __len__(self) -> int:
         return len(self.labels)
@@ -123,6 +126,14 @@ class TileSet:
     def subset(self, split: str, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
         mask = self.split_mask(split, seed)
         return self.images[mask], self.labels[mask]
+
+
+def _from_cache(spec: DatasetSpec, z) -> TileSet:
+    if "coordinates" in z.files:
+        coordinates = z["coordinates"]
+    else:
+        coordinates = np.full((len(z["labels"]), 2), np.nan)
+    return TileSet(spec, z["images"], z["labels"], z["scene_ids"], coordinates)
 
 
 def dataset_dir(data_dir: Path, task: str) -> Path:
@@ -213,7 +224,7 @@ def load_tiles(task: str, data_dir: Path) -> TileSet:
     if not tiles_dir.is_dir():
         if cache.exists():  # the PNGs were deleted after caching; the cache is all there is
             with np.load(cache) as z:
-                return TileSet(spec, z["images"], z["labels"], z["scene_ids"])
+                return _from_cache(spec, z)
         raise FileNotFoundError(f"{tiles_dir} does not exist; run `gt-train download {task}` first")
     # scandir knows each entry's type without a stat call, unlike Path.is_file; this
     # listing runs on every call, cached or not.
@@ -223,8 +234,10 @@ def load_tiles(task: str, data_dir: Path) -> TileSet:
     fingerprint = _fingerprint(paths)
     if cache.exists():
         with np.load(cache) as z:
-            if "fingerprint" in z.files and str(z["fingerprint"]) == fingerprint:
-                return TileSet(spec, z["images"], z["labels"], z["scene_ids"])
+            # A cache without coordinates predates them: read the PNGs again to add them.
+            current = "fingerprint" in z.files and str(z["fingerprint"]) == fingerprint
+            if current and "coordinates" in z.files:
+                return _from_cache(spec, z)
 
     if not paths:
         raise FileNotFoundError(f"no tiles found in {tiles_dir}")
@@ -232,6 +245,7 @@ def load_tiles(task: str, data_dir: Path) -> TileSet:
     size = spec.tile_size
     images = np.empty((len(paths), size, size, 3), dtype=np.uint8)
     labels = np.empty(len(paths), dtype=np.uint8)
+    coordinates = np.empty((len(paths), 2), dtype=np.float64)
     scene_ids = []
     for i, path in enumerate(paths):
         info = parse_tile_name(path.name)
@@ -240,9 +254,10 @@ def load_tiles(task: str, data_dir: Path) -> TileSet:
                 raise ValueError(f"{path.name} is {img.size}, expected {size}x{size}")
             images[i] = np.asarray(img.convert("RGB"))
         labels[i] = info.label
+        coordinates[i] = info.longitude, info.latitude
         scene_ids.append(info.scene_id)
 
-    tiles = TileSet(spec, images, labels, np.array(scene_ids))
+    tiles = TileSet(spec, images, labels, np.array(scene_ids), coordinates)
     tmp_cache = cache.with_suffix(".part")
     try:
         with tmp_cache.open("wb") as fh:
@@ -251,6 +266,7 @@ def load_tiles(task: str, data_dir: Path) -> TileSet:
                 images=tiles.images,
                 labels=tiles.labels,
                 scene_ids=tiles.scene_ids,
+                coordinates=tiles.coordinates,
                 fingerprint=np.array(fingerprint),
             )
         tmp_cache.replace(cache)
