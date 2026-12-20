@@ -71,10 +71,16 @@ def cmd_train_detector(args: argparse.Namespace) -> None:
         epochs=args.epochs,
         crops_per_epoch=args.crops_per_epoch,
         planesnet_share=args.planesnet_share,
+        planet_share=args.planet_share,
         seed=args.seed,
         device=args.device,
     )
-    result = train_detector(config, args.data_dir / "rareplanes" / "3m", tiles_dir=args.data_dir)
+    result = train_detector(
+        config,
+        args.data_dir / "rareplanes" / "3m",
+        tiles_dir=args.data_dir,
+        planet_dir=args.data_dir / "planet",
+    )
     print(f"saved {save_detector(result, args.models_dir / 'plane_detector.pt')}")
 
 
@@ -168,6 +174,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.3,
         help="share of crops made of PlanesNet training tiles (real PlanetScope pixels); "
         "default: 0.3",
+    )
+    p.add_argument(
+        "--planet-share",
+        type=float,
+        default=0.0,
+        help="share of crops cut from PlanetScope scenes labeled by scripts/planet_labels.py",
     )
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="auto", help="auto, mps, cuda or cpu")

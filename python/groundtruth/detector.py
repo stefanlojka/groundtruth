@@ -9,9 +9,10 @@ and how large the plane's box is. A plane is a local peak of that heatmap.
 The backbone is the same ImageNet ResNet-18 as the classifier's. The scene is upscaled 2x
 first, for the same reason the classifier upscales its tiles, and features from three depths
 are added up at the finest one (a small feature pyramid), so that even a 7 px plane gets a
-peak of its own. It is trained on the RarePlanes scenes (scripts/rareplanes.py): random crops,
-mostly around planes, in any of the eight orientations, with mild changes of brightness,
-contrast and sharpness, since PlanetScope images are softer than shrunk WorldView-3 ones.
+peak of its own. It is trained on random crops, mostly around planes, in any of the eight
+orientations, with wide changes of brightness, haze and sharpness (see photometric): of the
+RarePlanes scenes (scripts/rareplanes.py), of mosaics of PlanesNet tiles, and optionally of
+PlanetScope scenes labeled by the planes models (scripts/planet_labels.py).
 """
 
 from __future__ import annotations
@@ -223,6 +224,47 @@ def scene_boxes(model, image, device, threshold: float) -> list[dict]:
 
 # --- training --------------------------------------------------------------------------
 
+PSEUDO_PLANE_PX = 12  # the nominal box of a pseudo-labeled plane, as of a PlanesNet plane
+PSEUDO_DOUBT_PX = 20  # the box around a detection neither trusted nor ruled out
+
+
+def pseudo_labels(
+    first: tuple[np.ndarray, np.ndarray, float],
+    second: tuple[np.ndarray, np.ndarray, float],
+    *,
+    doubt: float = 0.5,
+    reach: float = 10.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Label a scene with the detections of two models: ``(centres, scores, threshold)``.
+
+    A plane is where one model scores at or above its threshold and the other at least
+    ``doubt`` times its own, within ``reach`` px, at the first model's centre: one model
+    alone mistakes boat wakes and rooftops for planes, but where it is sure, the other
+    rarely sees nothing. Any other detection scoring at least ``doubt`` times its model's
+    threshold marks a doubtful spot, which training leaves out. The rest of the scene is
+    taken as ground. Returns boxes ``(N, 4)`` and lengths ``(N,)`` for a :class:`Scene`:
+    30 m for planes, 0 m (not a target) for doubtful spots.
+    """
+    (xy1, s1, t1), (xy2, s2, t2) = first, second
+    keep1, keep2 = s1 >= doubt * t1, s2 >= doubt * t2
+    xy1, s1, xy2, s2 = xy1[keep1], s1[keep1], xy2[keep2], s2[keep2]
+    close = np.hypot(*(xy1[:, None] - xy2[None]).transpose(2, 0, 1)) <= reach
+    sure = (s1 >= t1)[:, None] | (s2 >= t2)[None]
+    is_plane = (close & sure).any(1)
+    planes = xy1[is_plane].reshape(-1, 2)
+    doubtful = np.concatenate([xy1[~is_plane], xy2]).reshape(-1, 2)
+    if len(planes) and len(doubtful):
+        near = np.hypot(*(doubtful[:, None] - planes[None]).transpose(2, 0, 1)).min(1)
+        doubtful = doubtful[near > reach]
+
+    def boxes(centres, side):
+        return np.concatenate([centres - side / 2, centres + side / 2], 1).reshape(-1, 4)
+
+    return (
+        np.concatenate([boxes(planes, PSEUDO_PLANE_PX), boxes(doubtful, PSEUDO_DOUBT_PX)]),
+        np.concatenate([np.full(len(planes), 30.0), np.zeros(len(doubtful))]),
+    )
+
 
 @dataclass
 class DetectorConfig:
@@ -237,6 +279,9 @@ class DetectorConfig:
     # Share of crops that are mosaics of PlanesNet training tiles: real PlanetScope pixels,
     # each plane tile giving a plane's centre but not its size.
     planesnet_share: float = 0.3
+    # Share of crops cut from PlanetScope scenes labeled by the planes models themselves
+    # (pseudo_labels): real Planet airports, planes given by their centres only.
+    planet_share: float = 0.0
     val_share: float = 0.15  # of training airports, held out to pick the epoch and threshold
     seed: int = 0
     device: str = "auto"
@@ -263,6 +308,16 @@ def dihedral(image: np.ndarray, boxes: np.ndarray, turns: int, flip: bool):
     return np.ascontiguousarray(image), boxes
 
 
+class _ScenePool:
+    """Scenes to crop from: their planes, and each scene's share of the total area."""
+
+    def __init__(self, scenes: list[Scene]):
+        self.scenes = scenes
+        self.planes = [(i, j) for i, s in enumerate(scenes) for j in np.flatnonzero(s.targets)]
+        areas = np.array([s.image.shape[0] * s.image.shape[1] for s in scenes], np.float64)
+        self.area_share = areas / areas.sum() if scenes else areas
+
+
 class CropSampler:
     """Random training crops from labeled scenes, with their targets."""
 
@@ -272,11 +327,10 @@ class CropSampler:
         config: DetectorConfig,
         rng: np.random.Generator,
         tiles: tuple[np.ndarray, np.ndarray] | None = None,
+        planet: list[Scene] | None = None,
     ):
-        self.scenes, self.config, self.rng, self.tiles = scenes, config, rng, tiles
-        self.planes = [(i, j) for i, s in enumerate(scenes) for j in np.flatnonzero(s.targets)]
-        areas = np.array([s.image.shape[0] * s.image.shape[1] for s in scenes], np.float64)
-        self.area_share = areas / areas.sum()
+        self.config, self.rng, self.tiles = config, rng, tiles
+        self.scenes, self.planet = _ScenePool(scenes), _ScenePool(planet or [])
 
     def mosaic(self):
         """A crop tiled with random PlanesNet tiles; a plane tile has a plane at its middle."""
@@ -303,17 +357,23 @@ class CropSampler:
         return image, targets(boxes, planes, image.shape[0], image.shape[1], sized=~planes)
 
     def crop(self):
-        c, rng = self.config.crop, self.rng
-        if self.tiles is not None and rng.random() < self.config.planesnet_share:
+        draw = self.rng.random()
+        if self.tiles is not None and draw < self.config.planesnet_share:
             return self.mosaic()
-        if self.planes and rng.random() < self.config.around_planes:
-            i, j = self.planes[rng.integers(len(self.planes))]
-            scene = self.scenes[i]
+        if self.planet.scenes and draw < self.config.planesnet_share + self.config.planet_share:
+            return self.scene_crop(self.planet, sized=False)
+        return self.scene_crop(self.scenes, sized=True)
+
+    def scene_crop(self, pool: _ScenePool, sized: bool):
+        c, rng = self.config.crop, self.rng
+        if pool.planes and rng.random() < self.config.around_planes:
+            i, j = pool.planes[rng.integers(len(pool.planes))]
+            scene = pool.scenes[i]
             cx, cy = scene.centres[j]
             x = int(cx - rng.uniform(0.1, 0.9) * c)
             y = int(cy - rng.uniform(0.1, 0.9) * c)
         else:
-            scene = self.scenes[rng.choice(len(self.scenes), p=self.area_share)]
+            scene = pool.scenes[rng.choice(len(pool.scenes), p=pool.area_share)]
             h, w = scene.image.shape[:2]
             x, y = int(rng.integers(0, max(w - c, 0) + 1)), int(rng.integers(0, max(h - c, 0) + 1))
         h, w = scene.image.shape[:2]
@@ -323,7 +383,8 @@ class CropSampler:
         image[: part.shape[0], : part.shape[1]] = part
         boxes = scene.boxes - (x, y, x, y)
         image, boxes = dihedral(image, boxes, int(rng.integers(4)), bool(rng.random() < 0.5))
-        return image, targets(boxes, scene.targets, c, c)
+        known = np.full(len(boxes), sized)
+        return image, targets(boxes, scene.targets, c, c, sized=known)
 
     def batch(self, n: int, device: torch.device):
         crops = [self.crop() for _ in range(n)]
@@ -390,7 +451,12 @@ def evaluate_scenes(model, scenes: list[Scene], device, floor: float = 0.05):
 
 
 def train_detector(
-    config: DetectorConfig, scenes_dir: Path, *, tiles_dir: Path | None = None, log=print
+    config: DetectorConfig,
+    scenes_dir: Path,
+    *,
+    tiles_dir: Path | None = None,
+    planet_dir: Path | None = None,
+    log=print,
 ) -> DetectorResult:
     from .train import pick_device
 
@@ -430,7 +496,14 @@ def train_detector(
         # The training split only: PlanesNet's test tiles stay unseen, as for the classifier.
         tiles = load_tiles("planes", tiles_dir).subset("train", 0)
         log(f"PlanesNet mosaics: {config.planesnet_share:.0%} of crops, from {len(tiles[0])} tiles")
-    sampler = CropSampler(train, config, rng, tiles)
+    planet = None
+    if config.planet_share > 0:
+        if planet_dir is None:
+            raise ValueError("planet_share needs pseudo-labeled scenes: pass planet_dir")
+        planet = load_scenes(planet_dir, "train")
+        planes = sum(int(s.targets.sum()) for s in planet)
+        log(f"Planet: {config.planet_share:.0%} of crops, {len(planet)} scenes, {planes} planes")
+    sampler = CropSampler(train, config, rng, tiles, planet)
     best, best_state, history = -1.0, None, []
     for epoch in range(1, config.epochs + 1):
         started = time.perf_counter()

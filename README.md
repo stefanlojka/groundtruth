@@ -68,6 +68,15 @@ labeled in them, the detector finds 29, the classifier 40. It misses white plane
 concrete, which PlanetScope renders hazier and softer than shrunk WorldView-3 imagery.
 Scene 3's tiles are in PlanesNet's training split, so it is no test of either model.
 
+Training it on PlanetScope scenes too helps a little. No public PlanetScope scenes label
+every plane, so `scripts/planet_labels.py` lets the two models do it: a plane is where one
+is sure and the other half sure. Only PlanesNet's scene 4, a desert aircraft storage field,
+holds planes and is free to label; ShipsNet's eight harbor scenes add PlanetScope ground.
+On average over two training runs each, the detector then finds 3 more of the 42 planes
+at the same number of other detections, while its AP on the RarePlanes test scenes drops
+from 0.98 to 0.97. Neither count of other detections is a count of mistakes: only some planes
+in PlanesNet's scenes are labeled, and many of the others the detector marks are planes.
+
 ## Architecture
 
 ```
@@ -257,7 +266,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 115 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane detector's training targets and tiled inference, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 118 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane detector's training targets and tiled inference, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 45 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that
@@ -294,8 +303,9 @@ push and pull request.
 Possible next steps:
 
 - Labelled examples of ships moored along quays, to find the ships the model misses there.
-- Training the plane detector on PlanetScope scenes, so that it finds as many planes
-  there as on RarePlanes; then adding it to the command-line tool and the demo.
+- More PlanetScope airport scenes for the plane detector to learn from: the one labeled
+  so far is a storage field, with few airliners at gates. Then adding the detector to the
+  command-line tool and the demo.
 
 Hard-negative mining, retraining on false positives collected from full-scene scans, is
 not on the list: on the scenes held out of training, false positives are rare, and too few
@@ -310,7 +320,7 @@ crates/groundtruth/     Rust library: model loading, tile classification, scene 
 crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
-                        RarePlanes download and whole-scene evaluation
+                        RarePlanes download, whole-scene evaluation, Planet pseudo-labels
 docs/                   images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
@@ -328,6 +338,14 @@ uv run python scripts/evaluate_scenes.py --classifier models
 uv run gt-train train-detector            # writes models/plane_detector.pt
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --planesnet data
+```
+
+To train it on PlanetScope scenes as well, label planes in them with the two models, then
+train again (this overwrites `models/plane_detector.pt`):
+
+```sh
+uv run python scripts/planet_labels.py data/planes/scenes/scene_4.png data/ships/scenes/*.png
+uv run gt-train train-detector --planet-share 0.2
 ```
 
 ## License

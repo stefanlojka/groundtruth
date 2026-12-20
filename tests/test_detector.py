@@ -141,3 +141,59 @@ def test_planesnet_mosaics_mark_each_plane_tile():
                 assert has_centre[10 * r + 5, 10 * c + 5]
     assert has_centre.sum() == planes
     assert np.isnan(regression[:, has_centre]).all()
+
+
+def test_pseudo_labels_keep_planes_both_models_find():
+    from groundtruth.detector import pseudo_labels
+
+    first = (
+        np.array([[50.0, 50], [200, 200], [400, 400], [603, 600]]),
+        np.array([0.9, 0.8, 0.3, 0.3]),
+        0.5,
+    )
+    # A plane the second model also finds, 6 px off; one it misses; two each model is unsure
+    # of; one only the second model is sure of, where the first is unsure (603, 600).
+    second = (np.array([[54.0, 46], [600, 600], [402, 398]]), np.array([0.6, 0.9, 0.2]), 0.4)
+    boxes, lengths = pseudo_labels(first, second)
+    centres = (boxes[:, :2] + boxes[:, 2:]) / 2
+    planes, doubtful = centres[lengths >= 20], centres[lengths < 20]
+    np.testing.assert_allclose(planes, [[50, 50], [603, 600]])  # at the first model's centres
+    # Doubtful: found by one model only (200), or by both but unsure (400, 402); the
+    # second model's echoes of the planes are the planes, not doubts.
+    np.testing.assert_allclose(
+        sorted(doubtful.tolist()),
+        [[200, 200], [400, 400], [402, 398]],
+    )
+    # A detection well under its threshold is ground, and confirms nothing.
+    _, lengths = pseudo_labels(first, second, doubt=0.9)
+    assert (lengths >= 20).sum() == 1 and (lengths < 20).sum() == 2
+
+
+def test_pseudo_labels_without_detections():
+    from groundtruth.detector import pseudo_labels
+
+    none = (np.zeros((0, 2)), np.zeros(0), 0.5)
+    boxes, lengths = pseudo_labels(none, none)
+    assert boxes.shape == (0, 4) and lengths.shape == (0,)
+    one = (np.array([[10.0, 10]]), np.array([0.9]), 0.5)
+    boxes, lengths = pseudo_labels(one, none)
+    assert boxes.shape == (1, 4) and lengths.tolist() == [0.0]
+
+
+def test_planet_crops_give_centres_but_no_sizes():
+    from groundtruth.detector import CropSampler, DetectorConfig
+    from groundtruth.scenes import Scene
+
+    rng = np.random.default_rng(0)
+    image = rng.integers(0, 255, (200, 200, 3), dtype=np.uint8)
+    labeled = Scene("a", "a", "train", image, np.array([[90.0, 90, 110, 110]]), np.array([40.0]))
+    planet = Scene("p", "p", "train", image, np.array([[44.0, 44, 56, 56]]), np.array([30.0]))
+    config = DetectorConfig(crop=160, planesnet_share=0.0, planet_share=1.0, around_planes=1.0)
+    for _ in range(5):
+        _, (_, _, has_centre, regression) = CropSampler(
+            [labeled], config, rng, None, [planet]
+        ).crop()
+        assert has_centre.sum() == 1 and np.isnan(regression[:, has_centre]).all()
+    config = DetectorConfig(crop=160, planesnet_share=0.0, planet_share=0.0, around_planes=1.0)
+    _, (_, _, has_centre, regression) = CropSampler([labeled], config, rng, None, [planet]).crop()
+    assert has_centre.sum() == 1 and np.isfinite(regression[:, has_centre]).all()
