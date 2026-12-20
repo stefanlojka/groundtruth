@@ -34,6 +34,32 @@ from groundtruth.scenes import Scene  # noqa: E402
 from groundtruth.train import load_checkpoint, pick_device  # noqa: E402
 
 
+def load_models(classifier_dir: Path, detector_path: Path, device):
+    """The tile classifier and the plane detector, each with its checkpoint."""
+    classifier, classifier_checkpoint = load_checkpoint(classifier_dir, "planes")
+    detector, detector_checkpoint = load_detector(detector_path)
+    classifier, detector = classifier.to(device), detector.to(device)
+    return (classifier, classifier_checkpoint), (detector, detector_checkpoint)
+
+
+def label_planes(image: np.ndarray, models, device) -> list[dict]:
+    """The planes in ``image`` that the two models agree on, and the doubtful spots, as
+    the scene JSON's ``planes`` list. Lengths are nominal: 30 m marks a plane, 0 m a spot
+    training leaves out."""
+    (classifier, classifier_checkpoint), (detector, detector_checkpoint) = models
+    scene = Scene("scene", "scene", "train", image, np.zeros((0, 4)), np.zeros(0))
+    found = scene_detections(detector, image, device)
+    windows = classifier_detections(classifier, 20, scene, device)
+    boxes, lengths = pseudo_labels(
+        (*found, detector_checkpoint["threshold"]),
+        (*windows, classifier_checkpoint["threshold"]),
+    )
+    return [
+        {"box": [round(float(v), 1) for v in box], "length_m": float(length)}
+        for box, length in zip(boxes, lengths, strict=True)
+    ]
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("scenes", type=Path, nargs="+", help="PlanetScope scenes, 3 m, RGB")
@@ -44,21 +70,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     device = pick_device(args.device)
-    classifier, classifier_checkpoint = load_checkpoint(args.classifier, "planes")
-    classifier = classifier.to(device)
-    detector, detector_checkpoint = load_detector(args.detector)
-    detector = detector.to(device)
+    models = load_models(args.classifier, args.detector, device)
     out = args.out / "train"
     out.mkdir(parents=True, exist_ok=True)
     for path in args.scenes:
         image = np.array(Image.open(path).convert("RGB"))
-        scene = Scene(path.stem, path.stem, "train", image, np.zeros((0, 4)), np.zeros(0))
-        found = scene_detections(detector, image, device)
-        windows = classifier_detections(classifier, 20, scene, device)
-        boxes, lengths = pseudo_labels(
-            (*found, detector_checkpoint["threshold"]),
-            (*windows, classifier_checkpoint["threshold"]),
-        )
+        planes = label_planes(image, models, device)
         shutil.copyfile(path, out / f"{path.stem}.png")
         info = {
             "image_id": path.stem,
@@ -68,14 +85,11 @@ def main(argv: list[str] | None = None) -> None:
             "width": image.shape[1],
             "height": image.shape[0],
             "pixel_m": 3.0,
-            # Lengths are nominal: 30 m marks a plane, 0 m a spot training leaves out.
-            "planes": [
-                {"box": [round(float(v), 1) for v in box], "length_m": float(length)}
-                for box, length in zip(boxes, lengths, strict=True)
-            ],
+            "planes": planes,
         }
         (out / f"{path.stem}.json").write_text(json.dumps(info, indent=1))
-        print(f"{path.stem}: {(lengths > 0).sum()} planes, {(lengths == 0).sum()} doubtful spots")
+        sure = sum(p["length_m"] > 0 for p in planes)
+        print(f"{path.stem}: {sure} planes, {len(planes) - sure} doubtful spots")
 
 
 if __name__ == "__main__":
