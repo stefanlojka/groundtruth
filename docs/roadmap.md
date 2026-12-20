@@ -83,6 +83,8 @@ Core goals:
   version and its settings, and exports detections as GeoJSON, so that journalists and
   human rights investigators can check findings before they publish them. This follows the
   [Berkeley Protocol on Digital Open Source Investigations](https://www.ohchr.org/en/publications/policy-and-methodological-publications/berkeley-protocol-digital-open-source).
+  In the command-line tool, `scan` records this provenance and `verify` repeats a scan
+  from its report; the Sentinel-1 comparison records the product and its checksum.
 
 Optional goals, as time allows:
 

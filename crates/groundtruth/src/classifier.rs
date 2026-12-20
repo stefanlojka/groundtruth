@@ -48,6 +48,18 @@ impl Default for ScanOptions {
     }
 }
 
+impl ScanOptions {
+    /// The stride a scan with these options uses for a model with tiles of `tile_size`.
+    pub fn stride_for(&self, tile_size: u32) -> u32 {
+        self.stride.unwrap_or((tile_size / 4).max(1))
+    }
+
+    /// The threshold a scan with these options uses for a model described by `meta`.
+    pub fn threshold_for(&self, meta: &ModelMeta) -> f32 {
+        self.threshold.unwrap_or(meta.threshold)
+    }
+}
+
 /// Which hardware runs the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Device {
@@ -185,8 +197,8 @@ impl Classifier {
     /// back sorted by score, best first.
     pub fn scan(&mut self, scene: &RgbImage, options: &ScanOptions) -> Result<Vec<Detection>> {
         let size = self.meta.tile_size;
-        let stride = options.stride.unwrap_or((size / 4).max(1));
-        let threshold = options.threshold.unwrap_or(self.meta.threshold);
+        let stride = options.stride_for(size);
+        let threshold = options.threshold_for(&self.meta);
         if stride == 0 {
             return Err(Error::InvalidOptions("stride must be positive".into()));
         }

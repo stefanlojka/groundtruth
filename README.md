@@ -175,7 +175,7 @@ ship     2180     460    80  0.999
 | `--device D`      | `cpu` (default) or `fast`; see [performance](#performance)        |
 | `--annotate FILE` | Save the scene with a frame drawn around each detection           |
 | `--geojson FILE`  | Save the detections as GeoJSON boxes, for a GeoTIFF scene         |
-| `--json`          | Print machine-readable output                                     |
+| `--json`          | Print machine-readable output, with the scan's provenance         |
 
 A scene can be a GeoTIFF, such as a Planet visual product (8-bit colour; 16-bit analytic
 products are refused). `scan` then also reports the longitude and latitude of each
@@ -184,6 +184,27 @@ converted from WGS 84, its UTM zones and Web Mercator; other projections give pi
 positions only. On GDAL-written GeoTIFFs of an airport scene, the coordinates agree with
 GDAL and PROJ to within a millimetre. A warning goes to stderr when a GeoTIFF's pixels are
 smaller than 2 m or larger than 4.5 m on the ground, since the models were trained on 3 m.
+
+The `--json` output and the `--geojson` file record how the scan was made, under
+`provenance`: the SHA-256 checksums of the scene, each model and its description, the
+threshold and stride each model used, the other settings, the program's version and the
+time. Files are recorded by the path they were given. `verify` checks a report against
+the files and repeats the scan: it fails if a file has changed, or if the scan finds other
+detections or scores that differ by more than `--score-tolerance` (default 0.0001). On the
+CPU, scores repeat exactly on the same machine.
+
+```
+$ groundtruth scan -m models/ships.onnx data/ships/scenes/lb_4.png --json > lb_4.json
+$ groundtruth verify lb_4.json
+report lb_4.json by groundtruth 0.1.0, 2026-12-20T18:59:46Z
+scene  same      sha256 a8da4348…  data/ships/scenes/lb_4.png
+model  same      sha256 4b0ea03a…  models/ships.onnx
+model  same      sha256 b0f280c1…  models/ships.json
+detections: 3 of 3 found again, scores within 0.00e0
+verified
+```
+
+`--scene` and `--model` point `verify` at files that have moved since the scan.
 
 ### Web demo
 

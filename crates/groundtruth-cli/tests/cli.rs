@@ -111,8 +111,14 @@ fn scan_json_and_annotate_output() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["width"], 32);
-    assert_eq!(report["height"], 32);
+    let provenance = &report["provenance"];
+    assert_eq!(provenance["scene"]["width"], 32);
+    assert_eq!(provenance["scene"]["height"], 32);
+    assert_eq!(provenance["scene"]["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(provenance["models"][0]["stride"], 2);
+    assert_eq!(provenance["models"][0]["threshold"], 0.5);
+    assert_eq!(provenance["models"][0]["found"], 1);
+    assert_eq!(provenance["device"], "cpu");
     let detections = report["detections"].as_array().unwrap();
     assert_eq!(detections.len(), 1);
     assert_eq!(detections[0]["label"], "bright");
@@ -179,9 +185,10 @@ fn scan_reports_longitude_and_latitude_of_a_geotiff() {
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(report["crs"], "EPSG:32610");
+        let scene = &report["provenance"]["scene"];
+        assert_eq!(scene["crs"], "EPSG:32610");
         // 3 m in UTM is 3 / 0.9996 m on the ground near the zone's central meridian.
-        let pixel_size = report["pixel_size_m"].as_f64().unwrap();
+        let pixel_size = scene["pixel_size_m"].as_f64().unwrap();
         assert!((pixel_size - 3.0 / 0.9996).abs() < 0.01, "{pixel_size}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!stderr.contains("warning"), "{stderr}");
@@ -198,6 +205,7 @@ fn scan_reports_longitude_and_latitude_of_a_geotiff() {
         let geojson: Value =
             serde_json::from_str(&std::fs::read_to_string(&geojson_path).unwrap()).unwrap();
         assert_eq!(geojson["type"], "FeatureCollection");
+        assert_eq!(geojson["properties"]["provenance"], report["provenance"]);
         let feature = &geojson["features"][0];
         assert_eq!(feature["properties"]["label"], "bright");
         let ring = feature["geometry"]["coordinates"][0].as_array().unwrap();
@@ -230,7 +238,7 @@ fn scan_of_a_plain_image_has_no_coordinates_and_refuses_geojson() {
     let out = scan(&["--json"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(report.get("crs").is_none(), "{report}");
+    assert!(report["provenance"]["scene"].get("crs").is_none(), "{report}");
     assert!(report["detections"][0].get("lon").is_none(), "{report}");
 
     let out = scan(&["--geojson", dir.join("found.geojson").to_str().unwrap()]);
@@ -282,5 +290,60 @@ fn scan_warns_when_pixels_are_far_from_the_trained_size() {
         // The warning goes to stderr, so the JSON on stdout still parses.
         serde_json::from_slice::<Value>(&out.stdout).unwrap();
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `verify` repeats a scan from its report: from `--json` output and from a `--geojson`
+/// file. It fails when the scene was changed, and when the report's detections were.
+#[test]
+fn verify_repeats_a_scan_from_its_report() {
+    let dir = temp_dir("verify");
+    let scene_path = dir.join("scene.tif");
+    let geojson_path = dir.join("found.geojson");
+    let json_path = dir.join("found.json");
+    write_geotiff(&scene_path, &scene_with_square(), false, 3.0);
+    let out = bin()
+        .args(["scan", "-m"])
+        .arg(fixture("brightness.onnx"))
+        .arg(&scene_path)
+        .args(["--stride", "2", "--json", "--geojson"])
+        .arg(&geojson_path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::write(&json_path, &out.stdout).unwrap();
+
+    let verify = |report: &std::path::Path, extra: &[&std::ffi::OsStr]| {
+        let out = bin().arg("verify").arg(report).args(extra).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text)
+    };
+    for report in [&json_path, &geojson_path] {
+        let (ok, text) = verify(report, &[]);
+        assert!(ok, "{text}");
+        assert!(text.contains("detections: 1 of 1 found again") && text.contains("verified"));
+    }
+
+    // A report whose detection was moved.
+    let mut edited: Value = serde_json::from_slice(&out.stdout).unwrap();
+    edited["detections"][0]["x"] = 14.into();
+    let edited_path = dir.join("edited.json");
+    std::fs::write(&edited_path, edited.to_string()).unwrap();
+    let (ok, text) = verify(&edited_path, &[]);
+    assert!(!ok);
+    assert!(text.contains("bright at (14, 8) is not found again"), "{text}");
+    assert!(text.contains("bright at (12, 8) is found, but not in the report"), "{text}");
+
+    // A scene that changed: same size, one more bright pixel.
+    let mut changed = scene_with_square();
+    changed.put_pixel(0, 0, Rgb([255, 255, 255]));
+    let changed_path = dir.join("changed.tif");
+    write_geotiff(&changed_path, &changed, false, 3.0);
+    let (ok, text) = verify(&json_path, &["--scene".as_ref(), changed_path.as_os_str()]);
+    assert!(!ok);
+    assert!(text.contains("scene  DIFFERENT"), "{text}");
+    assert!(text.contains("the files differ"), "{text}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

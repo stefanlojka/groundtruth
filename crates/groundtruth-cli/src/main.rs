@@ -1,9 +1,10 @@
 //! `groundtruth`: classify satellite image tiles and scan whole scenes for planes and ships.
 
-use std::io::Write;
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -12,7 +13,7 @@ use groundtruth::{
     draw_detections,
 };
 use image::{Rgb, RgbImage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Set once stdout stops accepting output, for example when piped into `head`.
 static STDOUT_CLOSED: AtomicBool = AtomicBool::new(false);
@@ -69,6 +70,24 @@ enum DeviceArg {
     Cpu,
     /// Hardware accelerator (CoreML on a Mac); faster, scores differ slightly.
     Fast,
+}
+
+impl DeviceArg {
+    /// The name `--device` takes, as a report records it.
+    fn name(self) -> &'static str {
+        match self {
+            DeviceArg::Cpu => "cpu",
+            DeviceArg::Fast => "fast",
+        }
+    }
+
+    fn from_name(name: &str) -> Result<Self> {
+        match name {
+            "cpu" => Ok(DeviceArg::Cpu),
+            "fast" => Ok(DeviceArg::Fast),
+            other => bail!("the report names an unknown device {other:?}"),
+        }
+    }
 }
 
 impl From<DeviceArg> for Device {
@@ -132,6 +151,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Repeat a scan from its report and check that it finds the same, with the same files.
+    Verify {
+        /// The report: what `scan --json` printed, or the file `scan --geojson` saved.
+        report: PathBuf,
+        /// The scene, if it is no longer where the report says.
+        #[arg(long)]
+        scene: Option<PathBuf>,
+        /// The models, in the report's order, if they are no longer where it says.
+        #[arg(short, long)]
+        model: Vec<PathBuf>,
+        /// Largest difference in a detection's score that still counts as the same.
+        #[arg(long, default_value_t = 1e-4)]
+        score_tolerance: f32,
+    },
     /// Show what a model looks for and how well it did on its test data.
     Info {
         /// Model file (`.onnx`) with its `.json` description next to it.
@@ -148,16 +181,55 @@ struct TileResult {
 
 #[derive(Serialize)]
 struct ScanReport<'a> {
-    scene: &'a Path,
+    provenance: &'a Provenance,
+    detections: Vec<Located<'a>>,
+}
+
+/// What a scan ran on and with: enough for anyone with the same files to repeat it and
+/// check that it finds the same (`groundtruth verify`).
+#[derive(Serialize, Deserialize)]
+struct Provenance {
+    /// This program and its version.
+    tool: String,
+    /// When the scan finished, in UTC.
+    created: String,
+    scene: SceneRecord,
+    /// One per `--model`, in the order given.
+    models: Vec<ModelRecord>,
+    /// Overlapping detections above this intersection-over-union were merged.
+    iou: f32,
+    batch_size: usize,
+    /// `cpu` or `fast`, as `--device` takes it.
+    device: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SceneRecord {
+    path: PathBuf,
+    sha256: String,
     width: u32,
     height: u32,
     /// The scene's map projection, such as `EPSG:32610`, for a GeoTIFF that names one.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     crs: Option<String>,
     /// Ground size of a pixel at the centre of the scene, for a GeoTIFF.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pixel_size_m: Option<f64>,
-    detections: Vec<Located<'a>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ModelRecord {
+    path: PathBuf,
+    sha256: String,
+    /// Checksum of the model's `.json` description, which holds its default threshold.
+    description_sha256: String,
+    task: String,
+    tile_size: u32,
+    /// The threshold and stride the scan used, given or the model's defaults.
+    threshold: f32,
+    stride: u32,
+    found: usize,
+    seconds: f32,
 }
 
 /// A detection, with the longitude and latitude of its centre when the scene has them.
@@ -201,7 +273,10 @@ fn main() -> Result<()> {
             let options = ScanOptions { stride, threshold, iou_threshold: iou, batch_size };
             let outputs =
                 Outputs { annotate: annotate.as_deref(), geojson: geojson.as_deref(), json };
-            scan(&model, &scene, &options, device.into(), &outputs)
+            scan(&model, &scene, &options, device, &outputs)
+        }
+        Command::Verify { report, scene, model, score_tolerance } => {
+            verify(&report, scene.as_deref(), &model, score_tolerance)
         }
         Command::Info { model } => info(&model),
     }
@@ -317,10 +392,11 @@ fn scan(
     models: &[PathBuf],
     scene_path: &Path,
     options: &ScanOptions,
-    device: Device,
+    device_arg: DeviceArg,
     outputs: &Outputs,
 ) -> Result<()> {
     let json = outputs.json;
+    let device = Device::from(device_arg);
     // Load models before decoding the scene so bad model paths fail fast.
     let mut classifiers: Vec<(&PathBuf, Classifier)> = models
         .iter()
@@ -355,34 +431,52 @@ fn scan(
         }
     }
     let mut per_model: Vec<Vec<Detection>> = Vec::with_capacity(classifiers.len());
+    let mut model_records = Vec::with_capacity(classifiers.len());
 
     for (model_path, classifier) in &mut classifiers {
         let started = Instant::now();
         let detections = classifier
             .scan(&scene, options)
             .with_context(|| format!("scanning with {}", model_path.display()))?;
+        let seconds = started.elapsed().as_secs_f32();
+        let meta = classifier.meta();
         if !json {
-            outln!(
-                "{}: {} found in {:.1}s",
-                classifier.meta().task,
-                detections.len(),
-                started.elapsed().as_secs_f32()
-            )?;
+            outln!("{}: {} found in {seconds:.1}s", meta.task, detections.len())?;
         }
+        model_records.push(ModelRecord {
+            path: model_path.to_path_buf(),
+            sha256: sha256(model_path)?,
+            description_sha256: sha256(&ModelMeta::sidecar_path(model_path))?,
+            task: meta.task.clone(),
+            tile_size: meta.tile_size,
+            threshold: options.threshold_for(meta),
+            stride: options.stride_for(meta.tile_size),
+            found: detections.len(),
+            seconds,
+        });
         per_model.push(detections);
     }
-
-    let all: Vec<Located> =
-        per_model.iter().flatten().map(|d| Located::new(d, geo.as_ref())).collect();
-    if json {
-        let report = ScanReport {
-            scene: scene_path,
+    let provenance = Provenance {
+        tool: format!("groundtruth {}", env!("CARGO_PKG_VERSION")),
+        created: utc_now(),
+        scene: SceneRecord {
+            path: scene_path.to_path_buf(),
+            sha256: sha256(scene_path)?,
             width: scene.width(),
             height: scene.height(),
             crs: geo.and_then(|g| g.epsg()).map(|code| format!("EPSG:{code}")),
             pixel_size_m,
-            detections: all,
-        };
+        },
+        models: model_records,
+        iou: options.iou_threshold,
+        batch_size: options.batch_size,
+        device: device_arg.name().to_string(),
+    };
+
+    let all: Vec<Located> =
+        per_model.iter().flatten().map(|d| Located::new(d, geo.as_ref())).collect();
+    if json {
+        let report = ScanReport { provenance: &provenance, detections: all };
         outln!("{}", serde_json::to_string_pretty(&report)?)?;
     } else if !all.is_empty() {
         let label_width = all.iter().map(|d| d.detection.label.len()).max().unwrap_or(0).max(5);
@@ -407,7 +501,7 @@ fn scan(
     }
 
     if let (Some(path), Some(geo)) = (outputs.geojson, geo) {
-        let text = serde_json::to_string_pretty(&geojson(&per_model, &geo))?;
+        let text = serde_json::to_string_pretty(&geojson(&per_model, &geo, &provenance))?;
         std::fs::write(path, text + "\n")
             .with_context(|| format!("cannot write {}", path.display()))?;
         if !json {
@@ -427,33 +521,239 @@ fn scan(
     Ok(())
 }
 
+/// A GeoJSON feature collection, with the scan's provenance as its `properties`.
+#[derive(Serialize)]
+struct FeatureCollection<'a> {
+    r#type: &'static str,
+    properties: CollectionProperties<'a>,
+    features: Vec<Feature<'a>>,
+}
+
+#[derive(Serialize)]
+struct CollectionProperties<'a> {
+    provenance: &'a Provenance,
+}
+
+#[derive(Serialize)]
+struct Feature<'a> {
+    r#type: &'static str,
+    geometry: Polygon,
+    properties: &'a Detection,
+}
+
+#[derive(Serialize)]
+struct Polygon {
+    r#type: &'static str,
+    coordinates: [Vec<[f64; 2]>; 1],
+}
+
 /// The detections as a GeoJSON feature collection of boxes in longitude and latitude.
-/// The caller checks that the georeference converts to longitude and latitude.
-fn geojson(per_model: &[Vec<Detection>], geo: &GeoReference) -> serde_json::Value {
-    let features: Vec<_> = per_model
+/// The caller checks that the georeference converts to longitude and latitude. Written
+/// with types rather than `json!`, which would turn the `f32` scores into `f64` noise.
+fn geojson<'a>(
+    per_model: &'a [Vec<Detection>],
+    geo: &GeoReference,
+    provenance: &'a Provenance,
+) -> FeatureCollection<'a> {
+    let features = per_model
         .iter()
         .flatten()
         .map(|d| {
             let (x0, y0) = (f64::from(d.x), f64::from(d.y));
             let (x1, y1) = (x0 + f64::from(d.size), y0 + f64::from(d.size));
             // Counter-clockwise on a north-up map, as RFC 7946 asks of an outer ring.
-            let ring: Vec<_> = [(x0, y0), (x0, y1), (x1, y1), (x1, y0), (x0, y0)]
+            let ring = [(x0, y0), (x0, y1), (x1, y1), (x1, y0), (x0, y0)]
                 .iter()
                 .map(|&(col, row)| {
                     let (lon, lat) = geo.to_lon_lat(col, row).expect("checked by the caller");
                     [lon, lat]
                 })
                 .collect();
-            serde_json::json!({
-                "type": "Feature",
-                "geometry": { "type": "Polygon", "coordinates": [ring] },
-                "properties": {
-                    "label": d.label, "score": d.score, "x": d.x, "y": d.y, "size": d.size,
-                },
-            })
+            Feature {
+                r#type: "Feature",
+                geometry: Polygon { r#type: "Polygon", coordinates: [ring] },
+                properties: d,
+            }
         })
         .collect();
-    serde_json::json!({ "type": "FeatureCollection", "features": features })
+    FeatureCollection {
+        r#type: "FeatureCollection",
+        properties: CollectionProperties { provenance },
+        features,
+    }
+}
+
+/// The SHA-256 checksum of a file, in hexadecimal.
+fn sha256(path: &Path) -> Result<String> {
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let mut hash = hmac_sha256::Hash::new();
+    let mut buffer = vec![0_u8; 1 << 20];
+    loop {
+        let read = file.read(&mut buffer).with_context(|| format!("reading {}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+    }
+    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// The current time in UTC, as RFC 3339 to the second.
+fn utc_now() -> String {
+    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
+    let rest = seconds % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+/// Year, month and day of a count of days since 1970-01-01, in the Gregorian calendar
+/// (Howard Hinnant's `civil_from_days`).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153; // March is 0
+    let day = (day_of_year - (153 * month_index + 2) / 5 + 1) as u32;
+    let month = if month_index < 10 { month_index + 3 } else { month_index - 9 } as u32;
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// A detection as a report records it: what and where, and its score.
+#[derive(Deserialize)]
+struct Recorded {
+    label: String,
+    x: u32,
+    y: u32,
+    size: u32,
+    score: f32,
+}
+
+/// The provenance and detections of a report: `scan --json` output or a `--geojson` file.
+fn read_report(path: &Path) -> Result<(Provenance, Vec<Recorded>)> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
+    let (provenance, detections) = if value["type"] == "FeatureCollection" {
+        let detections = value["features"]
+            .as_array()
+            .map(|features| features.iter().map(|f| f["properties"].clone()).collect())
+            .unwrap_or_default();
+        (value["properties"]["provenance"].clone(), detections)
+    } else {
+        let detections = value["detections"].as_array().cloned().unwrap_or_default();
+        (value["provenance"].clone(), detections)
+    };
+    if provenance.is_null() {
+        bail!("{} has no provenance: it was not written by `groundtruth scan`", path.display());
+    }
+    let provenance = serde_json::from_value(provenance)
+        .with_context(|| format!("cannot read the provenance in {}", path.display()))?;
+    let detections =
+        detections
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<_, _>>()
+            .with_context(|| format!("cannot read the detections in {}", path.display()))?;
+    Ok((provenance, detections))
+}
+
+/// Check a file against the checksum a report gives for it; prints the outcome.
+fn check_file(kind: &str, path: &Path, expected: &str) -> Result<bool> {
+    let actual = sha256(path)?;
+    let same = actual == expected;
+    let verdict = if same { "same" } else { "DIFFERENT" };
+    outln!("{kind:<6} {verdict:<9} sha256 {actual}  {}", path.display())?;
+    Ok(same)
+}
+
+fn verify(
+    report_path: &Path,
+    scene: Option<&Path>,
+    models: &[PathBuf],
+    score_tolerance: f32,
+) -> Result<()> {
+    let (provenance, recorded) = read_report(report_path)?;
+    if !models.is_empty() && models.len() != provenance.models.len() {
+        bail!(
+            "the report has {} models, but {} were given with --model",
+            provenance.models.len(),
+            models.len()
+        );
+    }
+    outln!("report {} by {}, {}", report_path.display(), provenance.tool, provenance.created)?;
+    let scene_path = scene.unwrap_or(&provenance.scene.path);
+    let mut same = check_file("scene", scene_path, &provenance.scene.sha256)?;
+    let model_paths: Vec<&Path> = if models.is_empty() {
+        provenance.models.iter().map(|m| m.path.as_path()).collect()
+    } else {
+        models.iter().map(PathBuf::as_path).collect()
+    };
+    for (path, record) in model_paths.iter().zip(&provenance.models) {
+        same &= check_file("model", path, &record.sha256)?;
+        let description = ModelMeta::sidecar_path(path);
+        same &= check_file("model", &description, &record.description_sha256)?;
+    }
+    if !same {
+        bail!("the files differ from the ones scanned, so the scan cannot be repeated");
+    }
+
+    let device = Device::from(DeviceArg::from_name(&provenance.device)?);
+    let image = load_image(scene_path)?;
+    let mut found = BTreeMap::new();
+    for (path, record) in model_paths.iter().zip(&provenance.models) {
+        let options = ScanOptions {
+            stride: Some(record.stride),
+            threshold: Some(record.threshold),
+            iou_threshold: provenance.iou,
+            batch_size: provenance.batch_size,
+        };
+        let mut classifier = load_model(path, device)?;
+        for d in classifier.scan(&image, &options)? {
+            found.insert((d.label, d.x, d.y, d.size), d.score);
+        }
+    }
+    let mut matched = 0;
+    let mut largest_difference = 0.0_f32;
+    let mut problems = Vec::new();
+    for r in &recorded {
+        match found.remove(&(r.label.clone(), r.x, r.y, r.size)) {
+            Some(score) if (score - r.score).abs() <= score_tolerance => {
+                matched += 1;
+                largest_difference = largest_difference.max((score - r.score).abs());
+            }
+            Some(score) => problems.push(format!(
+                "{} at ({}, {}) scores {score:.6}, not {:.6}",
+                r.label, r.x, r.y, r.score
+            )),
+            None => problems.push(format!("{} at ({}, {}) is not found again", r.label, r.x, r.y)),
+        }
+    }
+    for (label, x, y, _) in found.keys() {
+        problems.push(format!("{label} at ({x}, {y}) is found, but not in the report"));
+    }
+    for problem in &problems {
+        outln!("  {problem}")?;
+    }
+    outln!(
+        "detections: {matched} of {} found again, scores within {largest_difference:.2e}",
+        recorded.len()
+    )?;
+    if !problems.is_empty() {
+        bail!("the scan finds something other than the report");
+    }
+    outln!("verified")?;
+    Ok(())
 }
 
 fn info(model: &Path) -> Result<()> {
@@ -490,6 +790,15 @@ fn info(model: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_since_1970_become_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(19_723), (2024, 1, 1));
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+        assert_eq!(civil_from_days(20_807), (2026, 12, 20));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+    }
 
     #[test]
     fn collect_images_filters_and_sorts_directory_entries() {

@@ -302,6 +302,7 @@ dependencies = [
  "anyhow",
  "clap",
  "groundtruth",
+ "hmac-sha256",
  "image",
  "serde",
  "serde_json",
