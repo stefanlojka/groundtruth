@@ -130,23 +130,15 @@ def score(detections: np.ndarray, labels: Labels, tolerance_m: float = TOLERANCE
     return Score(found, len(kept) - found, len(scored) - found)
 
 
-def cfar(
-    vv_db: np.ndarray,
-    water: np.ndarray,
-    contrast_db: float = 10.0,
-    background_px: int = 51,
-    guard_px: int = 11,
-    merge_px: float = 15.0,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Spots much brighter than the sea around them: centres ``(M, 2)`` row, column, and
-    scores, each the spot's brightest pixel above its background, in dB.
+def contrast_map(
+    vv_db: np.ndarray, water: np.ndarray, background_px: int = 51, guard_px: int = 11
+) -> np.ndarray:
+    """How much brighter each water pixel is than the sea around it, in dB; -inf off water.
 
     The background of a pixel is the mean backscatter (in power, not dB: the mean of dB
     values lies some 2.5 dB under it) over a ``background_px`` square around it, less a
-    ``guard_px`` square in its middle, so the ship itself does not raise it; only water
-    counts. Neighboring bright pixels form one spot, and spots closer than ``merge_px`` to a
-    brighter one are dropped, which joins the bright parts of one large ship: a 300 m ship
-    is 30 px long.
+    ``guard_px`` square in its middle, so a ship does not raise its own background; only
+    water counts, and pixels with too little water around them get none.
     """
     from scipy import ndimage
 
@@ -162,7 +154,28 @@ def cfar(
     ring = background_px**2 - guard_px**2
     background = np.divide(total, count, out=np.full_like(total, np.inf), where=count > 0.25 * ring)
     with np.errstate(divide="ignore"):
-        contrast = np.where(valid, 10.0 * np.log10(x / background), -np.inf)
+        return np.where(valid, 10.0 * np.log10(x / background), -np.inf)
+
+
+def cfar(
+    vv_db: np.ndarray,
+    water: np.ndarray,
+    contrast_db: float = 10.0,
+    background_px: int = 51,
+    guard_px: int = 11,
+    merge_px: float = 15.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Spots much brighter than the sea around them: centres ``(M, 2)`` row, column, and
+    scores, each the spot's brightest pixel above its background, in dB (see
+    ``contrast_map``).
+
+    Neighboring bright pixels form one spot, and spots closer than ``merge_px`` to a
+    brighter one are dropped, which joins the bright parts of one large ship: a 300 m ship
+    is 30 px long.
+    """
+    from scipy import ndimage
+
+    contrast = contrast_map(vv_db, water, background_px, guard_px)
     spots, n = ndimage.label(contrast >= contrast_db, np.ones((3, 3)))
     if n == 0:
         return np.zeros((0, 2)), np.zeros(0)

@@ -88,9 +88,9 @@ def _signed(href: str, collection: str) -> str:
 
 
 def fetch_scene(item_id: str, bbox: list[float], out_root: Path, name: str = "") -> Path:
-    """Write the scene's VV backscatter in dB and a water mask, for ``bbox`` (degrees),
-    into ``out_root``/<item_id>, or <item_id>_<name> for a named window; returns that
-    folder."""
+    """Write the scene's VV and VH backscatter in dB and a water mask, for ``bbox``
+    (degrees), into ``out_root``/<item_id>, or <item_id>_<name> for a named window; returns
+    that folder."""
     import rasterio
     from rasterio.warp import Resampling, reproject, transform_bounds
     from rasterio.windows import from_bounds
@@ -100,18 +100,22 @@ def fetch_scene(item_id: str, bbox: list[float], out_root: Path, name: str = "")
     out.mkdir(parents=True, exist_ok=True)
     env = rasterio.Env(**HTTP_OPTIONS)
     env.__enter__()
-    with rasterio.open(_signed(item["assets"]["vv"]["href"], "sentinel-1-rtc")) as src:
-        bounds = transform_bounds("EPSG:4326", src.crs, *bbox)
-        window = from_bounds(*bounds, src.transform).round_offsets().round_lengths()
-        window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-        power = src.read(1, window=window)
-        transform, crs = src.window_transform(window), src.crs
-    with np.errstate(divide="ignore", invalid="ignore"):
-        vv_db = np.where((power > 0) & (power != -32768), 10 * np.log10(power), np.nan)
-    profile = {"driver": "GTiff", "width": power.shape[1], "height": power.shape[0], "count": 1}
-    profile |= {"crs": crs, "transform": transform, "compress": "deflate", "tiled": True}
-    with rasterio.open(out / "VV_dB.tif", "w", dtype="float32", nodata=np.nan, **profile) as f:
-        f.write(vv_db.astype(np.float32), 1)
+    # Both polarizations share the grid; the window is the same in each.
+    for band in ("vv", "vh"):
+        with rasterio.open(_signed(item["assets"][band]["href"], "sentinel-1-rtc")) as src:
+            bounds = transform_bounds("EPSG:4326", src.crs, *bbox)
+            window = from_bounds(*bounds, src.transform).round_offsets().round_lengths()
+            window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
+            power = src.read(1, window=window)
+            transform, crs = src.window_transform(window), src.crs
+        with np.errstate(divide="ignore", invalid="ignore"):
+            db = np.where((power > 0) & (power != -32768), 10 * np.log10(power), np.nan)
+        profile = {"driver": "GTiff", "width": power.shape[1], "height": power.shape[0]}
+        profile |= {"count": 1, "crs": crs, "transform": transform}
+        profile |= {"compress": "deflate", "tiled": True}
+        path = out / f"{band.upper()}_dB.tif"
+        with rasterio.open(path, "w", dtype="float32", nodata=np.nan, **profile) as f:
+            f.write(db.astype(np.float32), 1)
 
     water = np.zeros(power.shape, np.uint8)
     found = _get_json(f"{STAC}/search", {"collections": ["esa-worldcover"], "bbox": bbox})
@@ -147,6 +151,7 @@ def fetch_scene(item_id: str, bbox: list[float], out_root: Path, name: str = "")
         "item_bbox": item["bbox"],
         "footprint": rings[0],
         "vv_checksum": item["assets"]["vv"].get("file:checksum"),
+        "vh_checksum": item["assets"]["vh"].get("file:checksum"),
         "landcover": sorted(t["id"] for t in newest.values()),
     }
     (out / "scene.json").write_text(json.dumps(info, indent=1))
@@ -437,6 +442,8 @@ def compare(
             "geometry": {"type": "Point", "coordinates": lonlat(r, c)},
             "properties": {
                 "kind": "detection",
+                "row": float(r),
+                "col": float(c),
                 "contrast_db": round(float(v), 1),
                 "ais_mmsi": seen[found_detection[i]]["mmsi"] if i in found_detection else None,
             },
@@ -449,7 +456,9 @@ def compare(
             "properties": {"kind": "ais"}
             | {k: s[k] for k in ("mmsi", "name", "type", "length", "on_water", "shift_m")}
             | {"sog_knots": s["sog"], "cog": s["cog"], "found": s.get("found")}
-            | {"offset_m": s.get("offset_m")},
+            | {"offset_m": s.get("offset_m")}
+            # Where the radar should show the ship, in the scene's pixels.
+            | {"row": round(float(s["row"]), 2), "col": round(float(s["col"]), 2)},
         }
         for s in ships
     ]
