@@ -3,9 +3,10 @@
 Prepare the scenes first (see scripts/rareplanes.py), then:
 
     uv run python scripts/evaluate_scenes.py --classifier models          # models/planes.pt
+    uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt
 
 A classifier is slid over each scene as `groundtruth scan` does it, a quarter tile at a
-time, and overlapping windows are merged the same way.
+time, and overlapping windows are merged the same way; the detector reports boxes itself.
 Each detection is paired with at most one plane (see groundtruth.scenes.match). The report
 gives recall and precision at the model's threshold, and average precision over all scores,
 for every test scene and again for the test scenes of airports with no training scene.
@@ -57,6 +58,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     kind = parser.add_mutually_exclusive_group(required=True)
     kind.add_argument("--classifier", type=Path, metavar="MODELS_DIR", help="holds planes.pt")
+    kind.add_argument("--detector", type=Path, metavar="CHECKPOINT")
     parser.add_argument("--scenes", type=Path, default=ROOT / "data" / "rareplanes" / "3m")
     parser.add_argument("--split", default="test")
     parser.add_argument("--threshold", type=float, help="default: the model's own")
@@ -73,6 +75,15 @@ def main(argv: list[str] | None = None) -> None:
 
         def find(scene):
             return classifier_detections(model, size, scene, device)
+    else:
+        from groundtruth.detector import load_detector, scene_detections
+
+        model, checkpoint = load_detector(args.detector)
+        model = model.to(device)
+        threshold = checkpoint["threshold"]
+
+        def find(scene):
+            return scene_detections(model, scene.image, device, floor=SCORE_FLOOR)
 
     threshold = args.threshold if args.threshold is not None else threshold
     scenes = load_scenes(args.scenes, args.split)

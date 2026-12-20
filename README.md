@@ -33,6 +33,38 @@ Apple M1 Pro.
 *Ships found in San Francisco Bay. Ships in open water are found reliably; ships moored
 along a quay are often missed (see [known limitations](#known-limitations)).*
 
+### Whole airport scenes
+
+Tile metrics say how well a model answers "is there a plane in this tile?", not how many
+planes a scan of a scene finds. [RarePlanes](https://www.cosmiqworks.org/rareplanes/)
+labels every aircraft in 253 WorldView-3 scenes of airports. `scripts/rareplanes.py`
+fetches them (3.9 GB) and averages them down to 3 m pixels. `scripts/evaluate_scenes.py`
+then scans the 66 test scenes and pairs each detection with at most one plane. Planes
+shorter than 20 m are 3 to 6 pixels across at 3 m: they are neither expected nor counted
+against a detection.
+
+| Model                                   | Recall | Precision | Average precision | Planes parked side by side found |
+| --------------------------------------- | ------ | --------- | ----------------- | -------------------------------- |
+| planes classifier, sliding window       | 0.29   | 0.86      | 0.37              | 7%                               |
+| plane detector (experimental)           | 0.95   | 0.97      | 0.98              | 94%                              |
+
+The 1,677 planes of the test scenes include 493 parked within 45 m of another, as at a
+gate; the classifier finds 33 of them. It also misses many planes standing alone. The
+shrunk WorldView-3 scenes are about three times darker than the PlanetScope tiles it
+learned from, so the table likely understates it on its own imagery, where it finds 75
+of 79 labeled planes (below).
+
+The plane detector (`gt-train train-detector`, `python/groundtruth/detector.py`) marks
+each plane's center and box size every 2 px, CenterNet-style, over a whole scene at once:
+the 66 test scenes take 37 s on an M1 Pro, where the sliding window takes about a minute
+for one 1,820 × 1,607 px scene. It learns from 151 of the 187 RarePlanes training scenes
+(the other 36, of 13 airports, pick its epoch and threshold) and from mosaics of PlanesNet
+training tiles. On the 37 test scenes of airports with no training scene, recall and
+precision are both 0.97. It isn't in the command-line tool or the demo yet: on real PlanetScope scenes it
+finds 54 of the 79 planes PlanesNet labels in its scenes 1 to 3, where the classifier
+finds 75. It misses white planes on bright concrete, which PlanetScope renders hazier
+and softer than shrunk WorldView-3 imagery.
+
 ## Architecture
 
 ```
@@ -222,7 +254,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 85 tests: data parsing and splitting, finding tiles in scenes, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 114 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane detector's training targets and tiled inference, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 45 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that
@@ -253,12 +285,14 @@ push and pull request.
   harbors in California. Other resolutions, sensors or regions need retraining.
 - **A classifier, not a detector.** A sliding window over a yes/no classifier gives
   fixed-size boxes and one class per model. Ships moored along a quay are often missed,
-  because most ships in the training data are in open water.
+  because most ships in the training data are in open water, and so are planes parked
+  side by side at a gate (see [whole airport scenes](#whole-airport-scenes)).
 
 Possible next steps:
 
 - Labelled examples of ships moored along quays, to find the ships the model misses there.
-- An object detection model, for boxes of varying size and orientation.
+- Training the plane detector on PlanetScope scenes, so that it finds as many planes
+  there as on RarePlanes; then adding it to the command-line tool and the demo.
 
 Hard-negative mining, retraining on false positives collected from full-scene scans, is
 not on the list: on the scenes held out of training, false positives are rare, and too few
@@ -272,7 +306,8 @@ tests/                  Python test suite
 crates/groundtruth/     Rust library: model loading, tile classification, scene scanning
 crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
-scripts/                ONNX test fixture generator; Space builder for the demo; scene sources
+scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
+                        RarePlanes download and whole-scene evaluation
 docs/                   images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
@@ -280,10 +315,23 @@ data/, models/, dist/   datasets, trained models and the built Space (not tracke
 `gt-train train` also takes `--arch mobilenet_v3_small` for a lighter network, plus
 `--epochs`, `--seed` and learning-rate options (`uv run gt-train train --help`).
 
+The whole-scene evaluation needs the RarePlanes scenes, and GDAL (through rasterio, in
+the `rareplanes` dependency group) to shrink them:
+
+```sh
+uv run --group rareplanes python scripts/rareplanes.py fetch     # 3.9 GB into data/rareplanes
+uv run --group rareplanes python scripts/rareplanes.py prepare
+uv run python scripts/evaluate_scenes.py --classifier models
+uv run gt-train train-detector            # writes models/plane_detector.pt
+uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt
+```
+
 ## License
 
 [MIT](LICENSE). The datasets aren't part of this repository and keep their own license:
 PlanesNet and ShipsNet were assembled by Robert Hammell from Planet imagery and are
 licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The images
 in `docs/` come from sample scenes in those datasets and are distributed under the same
-license.
+license. RarePlanes (J. Shermeyer, T. Hossler, A. Van Etten, D. Hogan, R. Lewis and
+D. Kim, In-Q-Tel CosmiQ Works and AI.Reverie, June 2020) is also licensed under
+CC BY-SA 4.0; credit it when sharing results or models trained on it.

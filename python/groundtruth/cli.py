@@ -64,6 +64,20 @@ def cmd_train(args: argparse.Namespace) -> None:
         print(f"saved {path}")
 
 
+def cmd_train_detector(args: argparse.Namespace) -> None:
+    from .detector import DetectorConfig, save_detector, train_detector
+
+    config = DetectorConfig(
+        epochs=args.epochs,
+        crops_per_epoch=args.crops_per_epoch,
+        planesnet_share=args.planesnet_share,
+        seed=args.seed,
+        device=args.device,
+    )
+    result = train_detector(config, args.data_dir / "rareplanes" / "3m", tiles_dir=args.data_dir)
+    print(f"saved {save_detector(result, args.models_dir / 'plane_detector.pt')}")
+
+
 def cmd_evaluate(args: argparse.Namespace) -> None:
     import torch
 
@@ -140,6 +154,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="planes: also train on tiles cut from the RarePlanes scenes (scripts/rareplanes.py)",
     )
     p.set_defaults(func=cmd_train)
+
+    p = sub.add_parser(
+        "train-detector",
+        parents=[common],
+        help="train the plane detector on the RarePlanes scenes",
+    )
+    p.add_argument("--epochs", type=int, default=30)
+    p.add_argument("--crops-per-epoch", type=int, default=3000)
+    p.add_argument(
+        "--planesnet-share",
+        type=float,
+        default=0.3,
+        help="share of crops made of PlanesNet training tiles (real PlanetScope pixels); "
+        "default: 0.3",
+    )
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--device", default="auto", help="auto, mps, cuda or cpu")
+    p.set_defaults(func=cmd_train_detector)
 
     p = sub.add_parser("evaluate", parents=[common], help="report metrics for a saved checkpoint")
     task_argument(p)
