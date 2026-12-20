@@ -333,7 +333,8 @@ to show that retraining reduced them.
 ## Repository layout
 
 ```
-python/groundtruth/     training package: data, model, train, metrics, export, cli
+python/groundtruth/     training package: data, model, train, metrics, export, cli;
+                        plane detector; radar ship detector
 tests/                  Python test suite
 crates/groundtruth/     Rust library: model loading, tile classification, scene scanning
 crates/groundtruth-cli/ the `groundtruth` command-line tool
@@ -341,7 +342,7 @@ demo/                   static web demo for Hugging Face Spaces (ONNX Runtime We
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
                         PlanetScope import, hand-labeling page; xView3 scoring and baseline;
-                        Sentinel-1 detections compared with AIS
+                        Sentinel-1 detections compared with AIS, radar ship detector
 docs/                   roadmap; images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
@@ -420,6 +421,39 @@ uv run --group sentinel1 python scripts/sentinel1_ais.py scene \
 uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais data/ais/aisdk-2026-12-01.zip \
     data/sentinel1/S1D_IW_GRDH_1SDV_20261201T053203_20261201T053228_005707_00AF78_rtc_kattegat
 uv run --group sentinel1 python scripts/sentinel1_ais.py compare data/sentinel1/*
+```
+
+The same reports also train a radar ship detector, with no one labeling a scene
+(`scripts/sentinel1_detector.py`, model in `python/groundtruth/radar.py`). Each ship
+reporting by AIS is a label where the radar shows it. A CFAR detection with no reporting
+ship nearby may be a ship without AIS, so it counts neither way, unless CFAR sees something
+in the same place on three or more days, as with the turbines of a wind farm: such fixed
+objects, the network learns, are not ships. It is a small network trained from scratch on VV
+and VH backscatter that marks each ship's center and estimates its length.
+
+Trained on 27 windows from eight days in November and December 2026, with its threshold set
+on three from another day, and tested on the ten above, at about the same number of
+detections without a reporting ship:
+
+| | Found | under 30 m | Unmatched per 1,000 km² | Ship length: score, median error |
+| ------------------------ | ---------------- | -------- | ---- | ---------- |
+| CFAR, 10 dB | 233 of 267 (87%) | 22 of 38 | 9.7 | 0.73, 16% |
+| network, threshold 0.35 | 249 of 267 (93%) | – | 8.6 | |
+| network, threshold 0.30 | 251 of 267 (94%) | 31 of 38 | 10.6 | 0.83, 12% |
+
+Here CFAR keeps only detections on the open sea of the whole window, as the network does,
+and found one ship fewer than above. Its lengths are the size of its bright
+spot, calibrated on the training windows; the length scores are xView3's (1 is exact), on
+the 231 ships of known length both found. At fixed places, CFAR reported 58 detections and
+the network 26. The threshold of 0.30, set on three windows with 72 ships, gives a few
+more unmatched detections than CFAR on the test days; this is one training run.
+
+```sh
+S1="uv run --group sentinel1 python scripts/sentinel1_detector.py"
+$S1 fixed data/sentinel1/train/* data/sentinel1/val/* --out data/sentinel1/fixed.json
+$S1 prepare data/sentinel1/*/* --fixed data/sentinel1/fixed.json
+$S1 train --train data/sentinel1/train --val data/sentinel1/val   # 45 min on an M1 Pro
+$S1 evaluate data/sentinel1/test --calibrate data/sentinel1/train
 ```
 
 ## License

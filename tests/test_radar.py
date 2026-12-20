@@ -1,0 +1,176 @@
+"""The radar ship detector (python/groundtruth/radar.py, scripts/sentinel1_detector.py)."""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from groundtruth.radar import RadarDetector, decode, predict, targets
+
+
+def test_a_ship_is_a_peak_at_its_centre_with_its_length():
+    sea = np.ones((64, 64), bool)
+    sea[:, :8] = False  # land in the west
+    heat, weight, has_centre, regression = targets(
+        np.array([[10.5, 20.5]]), np.array([120.0]), np.array([[40.0, 40.0]]), sea
+    )
+    assert heat.shape == (32, 32) and heat[5, 10] == 1.0 and heat.max() == 1.0
+    assert has_centre.sum() == 1 and has_centre[5, 10]
+    assert regression[:, 5, 10] == pytest.approx([0.25, 0.25, math.log(120)])
+    assert weight[:, :4].sum() == 0  # off the open sea
+    assert weight[20, 20] == 0 and weight[20, 25] == 0 and weight[20, 26] == 1  # 10 px: 5 cells
+    # An unknown length: no length to learn.
+    *_, regression = targets(np.array([[10.5, 20.5]]), np.array([np.nan]), np.zeros((0, 2)), sea)
+    assert np.isnan(regression[2, 5, 10])
+
+
+def test_targets_decode_back_to_the_ships():
+    sea = np.ones((64, 64), bool)
+    ships, lengths = np.array([[10.5, 20.5], [41.0, 7.25]]), np.array([120.0, 25.0])
+    _, _, has_centre, regression = targets(ships, lengths, np.zeros((0, 2)), sea)
+    output = torch.full((4, 32, 32), -10.0)
+    output[0][torch.from_numpy(has_centre)] = 10.0
+    output[1:] = torch.from_numpy(np.nan_to_num(regression))
+    centres, found_lengths, scores = decode(output, 0.5)
+    order = np.argsort(centres[:, 0])
+    assert centres[order] == pytest.approx(ships)
+    assert found_lengths[order] == pytest.approx(lengths, rel=1e-5)
+    assert len(scores) == 2
+
+
+def test_a_scene_scanned_in_tiles_is_scanned_as_a_whole():
+    torch.manual_seed(0)
+    model = RadarDetector().eval()
+    image = np.random.default_rng(0).normal(0, 1, (2, 192, 256)).astype(np.float32)
+    whole = predict(model, image, torch.device("cpu"), tile=256)
+    tiled = predict(model, image, torch.device("cpu"), tile=64, margin=128)
+    assert tiled.numpy() == pytest.approx(whole.numpy(), abs=1e-4)
+
+
+sentinel1_detector = pytest.importorskip("sentinel1_detector")
+rasterio = pytest.importorskip("rasterio")
+
+
+def test_a_bright_pixel_stays_under_its_point_through_flips_and_turns():
+    image = np.zeros((2, 16, 32), np.float32)
+    image[:, 5, 9] = 1
+    sea = np.zeros((16, 32), bool)
+    for turns in range(4):
+        for flip in (False, True):
+            moved, moved_sea, (point,) = sentinel1_detector.dihedral(
+                image, sea, [[5.5, 9.5]], turns, flip
+            )
+            assert moved_sea.shape == moved.shape[1:]
+            assert moved[0, int(point[0]), int(point[1])] == 1, (turns, flip)
+
+
+def _scene(folder):
+    """A 4 x 4 km scene at 56 N, descending, with four bright or faint spots."""
+    from rasterio.transform import from_origin
+    from rasterio.warp import transform as warp
+
+    size, crs = 400, "EPSG:32632"
+    (x0,), (y0,) = warp("EPSG:4326", crs, [10.97], [56.02])
+    transform = from_origin(x0, y0, 10, 10)
+    rng = np.random.default_rng(3)
+    sea_db = lambda level: level + 10 * np.log10(rng.gamma(4.4, 1 / 4.4, (size, size)))  # noqa: E731
+    vv, vh = sea_db(-20.0).astype(np.float32), sea_db(-27.0).astype(np.float32)
+    vv[100, 100] = vh[100, 100] = 5.0  # a reporting ship: CFAR finds it
+    vv[100, 305] = -12.0  # a reporting ship, too faint for CFAR: some 8 dB above the sea
+    vv[300, 300] = 5.0  # a ship without AIS, or clutter
+    profile = {"driver": "GTiff", "width": size, "height": size, "count": 1, "crs": crs}
+    for name, band, dtype in [
+        ("VV_dB.tif", vv, "float32"),
+        ("VH_dB.tif", vh, "float32"),
+        ("water.tif", np.ones((size, size), np.uint8), "uint8"),
+    ]:
+        with rasterio.open(folder / name, "w", dtype=dtype, transform=transform, **profile) as f:
+            f.write(band, 1)
+    info = {
+        "item": "test",
+        "product": "S1X_TEST",
+        "start": "2026-12-13T05:32:00Z",
+        "end": "2026-12-13T05:32:20Z",
+        "orbit_state": "descending",
+        "bbox": [10.95, 55.95, 11.05, 56.05],
+        "item_bbox": [10.0, 55.0, 12.0, 57.0],
+        "footprint": [[10.0, 55.0], [12.0, 55.0], [12.0, 57.0], [10.0, 57.0], [10.0, 55.0]],
+        "vv_checksum": "abc",
+    }
+    (folder / "scene.json").write_text(json.dumps(info))
+
+    def lonlat(row, col):
+        (lon,), (lat,) = warp(crs, "EPSG:4326", [x0 + 10 * col], [y0 - 10 * row])
+        return lat, lon
+
+    with (folder / "ais.csv").open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(["time", "mmsi", "lat", "lon", "sog", "cog", "length", "type", "name"])
+        for mmsi, (row, col), length in [
+            ("1", (100.5, 100.5), 150),  # at the bright ship
+            ("2", (103.5, 300.5), 20),  # 50 m from the faint one
+            ("3", (200.5, 200.5), 10),  # where the radar shows nothing
+        ]:
+            lat, lon = lonlat(row, col)
+            for time in ("2026-12-13T05:31:00+00:00", "2026-12-13T05:33:00+00:00"):
+                out.writerow([time, mmsi, lat, lon, 0, 0, length, "Cargo", mmsi])
+
+
+def test_ships_reporting_by_ais_become_labels(tmp_path):
+    _scene(tmp_path)
+    labels = sentinel1_detector.prepare(tmp_path, coast_m=0.0)
+    ships = sorted(labels["ships"])
+    assert [s[3] for s in ships] == ["cfar", "refined"]
+    assert ships[0][:3] == pytest.approx([100.5, 100.5, 150])
+    assert ships[1][:3] == pytest.approx([100.5, 305.5, 20])
+    # The unseen reporting ship and the detection without AIS are left out of training.
+    assert np.array(sorted(labels["ignore"])) == pytest.approx(
+        np.array([[200.5, 200.5], [300.5, 300.5]]), abs=0.01
+    )
+    assert len(labels["ais"]) == 3 and labels["open_sea_km2"] == pytest.approx(16.0)
+    image = np.load(tmp_path / "input.npy")
+    assert image.shape == (2, 400, 400) and image.dtype == np.float16
+
+    scenes = sentinel1_detector.Scenes([tmp_path])
+    rng = np.random.default_rng(0)
+    for _ in range(10):
+        image, heat, weight, has_centre, regression = scenes.crop(rng)
+        assert image.shape == (2, 256, 256) and heat.shape == weight.shape == (128, 128)
+        assert has_centre.sum() <= 2 and regression.shape == (3, 128, 128)
+
+
+def test_a_spot_is_as_long_as_its_bright_pixels_reach():
+    contrast = np.full((60, 60), -1.0)
+    contrast[30, 10:40] = 12.0  # 30 px, 300 m, east-west
+    contrast[45:53, 45:53] = np.eye(8) * 12  # 8 px along the diagonal: 113 m
+    contrast[45:53, 45:53][np.eye(8) == 0] = -1.0
+    assert sentinel1_detector.spot_length(contrast, 30, 25) == pytest.approx(300.0)
+    assert sentinel1_detector.spot_length(contrast, 48, 48) == pytest.approx(
+        80 * math.sqrt(2), rel=0.01
+    )
+    assert sentinel1_detector.spot_length(contrast, 5, 5) == 10.0  # nothing bright there
+
+
+def test_what_radar_sees_in_one_place_day_after_day_is_no_ship(tmp_path):
+    folders = []
+    for day in ("2026-12-11", "2026-12-12", "2026-12-13"):
+        folder = tmp_path / day
+        folder.mkdir()
+        _scene(folder)
+        info = json.loads((folder / "scene.json").read_text())
+        (folder / "scene.json").write_text(json.dumps(info | {"start": f"{day}T05:32:00Z"}))
+        folders.append(folder)
+    # The bright spots are there every day; only one has no reporting ship.
+    places = sentinel1_detector.fixed_places(folders, coast_m=0.0)
+    assert len(places) == 6  # two places, three days
+    assert len(sentinel1_detector.fixed_places(folders, min_days=4, coast_m=0.0)) == 0
+    # The ships report on the 13th.
+    labels = sentinel1_detector.prepare(folders[2], coast_m=0.0, fixed=places)
+    # The spot without AIS is now sea, not ignored; the unseen reporting ship stays ignored.
+    assert np.array(labels["ignore"]) == pytest.approx(np.array([[200.5, 200.5]]), abs=0.01)
+    assert len(labels["fixed"]) == 6 and len(labels["ships"]) == 2

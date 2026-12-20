@@ -76,7 +76,11 @@ Core goals:
   baseline to beat (`scripts/xview3.py`), and compared with AIS in Danish waters
   (`scripts/sentinel1_ais.py`): on ten scenes, the baseline found 234 of 267 ships
   reporting by AIS on the open sea, correcting for the shift of moving ships along the
-  satellite's track.
+  satellite's track. A network trained on AIS reports alone, with no hand labels
+  (`scripts/sentinel1_detector.py`), found 249 of them with fewer unmatched detections,
+  and estimated ship lengths with a median error of 12%, against 16% for the baseline.
+  Still to do: several training runs to show how much the result varies, a look at the
+  unmatched detections, and the network in the command-line tool.
 - **Running in the Copernicus Data Space Ecosystem,** for example as an openEO process, so
   that researchers can scan an area and time range without downloading imagery.
 - **Verifiable reports.** Each scan records the scene's identifier and checksum, the model
