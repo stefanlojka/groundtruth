@@ -24,7 +24,8 @@ trains the models in Python and runs them in Rust. Everything runs in your brows
   where the browser supports WebGPU and otherwise on your CPU. The model (about 43 MB)
   downloads on the first scan and is cached by the browser.
 - **A GeoTIFF**, such as a Planet visual product, also gets the longitude and latitude of each
-  detection, which you can save as GeoJSON.
+  detection, which you can save as GeoJSON. So do the airport and San Francisco Bay
+  examples, from the coordinates of the dataset tiles cut from them.
 
 Detection follows the Rust runtime step for step; the project's tests check the page's code
 against the Python port of the scanner, and that against the Rust command-line tool.

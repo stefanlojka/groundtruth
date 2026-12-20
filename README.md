@@ -158,6 +158,10 @@ runs in the browser:
   detections get longitude and latitude and can be saved as GeoJSON, as with the CLI.
   `demo/geo.js` follows the Rust georeferencing, with the same projections and pixel-size
   warning; the tests check it against PROJ, and the page against the CLI.
+- The airport and San Francisco Bay examples show coordinates too. They are plain PNGs, but
+  some dataset tiles were cut from them, and each tile's file name gives the longitude and
+  latitude of its centre. The Space builder fits a georeference to those tiles (66 and 18),
+  which places every one within a pixel.
 
 `demo/detect.js` follows the Rust detection step. The tests check it against
 `demo/scanner.py`, a NumPy port of the scanner, and check that against the Rust CLI.
@@ -218,7 +222,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 78 tests: data parsing and splitting, finding tiles in scenes, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 85 tests: data parsing and splitting, finding tiles in scenes, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 45 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that

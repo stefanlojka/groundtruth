@@ -161,7 +161,10 @@ async function loadExample(example, button) {
     fetchOk(example.scores).then((r) => r.arrayBuffer()),
   ]);
   showResult({ ...example, image, scores: new Float32Array(bytes) });
-  setStatus("");
+  // The examples are plain images; scripts/build_space.py fits their georeference, if any.
+  const geo = example.geo;
+  setStatus(geo ? `Longitude and latitude are fitted to the ${geo.tiles} dataset tiles cut ` +
+    `from this scene, which they place within ${geo.residual_px.toFixed(1)} px.` : "");
 }
 
 // --- Scanning an uploaded image -----------------------------------------------------------

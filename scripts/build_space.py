@@ -9,6 +9,11 @@ tracked in git. Run after `gt-train download all`, `train all` and `export all`:
 
 Scoring the examples takes a few minutes the first time; the scores are cached in
 dist/cache, keyed by the model, the scene and the stride.
+
+The sample scenes are PNGs without a georeference, but some of the dataset's tiles were cut
+from them, and each tile's file name gives the longitude and latitude of its centre. An
+example with enough such tiles gets a georeference fitted to them, so the page shows where
+its detections are.
 """
 
 import argparse
@@ -25,7 +30,9 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "demo"
 sys.path.insert(0, str(DEMO))
+from groundtruth.data import TileSet, load_tiles  # noqa: E402
 from scanner import Model, score_windows  # noqa: E402
+from scene_sources import find_tiles  # noqa: E402
 
 DEMO_FILES = [
     "index.html", "app.js", "detect.js", "geo.js", "scan-worker.js", "style.css", "README.md",
@@ -38,6 +45,34 @@ EXAMPLES = [
     ("long-beach", "Long Beach", "ships", "ships/scenes/lb_1.png"),
 ]
 MARKER = ".groundtruth-space"
+# A georeference is fitted only to this many tiles or more, and kept only if it places every
+# tile's centre within this many pixels of where the tile was found.
+MIN_TILES = 10
+MAX_RESIDUAL_PX = 1.0
+
+
+def georeference(scene: np.ndarray, tiles: TileSet) -> dict | None:
+    """Fit longitude and latitude to pixels, from the dataset tiles found in the scene.
+
+    Returns the page's georeference, ``{"transform": [lon0, a, b, lat0, d, e], "epsg": 4326}``
+    with lon = lon0 + a col + b row and lat = lat0 + d col + e row, where (col, row) counts
+    pixels from the scene's top-left corner; or None with too few tiles. Over a few
+    kilometres an affine fit to longitude and latitude is within centimetres of the scenes'
+    map projection, so the residuals measure the tiles' coordinates.
+    """
+    found = find_tiles(scene, tiles.images)
+    if len(found) < MIN_TILES:
+        return None
+    half = tiles.images.shape[1] / 2
+    pixels = np.array([[1.0, x + half, y + half] for x, y, _ in found])
+    coordinates = tiles.coordinates[[i for *_, i in found]]
+    (lon, *_), (lat, *_) = (np.linalg.lstsq(pixels, c, rcond=None) for c in coordinates.T)
+    residual = coordinates - np.c_[pixels @ lon, pixels @ lat]
+    # In pixels, through the fitted map from pixel steps to degrees.
+    worst = np.abs(np.linalg.solve([lon[1:], lat[1:]], residual.T)).max()
+    if not worst <= MAX_RESIDUAL_PX:
+        raise ValueError(f"tile coordinates disagree by up to {worst:.1f} px; not georeferenced")
+    return {"transform": [*lon, *lat], "epsg": 4326, "tiles": len(found), "residual_px": worst}
 
 
 def cached_scores(model: Model, model_path: Path, scene_path: Path, stride: int, cache: Path):
@@ -84,6 +119,7 @@ def main() -> None:
             shutil.copy2(args.models_dir / f"{task}{suffix}", out / "models" / f"{task}{suffix}")
         models[task] = Model(out / "models" / f"{task}.onnx")  # fails early if broken
 
+    tiles = {task: load_tiles(task, args.data_dir) for task in TASKS}
     index = []
     for example_id, title, task, scene in EXAMPLES:
         print(f"{title} ({task})")
@@ -95,6 +131,10 @@ def main() -> None:
         shutil.copy2(scores, out / "examples" / f"{example_id}.bin")
         with Image.open(args.data_dir / scene) as image:
             image = image.convert("RGB")
+            geo = georeference(np.asarray(image), tiles[task])
+            if geo:
+                print(f"  georeferenced from {geo['tiles']} tiles, "
+                      f"within {geo['residual_px']:.2f} px")  # fmt: skip
             image.save(out / "examples" / f"{example_id}.jpg", quality=90)
             width, height = image.size
             image.thumbnail((240, 240))
@@ -105,7 +145,7 @@ def main() -> None:
             "thumbnail": f"examples/{example_id}-thumb.jpg",
             "scores": f"examples/{example_id}.bin",
             "width": width, "height": height, "stride": stride,
-        })  # fmt: skip
+        } | ({"geo": geo} if geo else {}))  # fmt: skip
     (out / "examples" / "index.json").write_text(json.dumps(index, indent=2) + "\n")
 
     files = [p for p in out.rglob("*") if p.is_file()]

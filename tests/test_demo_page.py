@@ -76,7 +76,11 @@ def site(tmp_path_factory) -> Path:
     example = {"id": "scene", "title": "Test scene", "task": "planes",
                "image": "examples/scene.png", "thumbnail": "examples/thumb.png",
                "scores": "examples/scene.bin", "width": scene.shape[1],
-               "height": scene.shape[0], "stride": EXAMPLE_STRIDE}  # fmt: skip
+               "height": scene.shape[0], "stride": EXAMPLE_STRIDE,
+               # As scripts/build_space.py fits it from dataset tiles; placed as geo.tif is.
+               "geo": {"transform": [GEO_ORIGIN[0], GEO_SCALE[0], 0,
+                                     GEO_ORIGIN[1], 0, -GEO_SCALE[1]],
+                       "epsg": 4326, "tiles": 12, "residual_px": 0.2}}  # fmt: skip
     (root / "examples" / "index.json").write_text(json.dumps([example]))
     Image.fromarray(scene).save(root / "upload.png")
     big = np.zeros((140, 140, 3), dtype=np.uint8)  # at stride 1, 17,689 windows: under the cap
@@ -200,6 +204,24 @@ def test_an_example_shows_the_detections_of_its_precomputed_scores(page, site):
     found = detect(xs, ys, scores, 8, "bright", THRESHOLD, 0.2)
     assert all((d.x, d.y) != (8, 40) for d in found)
     _assert_shows(page, "Test scene", "planes", found, len(xs) * len(ys))
+
+
+def test_an_example_shows_where_its_detections_are(page, site):
+    playwright.expect(page.locator("#status")).to_have_text(
+        "Longitude and latitude are fitted to the 12 dataset tiles cut from this scene, "
+        "which they place within 0.2 px."
+    )
+    xs, ys = axis_origins(72, 8, EXAMPLE_STRIDE), axis_origins(60, 8, EXAMPLE_STRIDE)
+    scores = np.fromfile(site / "examples" / "scene.bin", dtype="<f4").reshape(len(ys), len(xs))
+    found = detect(xs, ys, scores, 8, "bright", THRESHOLD, 0.2)
+
+    (lon0, lat0), (sx, sy) = GEO_ORIGIN, GEO_SCALE
+    rows = page.locator("#table tbody tr").all_inner_texts()
+    for row, d in zip(rows, found, strict=True):
+        lon, lat = (float(v) for v in row.split("\t")[5:7])
+        assert lon == pytest.approx(lon0 + (d.x + d.size / 2) * sx, abs=1e-6), row
+        assert lat == pytest.approx(lat0 - (d.y + d.size / 2) * sy, abs=1e-6), row
+    playwright.expect(page.locator("#geojson")).to_be_visible()
 
 
 def test_the_sliders_rerun_detection(page, site):
