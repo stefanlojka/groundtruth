@@ -51,8 +51,8 @@ against a detection.
 The 1,677 planes of the test scenes include 493 parked within 45 m of another, as at a
 gate; the classifier finds 33 of them. It also misses many planes standing alone. The
 shrunk WorldView-3 scenes are about three times darker than the PlanetScope tiles it
-learned from, so the table likely understates it on its own imagery, where it finds 75
-of 79 labeled planes (below).
+learned from, so the table likely understates it on its own imagery, where it finds 40
+of 42 labeled planes (below).
 
 The plane detector (`gt-train train-detector`, `python/groundtruth/detector.py`) marks
 each plane's center and box size every 2 px, CenterNet-style, over a whole scene at once:
@@ -60,10 +60,13 @@ the 66 test scenes take 37 s on an M1 Pro, where the sliding window takes about 
 for one 1,820 × 1,607 px scene. It learns from 151 of the 187 RarePlanes training scenes
 (the other 36, of 13 airports, pick its epoch and threshold) and from mosaics of PlanesNet
 training tiles. On the 37 test scenes of airports with no training scene, recall and
-precision are both 0.97. It isn't in the command-line tool or the demo yet: on real PlanetScope scenes it
-finds 54 of the 79 planes PlanesNet labels in its scenes 1 to 3, where the classifier
-finds 75. It misses white planes on bright concrete, which PlanetScope renders hazier
-and softer than shrunk WorldView-3 imagery.
+precision are both 0.97.
+
+It isn't in the command-line tool or the demo yet, because it finds fewer planes in real
+PlanetScope scenes. PlanesNet's scenes 1 and 2 supplied only test tiles: of the 42 planes
+labeled in them, the detector finds 29, the classifier 40. It misses white planes on bright
+concrete, which PlanetScope renders hazier and softer than shrunk WorldView-3 imagery.
+Scene 3's tiles are in PlanesNet's training split, so it is no test of either model.
 
 ## Architecture
 
@@ -254,7 +257,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 114 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane detector's training targets and tiled inference, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 115 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane detector's training targets and tiled inference, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 45 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that
@@ -324,6 +327,7 @@ uv run --group rareplanes python scripts/rareplanes.py prepare
 uv run python scripts/evaluate_scenes.py --classifier models
 uv run gt-train train-detector            # writes models/plane_detector.pt
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt
+uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --planesnet data
 ```
 
 ## License

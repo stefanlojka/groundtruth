@@ -146,3 +146,27 @@ def test_partial_planes_stay_clear_of_their_neighbors():
             if np.array_equal(scene.image[y : y + 20, x : x + 20], tile)
         )
         assert np.abs(scene.centres - (x + 10, y + 10)).max(1).min() > 0.3 * 20
+
+
+def test_planesnet_scenes_label_the_plane_tiles_cut_from_them(synthetic_planes):
+    from evaluate_scenes import planesnet_scenes
+    from groundtruth.data import load_tiles, split_for_scene
+
+    tiles = load_tiles("planes", synthetic_planes)
+    plane, ground = np.flatnonzero(tiles.labels == 1)[0], np.flatnonzero(tiles.labels == 0)[0]
+    scenes_dir = synthetic_planes / "planes" / "scenes"
+    scenes_dir.mkdir()
+    image = np.full((80, 100, 3), 30, np.uint8)
+    image[20:40, 40:60] = tiles.images[plane]
+    image[50:70, 10:30] = tiles.images[ground]
+    Image.fromarray(image).save(scenes_dir / "scene_1.png")
+    # A scene with no plane tile cut from it says nothing about recall: left out.
+    Image.fromarray(np.where(image > 100, 30, image).astype(np.uint8)).save(
+        scenes_dir / "scene_2.png"
+    )
+
+    [scene] = planesnet_scenes(synthetic_planes)
+    assert scene.image_id == "scene_1"
+    assert scene.split == split_for_scene(tiles.scene_ids[plane])
+    np.testing.assert_allclose(scene.boxes, [[44, 24, 56, 36]])  # the tile's middle 12 px
+    assert scene.targets.all()
