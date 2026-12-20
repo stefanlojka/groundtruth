@@ -13,11 +13,17 @@ import pytest
 pytest.importorskip("scipy")
 rasterio = pytest.importorskip("rasterio")
 from sentinel1_ais import (  # noqa: E402
+    AIS_COLUMNS,
+    antenna_to_centre,
+    azimuth_shift,
     compare,
     extract_ais,
+    incidence,
     open_sea,
     pass_time,
+    satellite_heading,
     ships_at_pass,
+    summary,
 )
 
 START = "2026-12-13T05:32:00Z"
@@ -29,8 +35,14 @@ INFO = {
     "orbit_state": "descending",
     "bbox": [10.95, 55.95, 11.05, 56.05],
     "item_bbox": [10.0, 55.0, 12.0, 57.0],
+    # A descending pass looks west: the near edge of the swath is in the east.
+    "footprint": [[10.0, 55.0], [12.0, 55.0], [12.0, 57.0], [10.0, 57.0], [10.0, 55.0]],
     "vv_checksum": "abc",
 }
+
+
+def _east_m(lon: float, lat: float = 56.0) -> float:
+    return (lon - 11.0) * 111_320 * np.cos(np.radians(lat))
 
 
 def test_a_descending_pass_sees_the_north_first():
@@ -58,36 +70,93 @@ def test_ships_are_placed_where_they_were_when_the_satellite_passed(tmp_path):
             ["2026-12-13T05:32:30+00:00", "1", 56.01, 11.0, 10, 0, 120, "Undefined", "ONE"],
             # One report 60 s before, heading east at 10 knots: placed by speed and course.
             ["2026-12-13T05:31:10+00:00", "2", 56.0, 11.0, 10, 90, 30, "Fishing", "TWO"],
+            # One report 60 s after, not moving and with no course: left where it was.
+            ["2026-12-13T05:33:10+00:00", "4", 56.0, 11.0, 0, "nan", 14, "Sailing", "FOUR"],
             # Only a report 10 minutes old: left out.
             ["2026-12-13T05:22:10+00:00", "3", 56.0, 11.0, 0, 0, 50, "Tanker", "THREE"],
         ],
     )
     ships = {s["mmsi"]: s for s in ships_at_pass(tmp_path)}
-    assert set(ships) == {"1", "2"}
+    assert set(ships) == {"1", "2", "4"}
+    assert (ships["4"]["lat"], ships["4"]["lon"]) == (56.0, 11.0)
     assert ships["1"]["lat"] == pytest.approx(56.0, abs=1e-6)
     assert (ships["1"]["length"], ships["1"]["type"], ships["1"]["name"]) == (120, "Cargo", "ONE")
-    east_m = (ships["2"]["lon"] - 11.0) * 111_320 * np.cos(np.radians(56.0))
-    assert east_m == pytest.approx(10 * 1852 / 3600 * 60, rel=0.01)
+    assert _east_m(ships["2"]["lon"]) == pytest.approx(10 * 1852 / 3600 * 60, rel=0.01)
+
+
+def test_a_ship_is_placed_at_its_centre_not_its_antenna(tmp_path):
+    # Heading east, with the antenna 90 m from the bow, 10 m from the stern, 16 m from
+    # starboard and 4 m from port: the centre is 40 m ahead and 6 m to starboard (south).
+    lat, lon = antenna_to_centre(56.0, 11.0, 90.0, 90.0, 10.0, 16.0, 4.0)
+    assert _east_m(lon) == pytest.approx(40.0, abs=0.01)
+    assert (lat - 56.0) * 111_320 == pytest.approx(-6.0, abs=0.01)
+    # Unknown heading: left where it is.
+    assert antenna_to_centre(56.0, 11.0, float("nan"), 90, 10, 4, 16) == (56.0, 11.0)
+    (tmp_path / "scene.json").write_text(json.dumps(INFO))
+    with (tmp_path / "ais.csv").open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(AIS_COLUMNS)
+        report = ["2026-12-13T05:32:10+00:00", "1", 56.0, 11.0, 0, 0, 270, "", "", ""]
+        out.writerow([*report, 10, 90, 4, 4])
+    (ship,) = ships_at_pass(tmp_path)
+    assert ship["length"] == 100.0
+    assert _east_m(ship["lon"]) == pytest.approx(40.0, abs=0.01)  # heading west, stern east
+
+
+def test_the_satellite_flies_south_south_west_descending_and_looks_west():
+    down = satellite_heading(INFO, 56.0)
+    up = satellite_heading(INFO | {"orbit_state": "ascending"}, 56.0)
+    assert 190 < down < 200 and 340 < up < 350
+    # Incidence grows from the near edge of the swath (east) to the far edge (west).
+    angles = [incidence(INFO, 56.0, lon) for lon in (11.99, 11.0, 10.01)]
+    assert 29.1 <= angles[0] < angles[1] < angles[2] <= 46.0
+
+
+def test_a_ship_moving_towards_the_radar_shows_ahead_along_the_track():
+    heading = satellite_heading(INFO, 56.0)
+    towards = (heading - 90) % 360  # the radar looks right of the track; it sits to the left
+    north, east = azimuth_shift(INFO, 56.0, 11.0, 10.0, towards)
+    ahead = north * np.cos(np.radians(heading)) + east * np.sin(np.radians(heading))
+    assert np.hypot(north, east) == pytest.approx(ahead)
+    # Some 115 s of slant range over speed, times the 10 knots' part seen by the radar.
+    assert 250 < ahead < 400
+    back = azimuth_shift(INFO, 56.0, 11.0, 10.0, (towards + 180) % 360)
+    assert back == pytest.approx((-north, -east))
+    # Moving along the track: no shift.
+    assert np.hypot(*azimuth_shift(INFO, 56.0, 11.0, 10.0, heading)) == pytest.approx(0, abs=1e-6)
+    assert azimuth_shift(INFO, 56.0, 11.0, float("nan"), 0.0) == (0.0, 0.0)
 
 
 def test_ais_reports_are_kept_by_time_place_and_kind(tmp_path):
-    (tmp_path / "scene.json").write_text(json.dumps(INFO))
+    morning, evening = tmp_path / "morning", tmp_path / "evening"
+    for folder, start in [(morning, START), (evening, "2026-12-13T17:00:00Z")]:
+        folder.mkdir()
+        info = INFO | {"start": start, "end": start.replace(":00Z", ":20Z")}
+        (folder / "scene.json").write_text(json.dumps(info))
     header = "# Timestamp,Type of mobile,MMSI,Latitude,Longitude,Navigational status,ROT,SOG,"
-    header += "COG,Heading,IMO,Callsign,Name,Ship type,Cargo type,Width,Length\n"
+    header += "COG,Heading,IMO,Callsign,Name,Ship type,Cargo type,Width,Length,"
+    header += "Type of position fixing device,Draught,Destination,ETA,Data source type,A,B,C,D\n"
     lines = [
-        "13/12/2026 05:30:00,Class A,1,56.0,11.0,,,10.1,90.0,,,,ONE,Cargo,,,120",
-        "13/12/2026 05:30:00,Base Station,2,56.0,11.0,,,,,,,,,,,,",  # not a ship
-        "13/12/2026 05:10:00,Class A,3,56.0,11.0,,,1,1,,,,,,,,",  # too early
-        "13/12/2026 05:40:00,Class B,4,58.0,11.0,,,1,1,,,,,,,,",  # elsewhere
-        "13/12/2026 05:47:10,Class B,5,56.0,11.0,,,1,1,,,,FIVE,,,,",  # 14:50 after the end
+        "13/12/2026 05:30:00,Class A,1,56.0,11.0,,,10.1,90.0,88,,,ONE,Cargo,,,120,,,,,,100,20,5,7",
+        "13/12/2026 05:30:00,Base Station,2,56.0,11.0" + "," * 21,  # not a ship
+        "13/12/2026 05:10:00,Class A,3,56.0,11.0,,,1,1" + "," * 17,  # too early
+        "13/12/2026 05:40:00,Class B,4,58.0,11.0,,,1,1" + "," * 17,  # elsewhere
+        "13/12/2026 05:47:10,Class B,5,56.0,11.0,,,1,1,,,,FIVE" + "," * 13,  # 14:50 after
+        "13/12/2026 17:01:00,Class A,6,56.0,11.0,,,1,1" + "," * 17,  # the evening pass
     ]
     archive = tmp_path / "aisdk-2026-12-13.zip"
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("aisdk-2026-12-13.csv", header + "\n".join(lines) + "\n")
-    extract_ais(archive, tmp_path)
-    rows = list(csv.DictReader((tmp_path / "ais.csv").open()))
+    extract_ais(archive, [morning, evening])
+    rows = list(csv.DictReader((morning / "ais.csv").open()))
     assert [r["mmsi"] for r in rows] == ["1", "5"]
     assert (rows[0]["sog"], rows[0]["length"], rows[0]["name"]) == ("10.1", "120.0", "ONE")
+    assert (rows[0]["heading"], rows[0]["to_bow"], rows[0]["to_starboard"]) == (
+        "88.0",
+        "100.0",
+        "7.0",
+    )
+    assert [r["mmsi"] for r in csv.DictReader((evening / "ais.csv").open())] == ["6"]
 
 
 def test_the_open_sea_leaves_a_strip_along_the_coast():
@@ -138,5 +207,56 @@ def test_detections_are_compared_with_the_ships(tmp_path):
     assert len(detections) == 2
     assert sorted(str(f["properties"]["ais_mmsi"]) for f in detections) == ["7", "None"]
     assert ships[0]["properties"]["found"] is True and ships[0]["properties"]["on_water"]
+    assert ships[0]["properties"]["offset_m"] == pytest.approx(150, abs=15)
     assert result["properties"]["vv_checksum"] == "abc"
     assert json.loads((tmp_path / "comparison.geojson").read_text()) == result
+    # Open sea starts 20 px from the last land column, 39: 400 x 341 px of 100 m2.
+    assert result["properties"]["open_sea_km2"] == pytest.approx(13.6, abs=0.1)
+    totals = summary([result, result])
+    assert totals["scenes"] == 2 and totals["ships"] == 2 and totals["found"] == 2
+    assert totals["by_length"]["30 to 100 m"] == [2, 2]
+    assert totals["unmatched"] == 2
+    assert totals["unmatched_per_1000_km2"] == pytest.approx(1000 * 2 / 27.2, rel=0.01)
+
+
+def test_the_predicted_shift_moves_a_ship_to_where_the_radar_shows_it(tmp_path):
+    """A ship sailing west, towards a descending pass's radar, at 10 knots, reported 300 m
+    behind its echo along the track: found within 100 m only once its shift is predicted."""
+    from rasterio.transform import from_origin
+    from rasterio.warp import transform as warp
+
+    size, crs = 400, "EPSG:32632"
+    (x0,), (y0,) = warp("EPSG:4326", crs, [10.97], [56.02])
+    transform = from_origin(x0, y0, 10, 10)
+    vv = np.full((size, size), -20.0, np.float32)
+    vv[200, 200] = 5.0
+    profile = {"driver": "GTiff", "width": size, "height": size, "count": 1, "crs": crs}
+    with rasterio.open(
+        tmp_path / "VV_dB.tif", "w", dtype="float32", transform=transform, **profile
+    ) as f:
+        f.write(vv, 1)
+    with rasterio.open(
+        tmp_path / "water.tif", "w", dtype="uint8", transform=transform, **profile
+    ) as f:
+        f.write(np.ones((size, size), np.uint8), 1)
+    (tmp_path / "scene.json").write_text(json.dumps(INFO))
+    (echo_lon,), (echo_lat,) = warp(crs, "EPSG:4326", [x0 + 2005], [y0 - 2005])
+    heading = satellite_heading(INFO, echo_lat)
+    cog = (heading - 90) % 360
+    north, east = azimuth_shift(INFO, echo_lat, echo_lon, 10.0, cog)
+    lat = echo_lat - north / 111_320
+    lon = echo_lon - east / (111_320 * np.cos(np.radians(echo_lat)))
+    _ais(
+        tmp_path,
+        [
+            ["2026-12-13T05:32:00+00:00", "7", lat, lon, 10, cog, 80, "Cargo", "SEVEN"],
+            ["2026-12-13T05:32:20+00:00", "7", lat, lon, 10, cog, 80, "Cargo", "SEVEN"],
+        ],
+    )
+    plain = compare(tmp_path, tolerance_m=100.0, shift=False)
+    (ship,) = [f["properties"] for f in plain["features"] if f["properties"]["kind"] == "ais"]
+    assert ship["found"] is False
+    shifted = compare(tmp_path, tolerance_m=100.0)
+    (ship,) = [f["properties"] for f in shifted["features"] if f["properties"]["kind"] == "ais"]
+    assert ship["found"] is True and ship["offset_m"] < 20
+    assert ship["shift_m"] == pytest.approx(np.hypot(north, east), abs=0.1)

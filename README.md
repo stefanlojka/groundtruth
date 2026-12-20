@@ -368,21 +368,37 @@ uv run --group sentinel1 python scripts/xview3.py baseline data/xview3/validatio
 
 Without labels, ships' own position reports (AIS) measure it too. `scripts/sentinel1_ais.py`
 reads a window of a Sentinel-1 scene from Microsoft's Planetary Computer and the water of
-the WorldCover land-cover map for the same window, keeps the Danish Maritime Authority's AIS reports around the
-satellite's pass, and pairs detections with where each ship was at that moment, writing
-both as GeoJSON. On a 60 × 60 km window of the Kattegat on 13 December 2026, the baseline
-found all 12 ships reporting by AIS on the open sea, 30 m to over 100 m long; 12 detections
-had no reporting ship within 500 m. By eye, about half of those look like small boats,
-which needn't carry AIS, and the rest like faint speckle or fixed structures. One scene is
-no measurement of precision, but it shows the approach works on real radar:
+the WorldCover land-cover map for the same window, keeps the Danish Maritime Authority's
+AIS reports around the satellite's pass, and pairs detections with where each ship was at
+that moment, writing both as GeoJSON. A moving ship shows up shifted along the satellite's
+track, by over a kilometer for a fast ferry, so each ship is placed where the radar should
+show it, from its speed and course.
+
+On ten 60 × 60 km windows of the Kattegat, Skagerrak, Great Belt and Baltic, from morning
+and evening passes on five days in December 2026, the baseline found these ships reporting
+by AIS on the open sea, at least 200 m from land:
+
+| Ship length | Found |
+| ----------- | ----- |
+| under 30 m | 22 of 38 |
+| 30 to 100 m | 55 of 61 |
+| 100 m or more | 157 of 167 |
+| all | 234 of 267 (88%) |
+
+Paired detections lay a median 58 m from their ship, 90% within 119 m. Without the shift
+correction, 216 of 266 were found within 500 m, at a median of 115 m. 311 of 545 detections,
+10.7 per 1,000 km² of open sea, had no reporting ship within 200 m: false alarms, or ships
+without AIS, such as small boats, which needn't carry it. How many are which needs a look
+at each, so this measures recall, and precision only from below: at least 234 of 545. The
+scene of 13 December, used to tune the detector, is not among the ten.
 
 ```sh
 uv run --group sentinel1 python scripts/sentinel1_ais.py scene \
-    S1D_IW_GRDH_1SDV_20261213T053202_20261213T053227_005882_00B58B_rtc --bbox 10.6 55.5 11.6 56.1
-uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais data/ais/aisdk-2026-12-13.zip \
-    data/sentinel1/S1D_IW_GRDH_1SDV_20261213T053202_20261213T053227_005882_00B58B_rtc
-uv run --group sentinel1 python scripts/sentinel1_ais.py compare \
-    data/sentinel1/S1D_IW_GRDH_1SDV_20261213T053202_20261213T053227_005882_00B58B_rtc
+    S1D_IW_GRDH_1SDV_20261201T053203_20261201T053228_005707_00AF78_rtc \
+    --bbox 10.6 55.5 11.6 56.1 --name kattegat
+uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais data/ais/aisdk-2026-12-01.zip \
+    data/sentinel1/S1D_IW_GRDH_1SDV_20261201T053203_20261201T053228_005707_00AF78_rtc_kattegat
+uv run --group sentinel1 python scripts/sentinel1_ais.py compare data/sentinel1/*
 ```
 
 ## License
