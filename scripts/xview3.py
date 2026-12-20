@@ -136,7 +136,7 @@ def cfar(
     contrast_db: float = 10.0,
     background_px: int = 51,
     guard_px: int = 11,
-    merge_px: float = 5.0,
+    merge_px: float = 15.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Spots much brighter than the sea around them: centres ``(M, 2)`` row, column, and
     scores, each the spot's brightest pixel above its background, in dB.
@@ -145,7 +145,8 @@ def cfar(
     values lies some 2.5 dB under it) over a ``background_px`` square around it, less a
     ``guard_px`` square in its middle, so the ship itself does not raise it; only water
     counts. Neighboring bright pixels form one spot, and spots closer than ``merge_px`` to a
-    brighter one are dropped, which joins the bright parts of one large ship.
+    brighter one are dropped, which joins the bright parts of one large ship: a 300 m ship
+    is 30 px long.
     """
     from scipy import ndimage
 
