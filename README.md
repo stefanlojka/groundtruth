@@ -300,12 +300,10 @@ push and pull request.
   because most ships in the training data are in open water, and so are planes parked
   side by side at a gate (see [whole airport scenes](#whole-airport-scenes)).
 
-Possible next steps:
-
-- Labelled examples of ships moored along quays, to find the ships the model misses there.
-- More PlanetScope airport scenes for the plane detector to learn from: the one labeled
-  so far is a storage field, with few airliners at gates. Then adding the detector to the
-  command-line tool and the demo.
+Next steps are in the [roadmap](docs/roadmap.md): first PlanetScope scenes of 30 airports
+for the plane detector to learn from and be tested on, then ships in Sentinel-1 radar
+images, running in the Copernicus Data Space Ecosystem, and verifiable reports for open
+source investigators.
 
 Hard-negative mining, retraining on false positives collected from full-scene scans, is
 not on the list: on the scenes held out of training, false positives are rare, and too few
@@ -321,7 +319,7 @@ crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels
-docs/                   images used in this README
+docs/                   roadmap; images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
 
