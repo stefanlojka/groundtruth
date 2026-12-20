@@ -34,6 +34,9 @@ class TrainConfig:
     split_seed: int = 0
     device: str = "auto"
     pretrained: bool = True
+    # Add tiles cut from the RarePlanes scenes (scripts/rareplanes.py) to the planes
+    # training split; validation and test stay PlanesNet's.
+    rareplanes: bool = False
 
     def resolved_input_size(self) -> int:
         return self.input_size or DEFAULT_INPUT_SIZE[self.task]
@@ -152,6 +155,24 @@ def train(config: TrainConfig, data_dir: Path, *, log=print) -> TrainResult:
     test_x, _, test_labels = _split_tensors(tiles, "test", config.split_seed, device)
     if min(len(train_x), len(val_x), len(test_x)) == 0:
         raise ValueError("a split is empty; the dataset is too small to split by scene")
+    if config.rareplanes:
+        from .scenes import classifier_tiles, load_scenes
+
+        if config.task != "planes":
+            raise ValueError("RarePlanes tiles are planes; train the planes task with them")
+        scenes = load_scenes(data_dir / "rareplanes" / "3m", "train")
+        extra_x, extra_y = classifier_tiles(scenes, tiles.spec.tile_size, seed=config.seed)
+        train_x = torch.cat([train_x, torch.from_numpy(extra_x).to(device)])
+        train_y = torch.cat([train_y, torch.from_numpy(extra_y.astype(np.float32)).to(device)])
+        sizes["rareplanes"] = {
+            "tiles": len(extra_y),
+            "positives": int(extra_y.sum()),
+            "scenes": len(scenes),
+        }
+        log(
+            f"train: + {len(extra_y)} RarePlanes tiles, {int(extra_y.sum())} positive, "
+            f"from {len(scenes)} scenes"
+        )
     if len(train_x) < 2:
         raise ValueError("train split needs at least 2 tiles for BatchNorm")
 

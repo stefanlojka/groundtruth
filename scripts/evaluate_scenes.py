@@ -1,0 +1,104 @@
+"""Measure how many of the planes in the RarePlanes scenes a model finds, and what else it finds.
+
+Prepare the scenes first (see scripts/rareplanes.py), then:
+
+    uv run python scripts/evaluate_scenes.py --classifier models          # models/planes.pt
+
+A classifier is slid over each scene as `groundtruth scan` does it, a quarter tile at a
+time, and overlapping windows are merged the same way.
+Each detection is paired with at most one plane (see groundtruth.scenes.match). The report
+gives recall and precision at the model's threshold, and average precision over all scores,
+for every test scene and again for the test scenes of airports with no training scene.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "python"))
+sys.path.insert(0, str(ROOT / "demo"))
+from groundtruth.scenes import Scene, SceneResult, load_scenes, match, summarize  # noqa: E402
+from groundtruth.train import load_checkpoint, pick_device, predict  # noqa: E402
+from scanner import axis_origins, detect  # noqa: E402
+
+# Windows scoring below this are dropped before merging; the threshold-free average
+# precision only needs the part of the curve a usable threshold could reach.
+SCORE_FLOOR = 0.05
+
+
+def classifier_detections(model, size: int, scene: Scene, device, stride: int | None = None):
+    """Centres and scores of the merged detections of a classifier slid over the scene."""
+    stride = stride or max(size // 4, 1)
+    h, w = scene.image.shape[:2]
+    xs, ys = axis_origins(w, size, stride), axis_origins(h, size, stride)
+    views = np.lib.stride_tricks.sliding_window_view(scene.image, (size, size), axis=(0, 1))
+    rows_per_batch = max(1, 4096 // len(xs))
+    scores = np.empty((len(ys), len(xs)), np.float32)
+    for r in range(0, len(ys), rows_per_batch):
+        rows = ys[r : r + rows_per_batch]
+        # (rows, columns, 3, size, size) -> (windows, size, size, 3), as the model takes them
+        tiles = views[np.ix_(rows, xs)].transpose(0, 1, 3, 4, 2).reshape(-1, size, size, 3)
+        batch = torch.from_numpy(np.ascontiguousarray(tiles)).to(device)
+        scores[r : r + len(rows)] = predict(model, batch, batch_size=4096)[0].reshape(len(rows), -1)
+    found = detect(xs, ys, scores, size, "plane", SCORE_FLOOR)
+    centres = np.array([(d.x + d.size / 2, d.y + d.size / 2) for d in found]).reshape(-1, 2)
+    return centres, np.array([d.score for d in found])
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    kind = parser.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--classifier", type=Path, metavar="MODELS_DIR", help="holds planes.pt")
+    parser.add_argument("--scenes", type=Path, default=ROOT / "data" / "rareplanes" / "3m")
+    parser.add_argument("--split", default="test")
+    parser.add_argument("--threshold", type=float, help="default: the model's own")
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--save", type=Path, help="write every scene's detections as JSON")
+    args = parser.parse_args(argv)
+
+    device = pick_device(args.device)
+    if args.classifier:
+        model, checkpoint = load_checkpoint(args.classifier, "planes")
+        model = model.to(device)
+        size = 20
+        threshold = checkpoint["threshold"]
+
+        def find(scene):
+            return classifier_detections(model, size, scene, device)
+
+    threshold = args.threshold if args.threshold is not None else threshold
+    scenes = load_scenes(args.scenes, args.split)
+    trained_at = {s.location for s in load_scenes(args.scenes, "train")}
+    results: dict[str, SceneResult] = {}
+    saved = {}
+    started = time.perf_counter()
+    for i, scene in enumerate(scenes, 1):
+        centres, scores = find(scene)
+        results[scene.image_id] = result = match(centres, scores, scene)
+        saved[scene.image_id] = {
+            "centres": centres.round(2).tolist(),
+            "scores": scores.round(4).tolist(),
+            "found": result.found.tolist(),
+            "missed": result.missed,
+        }
+        print(f"{i}/{len(scenes)} {scene.image_id}: {summarize([result], threshold)}", flush=True)
+    print(
+        f"{len(scenes)} scenes in {time.perf_counter() - started:.0f} s; threshold {threshold:.3f}"
+    )
+    print(f"all {args.split} scenes: {summarize(list(results.values()), threshold)}")
+    unseen = [results[s.image_id] for s in scenes if s.location not in trained_at]
+    print(f"{len(unseen)} scenes of airports never trained on: {summarize(unseen, threshold)}")
+    if args.save:
+        args.save.write_text(json.dumps({"threshold": threshold, "scenes": saved}))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -55,6 +55,7 @@ def cmd_train(args: argparse.Namespace) -> None:
             split_seed=args.split_seed,
             device=args.device,
             pretrained=not args.from_scratch,
+            rareplanes=args.rareplanes,
         )
         result = train(config, args.data_dir)
         path = save_checkpoint(result, args.models_dir)
@@ -133,6 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--split-seed", type=int, default=0, help="scene split seed")
     p.add_argument("--device", default="auto", help="auto, mps, cuda or cpu")
     p.add_argument("--from-scratch", action="store_true", help="skip the ImageNet weights")
+    p.add_argument(
+        "--rareplanes",
+        action="store_true",
+        help="planes: also train on tiles cut from the RarePlanes scenes (scripts/rareplanes.py)",
+    )
     p.set_defaults(func=cmd_train)
 
     p = sub.add_parser("evaluate", parents=[common], help="report metrics for a saved checkpoint")
