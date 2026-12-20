@@ -196,7 +196,7 @@ CPU, scores repeat exactly on the same machine.
 ```
 $ groundtruth scan -m models/ships.onnx data/ships/scenes/lb_4.png --json > lb_4.json
 $ groundtruth verify lb_4.json
-report lb_4.json by groundtruth 0.1.0, 2026-12-20T18:59:46Z
+report lb_4.json by groundtruth 0.2.0, 2026-12-20T18:59:46Z
 scene  same      sha256 a8da4348…  data/ships/scenes/lb_4.png
 model  same      sha256 4b0ea03a…  models/ships.onnx
 model  same      sha256 b0f280c1…  models/ships.json

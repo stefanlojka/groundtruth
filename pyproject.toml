@@ -1,6 +1,6 @@
 [project]
 name = "groundtruth"
-version = "0.1.0"
+version = "0.2.0"
 description = "Fine-tune tile classifiers that find planes and ships in satellite imagery, and export them to ONNX."
 readme = "README.md"
 license = "LicenseRef-MIT-No-Military"
