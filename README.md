@@ -319,7 +319,8 @@ crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
-                        PlanetScope import, hand-labeling page; xView3 scoring and baseline
+                        PlanetScope import, hand-labeling page; xView3 scoring and baseline;
+                        Sentinel-1 detections compared with AIS
 docs/                   roadmap; images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
@@ -363,6 +364,25 @@ classical CFAR detector as the baseline to beat:
 ```sh
 uv run --group sentinel1 python scripts/xview3.py baseline data/xview3/validation \
     --labels data/xview3/validation.csv
+```
+
+Without labels, ships' own position reports (AIS) measure it too. `scripts/sentinel1_ais.py`
+reads a window of a Sentinel-1 scene from Microsoft's Planetary Computer and the water of
+the WorldCover land-cover map for the same window, keeps the Danish Maritime Authority's AIS reports around the
+satellite's pass, and pairs detections with where each ship was at that moment, writing
+both as GeoJSON. On a 60 × 60 km window of the Kattegat on 13 December 2026, the baseline
+found all 12 ships reporting by AIS on the open sea, 30 m to over 100 m long; 12 detections
+had no reporting ship within 500 m. By eye, about half of those look like small boats,
+which needn't carry AIS, and the rest like faint speckle or fixed structures. One scene is
+no measurement of precision, but it shows the approach works on real radar:
+
+```sh
+uv run --group sentinel1 python scripts/sentinel1_ais.py scene \
+    S1D_IW_GRDH_1SDV_20261213T053202_20261213T053227_005882_00B58B_rtc --bbox 10.6 55.5 11.6 56.1
+uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais data/ais/aisdk-2026-12-13.zip \
+    data/sentinel1/S1D_IW_GRDH_1SDV_20261213T053202_20261213T053227_005882_00B58B_rtc
+uv run --group sentinel1 python scripts/sentinel1_ais.py compare \
+    data/sentinel1/S1D_IW_GRDH_1SDV_20261213T053202_20261213T053227_005882_00B58B_rtc
 ```
 
 ## License

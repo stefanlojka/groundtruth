@@ -188,9 +188,18 @@ def read_band(path: Path, window=None) -> np.ndarray:
     return data
 
 
-def scan_scene(folder: Path, tile: int = 4096, **cfar_options) -> tuple[np.ndarray, ...]:
+def scan_scene(
+    folder: Path,
+    tile: int = 4096,
+    water_file: str = "bathymetry.tif",
+    is_water=lambda depth: depth < 0,
+    **cfar_options,
+) -> tuple[np.ndarray, ...]:
     """CFAR detections of a whole scene, in tiles with overlapping margins so memory stays
-    bounded; returns centres, scores and the share of the scene taken as water."""
+    bounded; returns centres, scores and the share of the scene taken as water.
+
+    The scene is a folder holding VV_dB.tif and, on the same grid, ``water_file``, which
+    ``is_water`` turns into a water mask: by default xView3's bathymetry, below 0 m."""
     import rasterio
     from rasterio.windows import Window
 
@@ -204,8 +213,7 @@ def scan_scene(folder: Path, tile: int = 4096, **cfar_options) -> tuple[np.ndarr
             y1, x1 = min(top + tile + margin, height), min(left + tile + margin, width)
             window = Window(x0, y0, x1 - x0, y1 - y0)
             vv = read_band(folder / "VV_dB.tif", window)
-            depth = read_band(folder / "bathymetry.tif", window)
-            water = depth < 0
+            water = is_water(read_band(folder / water_file, window))
             core = (slice(top - y0, top - y0 + tile), slice(left - x0, left - x0 + tile))
             water_px += int(water[core].sum())
             found, found_scores = cfar(vv, water, **cfar_options)

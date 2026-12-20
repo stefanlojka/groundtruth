@@ -73,7 +73,10 @@ Core goals:
   reports (AIS) shows ships that don't report their position: a key question for research
   on illegal fishing, sanctions evasion and maritime safety. Measured on the public
   [xView3](https://iuu.xview.us/) dataset, against a classical CFAR detector as the
-  baseline to beat (`scripts/xview3.py`).
+  baseline to beat (`scripts/xview3.py`), and compared with AIS in Danish waters
+  (`scripts/sentinel1_ais.py`). Correcting for the shift of moving ships along the
+  satellite's track, up to about 300 m at 10 knots, would let detections and ships be
+  paired more tightly.
 - **Running in the Copernicus Data Space Ecosystem,** for example as an openEO process, so
   that researchers can scan an area and time range without downloading imagery.
 - **Verifiable reports.** Each scan records the scene's identifier and checksum, the model
