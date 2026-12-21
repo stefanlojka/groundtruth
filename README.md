@@ -426,31 +426,46 @@ uv run --group sentinel1 python scripts/sentinel1_ais.py compare data/sentinel1/
 
 The same reports also train a radar ship detector, with no one labeling a scene
 (`scripts/sentinel1_detector.py`, model in `python/groundtruth/radar.py`). Each ship
-reporting by AIS is a label where the radar shows it. A CFAR detection with no reporting
-ship nearby may be a ship without AIS, so it counts neither way, unless CFAR sees something
-in the same place on three or more days, as with the turbines of a wind farm: such fixed
-objects, the network learns, are not ships. It is a small network trained from scratch on VV
-and VH backscatter that marks each ship's center and estimates its length.
+reporting by AIS is a label where the radar shows it, at the middle of its echo. A CFAR
+detection with no reporting ship nearby may be a ship without AIS, so it counts neither way,
+unless the same spot is also bright on at least a third of the window's other days: then it
+is a fixed object, such as a turbine or a buoy, and no ship. It is a small network trained
+from scratch on VV and VH backscatter that marks each ship's center and estimates its length.
 
-Trained on 27 windows from eight days in November and December 2026, with its threshold set
-on three from another day, and tested on the ten above, at about the same number of
-detections without a reporting ship:
+It was trained on 27 windows from eight days in November and December 2026, with its
+threshold set on three from another day. It was tested on the ten windows above, which also
+guided its design, and on six from three more days, which didn't:
 
 | | Found | under 30 m | Unmatched per 1,000 km² | Ship length: score, median error |
-| ------------------------ | ---------------- | -------- | ---- | ---------- |
+| ---------------------- | ---------------- | -------- | ---- | --------- |
+| **ten windows** | | | | |
 | CFAR, 10 dB | 233 of 267 (87%) | 22 of 38 | 9.7 | 0.73, 16% |
-| network, threshold 0.35 | 249 of 267 (93%) | – | 8.6 | |
-| network, threshold 0.30 | 251 of 267 (94%) | 31 of 38 | 10.6 | 0.83, 12% |
+| network | 247 of 267 (93%) | 32 of 38 | 10.7 | 0.85, 10% |
+| **six new windows** | | | | |
+| CFAR, 10 dB | 87 of 92 (95%) | 13 of 16 | 13.3 | 0.71, 14% |
+| network | 87 of 92 (95%) | 14 of 16 | 9.7 | 0.84, 9% |
+
+So the network found more ships than CFAR on the first windows with slightly more unmatched
+detections, and as many on the new ones with a quarter fewer. Of three training runs, this is
+the one that did best on the validation windows; the three found 244 to 247 and 87 to 88
+ships, with 10.5 to 11.0 and 9.7 to 11.0 unmatched detections per 1,000 km².
 
 Here CFAR keeps only detections on the open sea of the whole window, as the network does,
-and found one ship fewer than above. Its lengths are the size of its bright
-spot, calibrated on the training windows; the length scores are xView3's (1 is exact), on
-the 231 ships of known length both found. At fixed places, CFAR reported 58 detections and
-the network 26. The threshold of 0.30, set on three windows with 72 ships, gives a few
-more unmatched detections than CFAR on the test days; this is one training run.
+and found one ship fewer than above. Its lengths are the size of its bright spot, calibrated
+on the training windows; the length scores are xView3's (1 is exact), on the ships of known
+length both found: 231 and 84.
 
-What are the network's 309 unmatched detections at 0.30? Judged one by one from 1 km image
-crops, and from how bright the same spot is on the other test days:
+An earlier version, trained on each ship's brightest pixel, often marked both ends of a
+large ship: on the ten windows, 99 of its detections were second ones within 200 m of a
+reporting ship, now 24. Where few unmatched detections are allowed, the new version finds
+more ships: 223 to 233 over the three runs against 208, at 100 of them. At 300, it finds 4
+to 7 fewer. The network hasn't learned to leave out fixed objects: it has 91 unmatched
+detections at them on the ten windows, against CFAR's 97 and the earlier version's 72,
+probably because a buoy or a turbine looks much like a ship in a single image. Comparing
+days can tell them apart.
+
+What are unmatched detections? The earlier version's 309 on the ten windows were judged one
+by one from 1 km image crops, and from how bright the same spot is on the other test days:
 
 | Unmatched detection | Count |
 | ------------------- | ----- |

@@ -17,22 +17,24 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   (`scripts/sentinel1_ais.py`): on ten scenes, the baseline found 234 of 267 ships
   reporting by AIS on the open sea, correcting for the shift of moving ships along the
   satellite's track. A network trained on AIS reports alone, with no hand labels
-  (`scripts/sentinel1_detector.py`), found 249 of them with fewer unmatched detections,
-  and estimated ship lengths with a median error of 12%, against 16% for the baseline.
-  A look at its 309 unmatched detections found 3 likely ships without AIS; most were fixed
-  objects or second detections of large ships. Still to do: labels at the middle of a
-  ship's echo rather than its brightest pixel, which should keep large ships from being
-  marked twice; a map of fixed objects from more days; several training runs to show how
-  much the result varies; and the network in the command-line tool.
+  (`scripts/sentinel1_detector.py`), found 247 of them at about the same rate of unmatched
+  detections, and on six more scenes as many ships as the baseline with a quarter fewer;
+  it estimated ship lengths with a median error of about 10%, against 14 to 16% for the
+  baseline. Three training runs agree closely. A look at 309 unmatched detections of an
+  earlier version found 3 likely ships without AIS; most were fixed objects or second
+  detections of large ships, which labels at the middle of a ship's echo have since made
+  rare. Still to do: leaving out fixed objects, which the network still reports, by
+  comparing with earlier images of the same place; and the network in the command-line
+  tool.
 - **Ships in Sentinel-2 images,** free worldwide at 10 m every few days. The same position
   reports can label them, with no hand labels, after correcting for the ships' movement
   between a report and the image. Optical images show ships only by day and through clear
   sky, and at 10 m small ships cover a few pixels, so results will be reported by ship
   length. Training and test scenes come from different days, with cloudy scenes left out.
 
-Success criteria: the Sentinel-1 detector's recall and precision on xView3 published, and
-its spread over several training runs; the Sentinel-2 detector measured the same way as the
-Sentinel-1 one, on days never used in training, against a simple brightness baseline.
+Success criteria: the Sentinel-1 detector's recall and precision on xView3 published; the
+Sentinel-2 detector measured the same way as the Sentinel-1 one, on days never used in
+training, over several training runs, against a simple brightness baseline.
 
 ## Phase 2: planes at whole airports
 
