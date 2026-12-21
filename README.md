@@ -523,11 +523,26 @@ found at the same number of unmatched ones. Over the three training runs:
 | six new windows | 50 | 82 to 86 | 85 to 86 |
 | | 100 | 87 to 88 | 88 |
 
-So the gain is small, and largest when few unmatched detections are allowed. It is not
-confirmed on independent scenes either: the rule for a fixed object was checked against the
-ten windows, and the minimum of two days was added after one earlier day had cost three
-ships in the six. A ship that stays anchored in one spot for days would be left out too,
-whether it reports or not.
+So the gain is small, and largest when few unmatched detections are allowed. These windows
+don't confirm it: the rule for a fixed object was checked against the ten, and the minimum
+of two days was added after one earlier day had cost three ships in the six.
+
+So it was tested once more, on nine windows from three days not used before (18 and
+29 November, 12 December 2026), each with its four most recent earlier days, by a rule set
+beforehand: in all three training runs, the filter must find more ships than a higher
+threshold that leaves as many unmatched detections. It did, by a small margin:
+
+| Of 143 ships | No filter | Filter | Higher threshold, as many unmatched |
+| ------------ | --------- | ------ | ----------------------------------- |
+| run 1 | 132, 337 unmatched | 129, 178 unmatched | 128 |
+| run 2 | 132, 285 unmatched | 129, 139 unmatched | 119 |
+| run 3 | 132, 321 unmatched | 129, 160 unmatched | 128 |
+
+The filter halves the unmatched detections, from 10.7 to 12.7 per 1,000 km² to 5.2 to 6.7,
+and costs three ships. A higher threshold costs four in two of the runs, so there the gain
+is a single ship, which could be chance. The filter gains most at 100 unmatched detections,
+5 to 22 ships, and nothing at 300, where it finds up to three fewer. A ship that stays
+anchored in one spot for days would be left out too, whether it reports or not.
 
 What are unmatched detections? The earlier version's 309 on the ten windows were judged one
 by one from 1 km image crops, and from how bright the same spot is on the other test days:
