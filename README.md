@@ -448,6 +448,24 @@ the 231 ships of known length both found. At fixed places, CFAR reported 58 dete
 the network 26. The threshold of 0.30, set on three windows with 72 ships, gives a few
 more unmatched detections than CFAR on the test days; this is one training run.
 
+What are the network's 309 unmatched detections at 0.30? Judged one by one from 1 km image
+crops, and from how bright the same spot is on the other test days:
+
+| Unmatched detection | Count |
+| ------------------- | ----- |
+| fixed object: bright on another day too (103), or visibly a turbine, breakwater or shore (34) | 137 |
+| second detection of a large ship that does report | 105 |
+| too faint to call | 50 |
+| wake, ghost of a brighter target, or edge of the data | 9 |
+| likely small boat or buoy | 5 |
+| likely ship without AIS | 3 |
+
+The spots of these detections were bright on 33% of the other days, random sea nearby on
+0.5%. So a detection without AIS is seldom an unreported ship: most are fixed objects, or a
+reporting ship counted twice. The Great Belt and Bornholm windows have no other test day to
+check against. The calls are one reading of 10 m radar images, with nothing to confirm them,
+and a ship can lack AIS for ordinary reasons, such as poor reception.
+
 ```sh
 S1="uv run --group sentinel1 python scripts/sentinel1_detector.py"
 $S1 fixed data/sentinel1/train/* data/sentinel1/val/* --out data/sentinel1/fixed.json

@@ -79,8 +79,11 @@ Core goals:
   satellite's track. A network trained on AIS reports alone, with no hand labels
   (`scripts/sentinel1_detector.py`), found 249 of them with fewer unmatched detections,
   and estimated ship lengths with a median error of 12%, against 16% for the baseline.
-  Still to do: several training runs to show how much the result varies, a look at the
-  unmatched detections, and the network in the command-line tool.
+  A look at its 309 unmatched detections found 3 likely ships without AIS; most were fixed
+  objects or second detections of large ships. Still to do: labels at the middle of a
+  ship's echo rather than its brightest pixel, which should keep large ships from being
+  marked twice; a map of fixed objects from more days; several training runs to show how
+  much the result varies; and the network in the command-line tool.
 - **Running in the Copernicus Data Space Ecosystem,** for example as an openEO process, so
   that researchers can scan an area and time range without downloading imagery.
 - **Verifiable reports.** Each scan records the scene's identifier and checksum, the model
