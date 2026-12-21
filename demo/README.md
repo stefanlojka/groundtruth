@@ -65,3 +65,8 @@ Hammell from Planet imagery and are licensed under
 scenes from those datasets and are distributed under the same license. The San Francisco
 Bay scene supplied training tiles; the airport scene supplied only test tiles, and the Long
 Beach scene none.
+
+`models/radar/` holds a ship detector for Sentinel-1 radar scenes, which this page doesn't
+use: it is here for the [command-line
+tool](https://github.com/stefanlojka/groundtruth#command-line). It is trained on modified
+Copernicus Sentinel data (2026) and other sources, credited in `models/radar/ships.json`.

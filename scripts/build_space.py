@@ -119,6 +119,15 @@ def main() -> None:
             shutil.copy2(args.models_dir / f"{task}{suffix}", out / "models" / f"{task}{suffix}")
         models[task] = Model(out / "models" / f"{task}.onnx")  # fails early if broken
 
+    # The page doesn't use the radar model, but releases take their models from the Space.
+    radar = [args.models_dir / "radar" / f"ships{suffix}" for suffix in (".onnx", ".json")]
+    if all(p.is_file() for p in radar):
+        (out / "models" / "radar").mkdir()
+        for path in radar:
+            shutil.copy2(path, out / "models" / "radar" / path.name)
+    else:
+        print("no radar model (scripts/sentinel1_detector.py export): left out")
+
     tiles = {task: load_tiles(task, args.data_dir) for task in TASKS}
     index = []
     for example_id, title, task, scene in EXAMPLES:

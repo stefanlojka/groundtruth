@@ -62,6 +62,9 @@ pub struct RadarMeta {
     pub stride: usize,
     pub input: TensorSpec,
     pub output: TensorSpec,
+    /// Credits the training data asks for, to pass on with the model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credits: Vec<String>,
 }
 
 impl RadarMeta {

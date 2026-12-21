@@ -28,7 +28,7 @@ permission to use it does not cover a military purpose. This excludes, among oth
 - training, testing or improving models or systems for any of these purposes.
 
 The license cannot extend this to the datasets, the models trained on them or the images
-derived from them, which come under the datasets' CC BY-SA 4.0 terms (see
+derived from them, which come under the datasets' terms (see
 [Imagery and data](#imagery-and-data)); for those, it states the maintainer's wish.
 Earlier versions of the code, up to commit `f710b4a`, were released under the plain MIT
 License, which has no such condition.
@@ -73,8 +73,8 @@ other sources.
 
 ## Imagery and data
 
-The training datasets belong to their authors and are used under their licenses, all
-Creative Commons Attribution-ShareAlike 4.0:
+The training datasets belong to their authors and are used under their licenses. Those of the
+plane and ship models for optical images are all Creative Commons Attribution-ShareAlike 4.0:
 
 - PlanesNet and ShipsNet, assembled by Robert Hammell from Planet imagery;
 - RarePlanes, by In-Q-Tel CosmiQ Works and AI.Reverie.
@@ -84,6 +84,13 @@ distributed under the same license. If you share models trained on them, or resu
 those models, credit the datasets; whether such a model must also be shared alike is not
 settled, so read the license before you rely on either answer. See
 [License](README.md#license).
+
+The radar ship detector is trained on modified Copernicus Sentinel data, the WorldCover
+land-cover map and ships' position reports from the Danish Maritime Authority, as
+[License](README.md#license) describes. The Authority publishes the reports for free
+download, but names no license for them that the maintainer could find; ask it before
+you rely on them for more than research. Reports name ships, and a ship can belong to
+one person: combine them with other data only as data protection law allows.
 
 You are responsible for having the right to process any imagery you scan with groundtruth,
 and to share what you produce from it. Commercial imagery, including Planet, Maxar and

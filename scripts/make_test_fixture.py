@@ -12,6 +12,9 @@ fixed to 1, which the runtime must reject at load time because it always runs ba
 -20 dB in VV and 1 at 0 dB, by its brightest pixel, with the ship in the middle of the cell
 and 100 m long. Pixels without data (NaN) score 0.
 
+``radar_scene/`` is a scene for either radar model: 128 x 128 pixels of 10 m of noisy sea in
+UTM zone 32N, with one ship, brightest amidships, in the middle.
+
     uv run python scripts/make_test_fixture.py
 """
 
@@ -21,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import onnx
 from onnx import TensorProto, helper
+from PIL import Image, TiffImagePlugin, TiffTags
 
 TILE_SIZE = 8
 OUT_DIR = Path(__file__).resolve().parent.parent / "crates/groundtruth/tests/fixtures"
@@ -80,6 +84,34 @@ def build_radar_model() -> onnx.ModelProto:
     return model
 
 
+def write_radar_scene(folder: Path) -> None:
+    side = 128
+    rng = np.random.default_rng(0)
+    rows, cols = np.mgrid[:side, :side]
+    # A ship heading north-east, below the 0 dB at which every cell of radar.onnx scores 1.
+    along, across = (cols - rows) / 2**0.5, (cols + rows - side) / 2**0.5
+    ship = 18 * np.exp(-((along / 5) ** 2) - (across / 1.5) ** 2)
+    folder.mkdir(exist_ok=True)
+    geotags = {
+        33550: (10.0, 10.0, 0.0),  # pixel size
+        33922: (0.0, 0.0, 0.0, 600_000.0, 6_200_000.0, 0.0),  # the top-left corner's place
+        34735: (1, 1, 0, 1, 3072, 0, 1, 32632),  # EPSG:32632
+    }
+    for name, level in (("VV_dB", -20.0), ("VH_dB", -27.0), ("water", None)):
+        if level is None:
+            image = Image.fromarray(np.ones((side, side), np.uint8))
+        else:
+            db = level + rng.normal(0, 1, (side, side)) + ship
+            image = Image.fromarray(db.astype(np.float32))
+        info = TiffImagePlugin.ImageFileDirectory_v2()
+        for tag, value in geotags.items():
+            info.tagtype[tag] = TiffTags.SHORT if tag == 34735 else TiffTags.DOUBLE
+            info[tag] = value
+        path = folder / f"{name}.tif"
+        image.save(path, tiffinfo=info, compression="tiff_adobe_deflate")
+    (folder / "scene.json").write_text(json.dumps({"start": "2026-12-11T05:32:00Z"}) + "\n")
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     onnx.save(build_model("batch"), OUT_DIR / "brightness.onnx")
@@ -109,9 +141,11 @@ def main() -> None:
         "stride": 2,
         "input": {"name": "backscatter", "channels": ["VV", "VH"], "unit": "dB"},
         "output": {"name": "ships", "channels": ["score", "offset x", "offset y", "length m"]},
+        "credits": ["No training data: made by scripts/make_test_fixture.py"],
     }
     (OUT_DIR / "radar.json").write_text(json.dumps(radar, indent=2) + "\n")
-    print(f"wrote the brightness and radar models in {OUT_DIR}")
+    write_radar_scene(OUT_DIR / "radar_scene")
+    print(f"wrote the brightness and radar models and a radar scene in {OUT_DIR}")
 
 
 if __name__ == "__main__":

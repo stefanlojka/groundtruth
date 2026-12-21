@@ -227,8 +227,8 @@ buoys and turbines, are left out; so is a ship at anchor since. It compares only
 of the same place from earlier days, and needs at least two. `--threshold`, `--device`,
 `--geojson` (points) and `--json` work as for `scan`; the JSON report also lists what was
 left out. A scene of 6,000 × 7,000 pixels takes about 20 seconds on an M1 Pro and 2 GB of
-memory. `verify` can't repeat these reports yet. The trained radar model isn't in a release
-yet; the commands [below](#ships-in-radar-scenes) train and export one.
+memory. `verify` can't repeat these reports yet. Releases include the trained radar model
+from version 0.3.0; the commands [below](#ships-in-radar-scenes) train and export one.
 
 ### Web demo
 
@@ -312,7 +312,7 @@ Scan times on an Apple M1 Pro:
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
 | Python | 169 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
-| Rust   | 54 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, CLI end to end, and inference through ONNX Runtime |
+| Rust   | 55 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
 tile by its mean brightness, or a radar scene by its brightest pixels, so they need no
@@ -563,9 +563,19 @@ licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). 
 in `docs/` come from sample scenes in those datasets and are distributed under the same
 license. RarePlanes (J. Shermeyer, T. Hossler, A. Van Etten, D. Hogan, R. Lewis and
 D. Kim, In-Q-Tel CosmiQ Works and AI.Reverie, June 2020) is also licensed under
-CC BY-SA 4.0; credit it when sharing results or models trained on it. The no military use
-condition covers the code only: the datasets, the models trained on them and the images
-derived from them come under the datasets' terms.
+CC BY-SA 4.0; credit it when sharing results or models trained on it.
+
+The radar ship detector is trained on modified Copernicus Sentinel data (2026), which are
+free for any lawful use, in the terrain-corrected form that Microsoft's Planetary Computer
+licenses under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); on position
+reports published by the Danish Maritime Authority; and on the water of the
+[WorldCover](https://doi.org/10.5281/zenodo.7254221) land-cover map, also CC BY 4.0. The
+model holds none of the ships' reports or identities. Its description file carries the
+credits these sources ask for, and `groundtruth info` prints them: pass them on with the
+model.
+
+The no military use condition covers the code only: the datasets, the models trained on them
+and the images derived from them come under the datasets' terms.
 
 See [DISCLAIMER.md](DISCLAIMER.md) for the intended use, the limits of the models' results,
 and the terms for imagery you scan.

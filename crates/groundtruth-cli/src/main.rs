@@ -819,6 +819,9 @@ fn info(model: &Path) -> Result<()> {
         outln!("finds       {} in radar scenes (`groundtruth radar`)", meta.label)?;
         outln!("pixel size  {} m", meta.pixel_size_m)?;
         outln!("threshold   {:.3}", meta.threshold)?;
+        for credit in &meta.credits {
+            outln!("credit      {credit}")?;
+        }
         return Ok(());
     }
     let meta = ModelMeta::load(&sidecar).with_context(problem)?;

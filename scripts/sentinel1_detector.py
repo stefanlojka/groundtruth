@@ -54,6 +54,14 @@ REFINE_PX = 15  # a missed ship's echo is looked for this far from its predicted
 REFINE_DB = 6.0  # and must stand this far above the sea
 CROP = 256
 MODEL = ROOT / "models" / "radar" / "ships.pt"
+# What the terms of the training data ask to be named wherever the model is shared.
+CREDITS = [
+    "Contains modified Copernicus Sentinel data 2026, terrain-corrected by Catalyst and "
+    "Microsoft for the Planetary Computer (sentinel-1-rtc, CC BY 4.0)",
+    "Labels made with AIS data from the Danish Maritime Authority, 2026",
+    "Water mask: (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data "
+    "(2021) processed by ESA WorldCover consortium (CC BY 4.0), doi.org/10.5281/zenodo.7254221",
+]
 
 
 # --- labels ----------------------------------------------------------------------------
@@ -713,6 +721,7 @@ def export(checkpoint_path: Path, onnx_path: Path) -> None:
         "stride": STRIDE,
         "input": {"name": "backscatter", "channels": ["VV", "VH"], "unit": "dB"},
         "output": {"name": "ships", "channels": ["score", "offset x", "offset y", "length m"]},
+        "credits": CREDITS,
     }
     onnx_path.with_suffix(".json").write_text(json.dumps(description, indent=2) + "\n")
     print(f"wrote {onnx_path} and {onnx_path.with_suffix('.json').name}")

@@ -24,7 +24,9 @@ fn temp_dir(name: &str) -> PathBuf {
 #[test]
 fn info_prints_metadata_for_onnx_and_json() {
     let out = bin().arg("info").arg(fixture("radar.onnx")).output().unwrap();
-    assert!(String::from_utf8(out.stdout).unwrap().contains("ship in radar scenes"));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("ship in radar scenes"));
+    assert!(stdout.contains("credit      No training data"));
     for file in ["brightness.onnx", "brightness.json"] {
         let out = bin().arg("info").arg(fixture(file)).output().unwrap();
         assert!(out.status.success(), "{file}: {}", String::from_utf8_lossy(&out.stderr));
@@ -454,6 +456,16 @@ fn radar_finds_ships_on_the_open_sea() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("radar report"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn radar_reads_compressed_scenes() {
+    // Written by Pillow with deflate, as GDAL does, by scripts/make_test_fixture.py.
+    let report = radar(&fixture("radar_scene"), &[]);
+    let ships = report["detections"].as_array().unwrap();
+    assert_eq!(ships.len(), 1);
+    assert!((ships[0]["x"].as_f64().unwrap() - 64.0).abs() <= 6.0);
+    assert!((ships[0]["y"].as_f64().unwrap() - 64.0).abs() <= 6.0);
 }
 
 #[test]

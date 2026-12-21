@@ -25,5 +25,8 @@
       "offset y",
       "length m"
     ]
-  }
+  },
+  "credits": [
+    "No training data: made by scripts/make_test_fixture.py"
+  ]
 }
