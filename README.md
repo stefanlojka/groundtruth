@@ -311,7 +311,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 176 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 179 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 55 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -561,6 +561,53 @@ The spots of these detections were bright on 33% of the other days, random sea n
 reporting ship counted twice. The Great Belt and Bornholm windows have no other test day to
 check against. The calls are one reading of 10 m radar images, with nothing to confirm them,
 and a ship can lack AIS for ordinary reasons, such as poor reception.
+
+**On xView3.** The network was also measured on the 50 validation scenes of xView3, from
+seas around the world, scored by xView3's detection rule on its 15,790 high- and
+medium-confidence labels, in 1.38 million km² of water (where xView3's depth map is below
+0 m). Nothing was trained or tuned on xView3. The rule, set beforehand after looking at one
+scene: the network is better only if all three training runs, at the thresholds set on the
+Danish windows, score a higher F1 than CFAR at its best threshold on these scenes.
+
+| | Found | False | F1 |
+| ------------------------------------------------ | ----- | ------ | ----- |
+| CFAR, 10 dB | 8,812 | 56,906 | 0.216 |
+| **network, threshold set on Danish windows** | 9,308 | 30,555 | **0.335** |
+| other two training runs, the same way | 9,314; 9,089 | 33,552; 30,582 | 0.318; 0.328 |
+| CFAR at its best threshold here, 18 dB | 5,173 | 3,769 | 0.418 |
+| three runs at their best thresholds here, 0.55 to 0.6 | 6,844 to 7,084 | 6,581 to 7,191 | 0.462 to 0.473 |
+
+So the rule is not met. At the thresholds both came with, the network beats CFAR in 47 or
+48 of the 50 scenes, but the threshold set on Danish windows lets through too many false
+detections here, and CFAR tuned on these scenes does better. Tuned on them too, all three
+runs beat it, though that choice was made after seeing the results. About 60% of the
+network's false detections are in 12 large open-ocean scenes with few labels; whether they
+are clutter or vessels without a label hasn't been checked.
+
+Found, at the thresholds both came with:
+
+| | CFAR, 10 dB | network |
+| --------------------------- | ----- | ----- |
+| vessel under 30 m | 52% | 61% |
+| vessel 30 to 100 m | 77% | 79% |
+| vessel 100 m or more | 87% | 89% |
+| vessel, length unknown | 38% | 42% |
+| not a vessel | 53% | 54% |
+| within 2 km of the shore | 37% | 31% |
+
+The network finds fewer near the shore than CFAR, and doesn't tell vessels from other
+objects at sea, such as fixed ones. xView3 is under CC BY-NC-SA 4.0 (Paolo et al.,
+"xView3-SAR: Detecting Dark Fishing Activity Using Synthetic Aperture Radar Imagery",
+NeurIPS 2022); only scores from it are published here, and none of it is in the repository
+or the models. `detect` saves what CFAR, at several thresholds, and the models find in each
+scene, about 3 minutes a scene on an M1 Pro, so the 2.5 GB of images can be deleted; `score`
+scores the saved detections:
+
+```sh
+X="uv run --group sentinel1 python scripts/xview3.py"
+$X detect data/xview3/validation --models models/radar/ships.pt --out data/xview3/detections
+$X score data/xview3/detections --labels data/xview3/validation.csv --curve
+```
 
 ```sh
 S1="uv run --group sentinel1 python scripts/sentinel1_detector.py"

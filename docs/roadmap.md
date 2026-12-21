@@ -27,7 +27,12 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   turbines, halves the unmatched detections. On nine scenes not used before, it found more
   ships than a higher threshold with as many unmatched detections in all three training
   runs, though by a single ship in two of them. Both are in the command-line tool, as
-  `groundtruth radar`. Still to do: the measurement on xView3.
+  `groundtruth radar`. On xView3's 50 validation scenes from around the world, at the
+  threshold set on Danish waters, it beat CFAR in 47 of them (F1 0.335 against 0.216), but
+  not CFAR tuned on those scenes (0.418), the bar set beforehand: the threshold lets
+  through too many false detections there, and near the shore it finds fewer vessels than
+  CFAR. Tuned the same way, it scores 0.46 to 0.47 over three runs. Next: a threshold that
+  holds across seas, and fewer misses near the shore.
 - **Ships in Sentinel-2 images,** free worldwide at 10 m every few days. The same position
   reports can label them, with no hand labels, after correcting for the ships' movement
   between a report and the image. Optical images show ships only by day and through clear

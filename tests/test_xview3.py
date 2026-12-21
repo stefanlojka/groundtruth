@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("scipy")
-from xview3 import Labels, cfar, main, read_labels, scan_scene, score
+from xview3 import Labels, cfar, main, read_labels, scan_scene, score, spots_over
 
 
 def _labels(centres, confidence=None) -> Labels:
@@ -137,3 +137,67 @@ def test_the_baseline_command_scores_and_saves_detections(tmp_path, capsys):
         (r["scene_id"], r["detect_scene_row"], r["detect_scene_column"]) for r in rows
     )
     assert saved_rows == [("abc", "100", "100"), ("abc", "300", "200")]
+
+
+def test_a_bathymetry_of_wider_pixels_masks_the_right_places(tmp_path):
+    rasterio = pytest.importorskip("rasterio")
+    folder = tmp_path / "coarse"
+    folder.mkdir()
+    ships = [(100, 150), (700, 150), (700, 900)]
+    vv = _sea((1000, 1000))
+    for row, col in ships:
+        vv[row : row + 3, col : col + 3] = 5
+    _geotiff(folder / "VV_dB.tif", vv)
+    depth = np.full((20, 20), -30.0, np.float32)  # 500 m pixels over the same ground
+    depth[:, 10:] = 20  # land in the east
+    with rasterio.open(folder / "VV_dB.tif") as src:
+        wide = src.transform @ src.transform.scale(50)
+        profile = src.profile | {"height": 20, "width": 20, "transform": wide}
+    with rasterio.open(folder / "bathymetry.tif", "w", **profile) as dst:
+        dst.write(depth.astype(profile["dtype"]), 1)
+    centres, _, water = scan_scene(folder, tile=300)
+    assert sorted(np.round(centres / 100).astype(int).tolist()) == [[1, 2], [7, 2]]
+    assert water == pytest.approx(0.5, abs=0.02)
+
+
+def test_spots_keep_their_brightest_pixel_and_merge_near_ones():
+    contrast = np.full((100, 100), -np.inf)
+    contrast[10, 10:13] = 11, 15, 12  # one spot
+    contrast[10, 20] = 13  # 9 px from its peak: the same ship
+    contrast[10, 26] = 12  # 15 px: another one
+    centres, scores = spots_over(contrast, 10)
+    assert centres.tolist() == [[10, 11], [10, 26]]
+    assert scores.tolist() == [15, 12]
+
+
+def test_saved_detections_are_scored_like_the_images(tmp_path, capsys):
+    torch = pytest.importorskip("torch")
+    from groundtruth.radar import RadarDetector
+
+    ships = [(100, 100), (250, 260)]
+    folder = tmp_path / "scenes" / "a"
+    folder.parent.mkdir()
+    _scene(folder, ships)
+    (folder / "VH_dB.tif").write_bytes((folder / "VV_dB.tif").read_bytes())
+    checkpoint = tmp_path / "net.pt"
+    torch.save({"model": RadarDetector().state_dict(), "threshold": 0.2}, checkpoint)
+    main(["detect", str(folder.parent), "--models", str(checkpoint), "--out", str(tmp_path / "o")])
+    with np.load(tmp_path / "o" / "a.npz") as saved:
+        image, _, _ = scan_scene(folder)
+        assert (saved["cfar10"][:, :2] - 0.5).tolist() == image.tolist()
+        assert "net" in saved.files
+    labels = tmp_path / "labels.csv"
+    labels.write_text(
+        "scene_id,detect_scene_row,detect_scene_column,is_vessel,confidence,vessel_length_m,"
+        "distance_from_shore_km\n"
+        "a,100,100,True,HIGH,25,1.5\n"
+        "a,250,260,False,HIGH,,9999.99\n"
+        "a,20,30,True,MEDIUM,120,9999.99\n"
+    )
+    capsys.readouterr()
+    main(["score", str(tmp_path / "o"), "--labels", str(labels)])
+    cfar = capsys.readouterr().out.split("net")[0]
+    assert "found 2 of 3" in cfar
+    assert "vessel under 30 m             1 of     1" in cfar
+    assert "vessel 100 m or more          0 of     1" in cfar
+    assert "within 2 km of the shore      1 of     1" in cfar
