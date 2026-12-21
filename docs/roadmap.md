@@ -1,9 +1,10 @@
 # Roadmap
 
 What groundtruth aims to do next, in order, planned for 2027. The first phase finds ships in
-free Copernicus images, with ships' own position reports as labels; the second brings the
-detectors to where the data is and makes results easier to verify and publish. Better plane
-detection in PlanetScope scenes is on hold until there is imagery to train and test on.
+free Copernicus images, with ships' own position reports as labels; the second tests and
+improves the plane detector on free images of whole airports; the third brings the detectors
+to where the data is and makes results easier to verify and publish. Plane detection in
+PlanetScope scenes is on hold until there is imagery to train and test on.
 
 ## Phase 1: ships in Copernicus images
 
@@ -33,7 +34,45 @@ Success criteria: the Sentinel-1 detector's recall and precision on xView3 publi
 its spread over several training runs; the Sentinel-2 detector measured the same way as the
 Sentinel-1 one, on days never used in training, against a simple brightness baseline.
 
-## Phase 2: running near the data, and verifiable results
+## Phase 2: planes at whole airports
+
+The plane detector finds 95% of the planes in RarePlanes airport scenes shrunk to 3 m, all
+from one satellite. Satellogic's [EarthView](https://registry.opendata.aws/satellogic-earthview/)
+images are free at 1 m under CC BY 4.0, and cover at least three quarters of the 5 × 5 km
+around 30 large airports. In a first look at three of them (Paris, Los Angeles and Doha),
+shrunk to 3 m, the detector marked most planes; those it missed stood mainly at terminals,
+in long shadows or near the edges of image tiles.
+
+**Data.** One or two dates of each airport, all from July to December 2022, made from the
+unadjusted images with one brightness scale per scene: the ready-made ones brighten each
+384 m tile on its own.
+
+- Europe: Paris Charles de Gaulle, Lisbon
+- North America: Atlanta, Chicago O'Hare, Los Angeles, Dallas/Fort Worth, Denver, Phoenix,
+  Houston, San Francisco, Seattle, Las Vegas, Minneapolis, San Diego, Vancouver, Mexico City
+- South America: São Paulo Guarulhos, Rio de Janeiro Galeão, Brasília, Montevideo
+- Africa: Johannesburg, Casablanca
+- Middle East: Dubai, Doha, Jeddah
+- Asia: Tokyo Haneda, Delhi, Beijing Capital
+- Oceania: Sydney, Auckland
+
+**Labels.** The detector marks the planes in the training scenes, and each scene is then
+corrected by hand. Test scenes are labeled entirely by hand, so the test doesn't inherit
+the detector's own mistakes. The license allows publishing the labels with the images.
+
+**Split.** 22 airports for training and 8 for testing, on six continents and not in
+RarePlanes: Denver, Vancouver, São Paulo, Johannesburg, Lisbon, Dubai, Tokyo Haneda and
+Auckland. The threshold is chosen on held-back training airports, never on test airports.
+
+Success criteria: recall and precision of the current detector on the 8 test airports
+published first, then of one trained on the 22 others too, per airport and per plane size,
+with its average precision on the RarePlanes test scenes at most 0.02 below the current
+0.98. If the gain holds, the detector goes into the command-line tool and the web demo.
+
+All the images are from one half-year, and they are sharper than PlanetScope's, so the
+results won't show how the detector does there or in other seasons.
+
+## Phase 3: running near the data, and verifiable results
 
 - **Running in the Copernicus Data Space Ecosystem,** for example as an openEO process, so
   that researchers can scan an area and time range without downloading imagery.
@@ -61,18 +100,20 @@ Optional goals, as time allows, each with its own evaluation published:
 | 1–6 | Sentinel-1 detector: measured on xView3, in the command-line tool | Sentinel-1 release |
 | 7–18 | Sentinel-2 ship detector: scenes, labels from position reports, training, test | Sentinel-2 results |
 | 19–22 | Sentinel-2 detector and verifiable reports for Sentinel scans in the command-line tool | Phase 1 release |
-| 23–30 | openEO or Copernicus Data Space Ecosystem integration | Integration |
-| 31–34 | Optional goals as time allows; final report and release | Phase 2 release |
+| 23–28 | EarthView airport scenes: even brightness, labels, hand review | Labeled airports |
+| 29–34 | Plane detector tested on 8 airports, trained on 22 | Phase 2 release |
+| 35–42 | openEO or Copernicus Data Space Ecosystem integration | Integration |
+| 43–46 | Optional goals as time allows; final report and release | Phase 3 release |
 
 ## On hold: planes in PlanetScope scenes
 
-The plane detector finds 95% of the planes in RarePlanes airport scenes shrunk to 3 m, but
-only 29 of the 42 planes labeled in real PlanetScope scenes: PlanetScope renders planes
-hazier and softer, and white planes on bright concrete are the ones it misses. No public
+The plane detector finds only 29 of the 42 planes labeled in real PlanetScope scenes,
+against 95% of those in RarePlanes scenes shrunk to 3 m: PlanetScope renders planes hazier
+and softer, and white planes on bright concrete are the ones it misses. No public
 PlanetScope dataset labels every plane in whole airport scenes, so the detector can't learn
-PlanetScope's look properly, and the test covers only two scenes from one region (see
-[whole airport scenes](../README.md#whole-airport-scenes)). This work resumes if imagery
-becomes available under terms that allow publishing the results.
+PlanetScope's look properly, and the test covers only two scenes from one region (see [whole
+airport scenes](../README.md#whole-airport-scenes)). This work resumes if imagery becomes
+available under terms that allow publishing the results.
 
 **Data.** Two visual (RGB) orthorectified scenes, from different seasons, of each of 30 civil
 airports, none in a conflict area, clipped to 5 × 5 km: about 1,500 km² in all. With less

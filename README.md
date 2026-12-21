@@ -322,9 +322,10 @@ push and pull request.
   side by side at a gate (see [whole airport scenes](#whole-airport-scenes)).
 
 Next steps are in the [roadmap](docs/roadmap.md): ships in free Sentinel-1 radar and
-Sentinel-2 optical images, then running in the Copernicus Data Space Ecosystem, and
-verifiable reports for open source investigators. Better plane detection in PlanetScope
-scenes is on hold until there is imagery to train and test on.
+Sentinel-2 optical images, then planes at 30 airports in Satellogic's free EarthView images,
+then running in the Copernicus Data Space Ecosystem, and verifiable reports for open source
+investigators. Plane detection in PlanetScope scenes is on hold until there is imagery to
+train and test on.
 
 Hard-negative mining, retraining on false positives collected from full-scene scans, is
 not on the list: on the scenes held out of training, false positives are rare, and too few
