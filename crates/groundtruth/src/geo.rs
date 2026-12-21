@@ -132,6 +132,24 @@ impl GeoReference {
         lon_lat(self.epsg?, x, y)
     }
 
+    /// Where a position in this image's pixels lies in the pixels of `other`, when both
+    /// share a projection or each converts to longitude and latitude.
+    pub fn pixel_in(&self, other: &Self, col: f64, row: f64) -> Option<(f64, f64)> {
+        let (x, y) = if self.epsg.is_some() && self.epsg == other.epsg {
+            self.to_map(col, row)
+        } else {
+            let (lon, lat) = self.to_lon_lat(col, row)?;
+            from_lon_lat(other.epsg?, lon, lat)?
+        };
+        let t = &other.transform;
+        let determinant = t[1] * t[5] - t[2] * t[4];
+        if determinant == 0.0 {
+            return None;
+        }
+        let (dx, dy) = (x - t[0], y - t[3]);
+        Some(((t[5] * dx - t[2] * dy) / determinant, (t[1] * dy - t[4] * dx) / determinant))
+    }
+
     /// The size of a pixel on the ground in metres, as the mean of its width and height at
     /// `(col, row)`, when the map coordinates convert to longitude and latitude.
     pub fn pixel_size_m(&self, col: f64, row: f64) -> Option<f64> {
@@ -186,6 +204,18 @@ pub fn lon_lat(epsg: u16, x: f64, y: f64) -> Option<(f64, f64)> {
     }
 }
 
+/// Map coordinates of a longitude and latitude in degrees: the inverse of [`lon_lat`], for
+/// the same projections.
+pub fn from_lon_lat(epsg: u16, lon: f64, lat: f64) -> Option<(f64, f64)> {
+    match epsg {
+        4326 => Some((lon, lat)),
+        3857 => Some((WGS84_A * lon.to_radians(), WGS84_A * lat.to_radians().tan().asinh())),
+        32601..=32660 => Some(lon_lat_to_utm(epsg - 32600, true, lon, lat)),
+        32701..=32760 => Some(lon_lat_to_utm(epsg - 32700, false, lon, lat)),
+        _ => None,
+    }
+}
+
 const WGS84_A: f64 = 6_378_137.0;
 const WGS84_F: f64 = 1.0 / 298.257_223_563;
 
@@ -220,6 +250,33 @@ fn utm_to_lon_lat(zone: u16, north: bool, easting: f64, northing: f64) -> (f64, 
     (lon, lat.to_degrees())
 }
 
+/// Transverse Mercator on the WGS 84 ellipsoid, in the same series as [`utm_to_lon_lat`].
+fn lon_lat_to_utm(zone: u16, north: bool, lon: f64, lat: f64) -> (f64, f64) {
+    const K0: f64 = 0.9996;
+    let n = WGS84_F / (2.0 - WGS84_F);
+    let (n2, n3) = (n * n, n * n * n);
+    let a = WGS84_A / (1.0 + n) * (1.0 + n2 / 4.0 + n2 * n2 / 64.0);
+    let alpha = [
+        n / 2.0 - 2.0 * n2 / 3.0 + 5.0 * n3 / 16.0,
+        13.0 * n2 / 48.0 - 3.0 * n3 / 5.0,
+        61.0 * n3 / 240.0,
+    ];
+    let from_meridian = (lon - (f64::from(zone) * 6.0 - 183.0)).to_radians();
+    let sin_lat = lat.to_radians().sin();
+    let e = 2.0 * n.sqrt() / (1.0 + n);
+    let t = (sin_lat.atanh() - e * (e * sin_lat).atanh()).sinh();
+    let xi1 = t.atan2(from_meridian.cos());
+    let eta1 = (from_meridian.sin() / t.hypot(1.0)).atanh();
+    let (mut xi, mut eta) = (xi1, eta1);
+    for (j, a) in (1..=3).zip(alpha) {
+        let k = 2.0 * f64::from(j);
+        xi += a * (k * xi1).sin() * (k * eta1).cosh();
+        eta += a * (k * xi1).cos() * (k * eta1).sinh();
+    }
+    let false_northing = if north { 0.0 } else { 10_000_000.0 };
+    (500_000.0 + K0 * a * eta, false_northing + K0 * a * xi)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,9 +304,13 @@ mod tests {
             // 1e-8 degrees is about a millimetre.
             assert!((got_lon - lon).abs() < 1e-8, "EPSG:{epsg} ({x}, {y}): lon {got_lon} vs {lon}");
             assert!((got_lat - lat).abs() < 1e-8, "EPSG:{epsg} ({x}, {y}): lat {got_lat} vs {lat}");
+            let (got_x, got_y) = from_lon_lat(epsg, lon, lat).unwrap();
+            assert!((got_x - x).abs() < 2e-3, "EPSG:{epsg} ({lon}, {lat}): x {got_x} vs {x}");
+            assert!((got_y - y).abs() < 2e-3, "EPSG:{epsg} ({lon}, {lat}): y {got_y} vs {y}");
         }
         assert_eq!(lon_lat(4326, -122.4, 37.6), Some((-122.4, 37.6)));
         assert_eq!(lon_lat(27700, 530000.0, 180000.0), None); // British National Grid
+        assert_eq!(from_lon_lat(27700, 0.0, 51.5), None);
     }
 
     #[test]
@@ -272,6 +333,22 @@ mod tests {
         let (lon, lat) = reference.to_lon_lat(0.0, 0.0).unwrap();
         assert!((lon + 123.0).abs() < 1e-9 && (37.0..38.0).contains(&lat));
         assert_eq!(GeoReference::new([0.0; 6], None).to_lon_lat(0.0, 0.0), None);
+    }
+
+    #[test]
+    fn finds_a_pixel_in_another_image() {
+        let utm = |x, zone| GeoReference::new([x, 10.0, 0.0, 6.2e6, 0.0, -10.0], Some(zone));
+        // 50 pixels further east in the same zone.
+        let here = utm(700_000.0, 32632);
+        assert_eq!(here.pixel_in(&utm(700_500.0, 32632), 60.5, 7.25), Some((10.5, 7.25)));
+        // The next zone's image, and back.
+        let there = utm(300_000.0, 32633);
+        let (col, row) = here.pixel_in(&there, 60.5, 7.25).unwrap();
+        let (back_col, back_row) = there.pixel_in(&here, col, row).unwrap();
+        assert!((back_col - 60.5).abs() < 1e-3 && (back_row - 7.25).abs() < 1e-3);
+        let (a, b) = (here.to_lon_lat(60.5, 7.25).unwrap(), there.to_lon_lat(col, row).unwrap());
+        assert!((a.0 - b.0).abs() < 1e-7 && (a.1 - b.1).abs() < 1e-7);
+        assert_eq!(here.pixel_in(&GeoReference::new([0.0; 6], None), 0.0, 0.0), None);
     }
 
     #[test]

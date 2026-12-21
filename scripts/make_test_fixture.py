@@ -8,6 +8,10 @@ named ``tiles`` of shape (batch, 3, 8, 8) and an output named ``prob`` of shape 
 It also writes ``brightness_fixed_batch.onnx``, the same graph with the batch dimension
 fixed to 1, which the runtime must reject at load time because it always runs batches.
 
+``radar.onnx`` stands in for the radar ship detector: a cell of 2 x 2 pixels scores 0 at
+-20 dB in VV and 1 at 0 dB, by its brightest pixel, with the ship in the middle of the cell
+and 100 m long. Pixels without data (NaN) score 0.
+
     uv run python scripts/make_test_fixture.py
 """
 
@@ -38,6 +42,44 @@ def build_model(batch: str | int) -> onnx.ModelProto:
     return model
 
 
+def build_radar_model() -> onnx.ModelProto:
+    size = ["batch", 2, "height", "width"]
+    db = helper.make_tensor_value_info("backscatter", TensorProto.FLOAT, size)
+    ships = helper.make_tensor_value_info("ships", TensorProto.FLOAT, ["batch", 4, "h", "w"])
+    constants = {
+        "first": np.array([0], np.int64),
+        "second": np.array([1], np.int64),
+        "channel": np.array([1], np.int64),
+        "dark": np.array(-20, np.float32),
+        "range": np.array(20, np.float32),
+        "zero": np.array(0, np.float32),
+        "one": np.array(1, np.float32),
+        "half": np.array(0.5, np.float32),
+        "length_m": np.array(100, np.float32),
+    }
+    node = helper.make_node
+    nodes = [
+        node("Slice", ["backscatter", "first", "second", "channel"], ["vv"]),
+        node("IsNaN", ["vv"], ["missing"]),
+        node("Where", ["missing", "dark", "vv"], ["known"]),
+        node("MaxPool", ["known"], ["brightest"], kernel_shape=[2, 2], strides=[2, 2]),
+        node("Sub", ["brightest", "dark"], ["above"]),
+        node("Div", ["above", "range"], ["share"]),
+        node("Clip", ["share", "zero", "one"], ["score"]),
+        node("Mul", ["score", "zero"], ["nothing"]),
+        node("Add", ["nothing", "half"], ["offset"]),
+        node("Add", ["nothing", "length_m"], ["length"]),
+        node("Concat", ["score", "offset", "offset", "length"], ["ships"], axis=1),
+    ]
+    values = [onnx.numpy_helper.from_array(v, k) for k, v in constants.items()]
+    graph = helper.make_graph(nodes, "radar", [db], [ships], initializer=values)
+    opset = [helper.make_opsetid("", 18)]
+    model = helper.make_model(graph, opset_imports=opset, producer_name="groundtruth-tests")
+    model.ir_version = 9
+    onnx.checker.check_model(model)
+    return model
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     onnx.save(build_model("batch"), OUT_DIR / "brightness.onnx")
@@ -53,7 +95,23 @@ def main() -> None:
         "output": {"name": "prob", "meaning": "mean brightness of the tile"},
     }
     (OUT_DIR / "brightness.json").write_text(json.dumps(sidecar, indent=2) + "\n")
-    print(f"wrote brightness.onnx, brightness_fixed_batch.onnx and brightness.json in {OUT_DIR}")
+    onnx.save(build_radar_model(), OUT_DIR / "radar.onnx")
+    radar = {
+        "schema_version": 1,
+        "kind": "radar-detector",
+        "task": "radar brightness",
+        "label": "ship",
+        "threshold": 0.5,
+        "pixel_size_m": 10.0,
+        "tile_size": 32,  # smaller than the test scene, so tiles are exercised
+        "margin": 8,
+        "multiple": 8,
+        "stride": 2,
+        "input": {"name": "backscatter", "channels": ["VV", "VH"], "unit": "dB"},
+        "output": {"name": "ships", "channels": ["score", "offset x", "offset y", "length m"]},
+    }
+    (OUT_DIR / "radar.json").write_text(json.dumps(radar, indent=2) + "\n")
+    print(f"wrote the brightness and radar models in {OUT_DIR}")
 
 
 if __name__ == "__main__":

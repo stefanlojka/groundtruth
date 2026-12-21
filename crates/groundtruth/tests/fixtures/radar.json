@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "radar-detector",
+  "task": "radar brightness",
+  "label": "ship",
+  "threshold": 0.5,
+  "pixel_size_m": 10.0,
+  "tile_size": 32,
+  "margin": 8,
+  "multiple": 8,
+  "stride": 2,
+  "input": {
+    "name": "backscatter",
+    "channels": [
+      "VV",
+      "VH"
+    ],
+    "unit": "dB"
+  },
+  "output": {
+    "name": "ships",
+    "channels": [
+      "score",
+      "offset x",
+      "offset y",
+      "length m"
+    ]
+  }
+}

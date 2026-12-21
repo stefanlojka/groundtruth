@@ -23,6 +23,8 @@ fn temp_dir(name: &str) -> PathBuf {
 
 #[test]
 fn info_prints_metadata_for_onnx_and_json() {
+    let out = bin().arg("info").arg(fixture("radar.onnx")).output().unwrap();
+    assert!(String::from_utf8(out.stdout).unwrap().contains("ship in radar scenes"));
     for file in ["brightness.onnx", "brightness.json"] {
         let out = bin().arg("info").arg(fixture(file)).output().unwrap();
         assert!(out.status.success(), "{file}: {}", String::from_utf8_lossy(&out.stderr));
@@ -345,5 +347,168 @@ fn verify_repeats_a_scan_from_its_report() {
     assert!(text.contains("scene  DIFFERENT"), "{text}");
     assert!(text.contains("the files differ"), "{text}");
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A radar scene folder of 160 x 160 pixels of 10 m in UTM zone 32N: sea at -25 dB, land in
+/// the 20 western columns, one spot at 0 dB per `ships` (column, row), and one on land.
+fn write_radar_scene(folder: &std::path::Path, start: &str, ships: &[(usize, usize)]) {
+    use tiff::encoder::{TiffEncoder, colortype};
+    use tiff::tags::Tag;
+    const SIDE: usize = 160;
+    std::fs::create_dir_all(folder).unwrap();
+    let mut db = vec![-25.0_f32; SIDE * SIDE];
+    for &(col, row) in ships.iter().chain(&[(10, 80)]) {
+        db[row * SIDE + col] = 0.0;
+    }
+    db[159 * SIDE + 159] = f32::NAN;
+    let water: Vec<u8> = (0..SIDE * SIDE).map(|i| u8::from(i % SIDE >= 20)).collect();
+    for name in ["VV_dB.tif", "VH_dB.tif", "water.tif"] {
+        let mut file = std::fs::File::create(folder.join(name)).unwrap();
+        let mut tiff = TiffEncoder::new(&mut file).unwrap();
+        macro_rules! write {
+            ($color:ty, $data:expr) => {{
+                let mut image = tiff.new_image::<$color>(SIDE as u32, SIDE as u32).unwrap();
+                let tags = image.encoder();
+                let corner = [0.0, 0.0, 0.0, 600_000.0, 6_200_000.0, 0.0];
+                tags.write_tag(Tag::ModelTiepointTag, &corner[..]).unwrap();
+                tags.write_tag(Tag::ModelPixelScaleTag, &[10.0, 10.0, 0.0][..]).unwrap();
+                let keys: [u16; 8] = [1, 1, 0, 1, 3072, 0, 1, 32632];
+                tags.write_tag(Tag::GeoKeyDirectoryTag, &keys[..]).unwrap();
+                image.write_data(&$data).unwrap();
+            }};
+        }
+        if name == "water.tif" {
+            write!(colortype::Gray8, water)
+        } else {
+            write!(colortype::Gray32Float, db)
+        }
+    }
+    std::fs::write(folder.join("scene.json"), format!(r#"{{"start": "{start}"}}"#)).unwrap();
+}
+
+/// Run `groundtruth radar --json` on a scene and return the report.
+fn radar(scene: &std::path::Path, history: &[PathBuf]) -> Value {
+    let mut command = bin();
+    command.args(["radar", "--json", "-m"]).arg(fixture("radar.onnx")).arg(scene);
+    if !history.is_empty() {
+        command.arg("--history").args(history);
+    }
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn radar_finds_ships_on_the_open_sea() {
+    let dir = temp_dir("radar");
+    let scene = dir.join("scene");
+    // One lies on a tile's edge, and one, 110 m from land, is not on the open sea.
+    write_radar_scene(&scene, "2026-12-11T05:32:00Z", &[(100, 60), (64, 96), (30, 40)]);
+    let report = radar(&scene, &[]);
+    let places = |list: &Value| -> Vec<(f64, f64)> {
+        let mut places: Vec<_> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["x"].as_f64().unwrap(), d["y"].as_f64().unwrap()))
+            .collect();
+        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        places
+    };
+    assert_eq!(places(&report["detections"]), [(65.0, 97.0), (101.0, 61.0)]);
+    assert!(report.get("left_out").is_none());
+    let ship = &report["detections"][0];
+    assert_eq!((&ship["label"], ship["length_m"].as_f64()), (&"ship".into(), Some(100.0)));
+    assert_eq!(ship["score"], 1.0);
+    let provenance = &report["provenance"];
+    assert_eq!(provenance["scene"]["files"].as_array().unwrap().len(), 3);
+    assert_eq!(provenance["model"]["threshold"], 0.5);
+
+    // GeoJSON points, at the place PROJ gives for (601010, 6199390) in zone 32N.
+    let file = dir.join("ships.geojson");
+    let out = bin()
+        .args(["radar", "-m"])
+        .arg(fixture("radar.onnx"))
+        .arg(&scene)
+        .arg("--geojson")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8(out.stdout).unwrap().contains("radar brightness: 2 found"));
+    let geojson: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let points: Vec<_> = geojson["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["properties"]["x"] == 101.0)
+        .map(|f| f["geometry"]["coordinates"].clone())
+        .collect();
+    assert_eq!(points.len(), 1);
+    assert!((points[0][0].as_f64().unwrap() - 10.6167145531).abs() < 1e-7, "{points:?}");
+    assert!((points[0][1].as_f64().unwrap() - 55.9292863575).abs() < 1e-7, "{points:?}");
+
+    // `verify` says that it can't repeat these.
+    let out = bin().arg("verify").arg(&file).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("radar report"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn radar_leaves_out_what_was_there_on_earlier_days() {
+    let dir = temp_dir("radar-history");
+    // A buoy lies at (100, 60) every day; the ship at (64, 96) comes on the last one, and
+    // is still there a day later.
+    let days: Vec<PathBuf> = ["2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"]
+        .iter()
+        .map(|day| {
+            let folder = dir.join(day);
+            let ships = [(100, 60), (64, 96)];
+            let shown = if *day < "2026-12-13" { &ships[..1] } else { &ships[..] };
+            write_radar_scene(&folder, &format!("{day}T05:32:00Z"), shown);
+            folder
+        })
+        .collect();
+    let report = radar(&days[2], &days);
+    let ships = report["detections"].as_array().unwrap();
+    assert_eq!(ships.len(), 1);
+    assert_eq!((&ships[0]["x"], &ships[0]["y"]), (&65.0.into(), &97.0.into()));
+    assert_eq!((&ships[0]["earlier_days"], &ships[0]["bright_days"]), (&2.into(), &0.into()));
+    let left_out = report["left_out"].as_array().unwrap();
+    assert_eq!(left_out.len(), 1);
+    assert_eq!((&left_out[0]["x"], &left_out[0]["bright_days"]), (&101.0.into(), &2.into()));
+    // Later days are never used, so the report names only the two earlier ones.
+    let used = report["provenance"]["history"].as_array().unwrap();
+    let used: Vec<_> = used.iter().map(|f| f["day"].as_str().unwrap()).collect();
+    assert_eq!(used, ["2026-12-11", "2026-12-12"]);
+    // A single earlier day is too few to judge by.
+    let report = radar(&days[1], &days);
+    assert_eq!(report["detections"].as_array().unwrap().len(), 1);
+    assert_eq!(report["detections"][0]["bright_days"], 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn radar_explains_what_is_wrong_with_a_scene() {
+    let dir = temp_dir("radar-errors");
+    write_radar_scene(&dir, "yesterday", &[]);
+    let run = |history: bool, model: &str| {
+        let mut command = bin();
+        command.args(["radar", "-m"]).arg(fixture(model)).arg(&dir);
+        if history {
+            command.arg("--history").arg(&dir);
+        }
+        let out = command.output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    assert!(run(false, "radar.onnx").0);
+    let (ok, error) = run(true, "radar.onnx");
+    assert!(!ok && error.contains("is not a date and time"), "{error}");
+    assert!(!run(false, "brightness.onnx").0);
+    std::fs::remove_file(dir.join("VH_dB.tif")).unwrap();
+    let (ok, error) = run(false, "radar.onnx");
+    assert!(!ok && error.contains("VH_dB.tif"), "{error}");
     let _ = std::fs::remove_dir_all(&dir);
 }

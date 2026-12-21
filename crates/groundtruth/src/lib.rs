@@ -26,6 +26,8 @@ mod classifier;
 mod error;
 pub mod geo;
 mod meta;
+pub mod radar;
+mod raster;
 pub mod scan;
 
 pub use annotate::draw_detections;
@@ -33,4 +35,5 @@ pub use classifier::{Classifier, Device, Prediction, ScanOptions};
 pub use error::{Error, Result};
 pub use geo::GeoReference;
 pub use meta::{InputSpec, ModelMeta, SCHEMA_VERSION, TensorSpec, TestMetrics};
+pub use radar::{RadarDetection, RadarDetector, RadarMeta, RadarScene};
 pub use scan::{Detection, Window};

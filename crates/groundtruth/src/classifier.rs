@@ -100,16 +100,7 @@ impl Classifier {
         device: Device,
     ) -> Result<Self> {
         meta.validate()?;
-        // Left alone, `ort` picks an accelerator by itself, so the choice is always
-        // spelled out here to keep results reproducible.
-        let policy = match device {
-            Device::Cpu => AutoDevicePolicy::PreferCPU,
-            Device::Accelerated => AutoDevicePolicy::MaxEfficiency,
-        };
-        let mut builder = Session::builder(&environment()?)?
-            .with_auto_device(policy)
-            .map_err(ort::Error::from)?;
-        let session = builder.commit_from_file(model_path)?;
+        let session = open_session(model_path.as_ref(), device)?;
 
         let input =
             session.inputs().iter().find(|o| o.name() == meta.input.name).ok_or_else(|| {
@@ -342,7 +333,20 @@ fn validate_output_outlet(outlet: &Outlet) -> Result<()> {
     Ok(())
 }
 
-/// One ONNX Runtime environment shared by every classifier in the process.
+/// Load an ONNX file on the chosen device.
+pub(crate) fn open_session(model_path: &Path, device: Device) -> Result<Session> {
+    // Left alone, `ort` picks an accelerator by itself, so the choice is always
+    // spelled out here to keep results reproducible.
+    let policy = match device {
+        Device::Cpu => AutoDevicePolicy::PreferCPU,
+        Device::Accelerated => AutoDevicePolicy::MaxEfficiency,
+    };
+    let mut builder =
+        Session::builder(&environment()?)?.with_auto_device(policy).map_err(ort::Error::from)?;
+    Ok(builder.commit_from_file(model_path)?)
+}
+
+/// One ONNX Runtime environment shared by every model in the process.
 ///
 /// ONNX Runtime environments are process-global; the first [`Classifier`] load initializes
 /// it with the name `"groundtruth"`.

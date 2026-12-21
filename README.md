@@ -206,6 +206,30 @@ verified
 
 `--scene` and `--model` point `verify` at files that have moved since the scan.
 
+`radar` finds ships in a Sentinel-1 radar scene with the [radar ship
+detector](#ships-in-radar-scenes), at least 200 m from land. The scene is a folder with
+`VV_dB.tif` and `VH_dB.tif`, the backscatter in dB, and `water.tif`, 0 on land, all on one
+grid of 10 m pixels; `scripts/sentinel1_ais.py scene` makes one from a scene's name and a
+bounding box.
+
+```
+$ groundtruth radar -m models/radar/ships.onnx data/sentinel1/<scene> --history data/sentinel1/*/
+radar ships: 72 found in 20.3s
+22 left out: their spots were bright in earlier scenes (12 used)
+        x          y  length  score         lon         lat
+   2359.3     1929.2   127 m  0.898   10.970994   55.938303
+   1698.7     6406.8   100 m  0.885   10.846209   55.537837
+...
+```
+
+With `--history`, detections at spots that were already bright on earlier days, such as
+buoys and turbines, are left out; so is a ship at anchor since. It compares only with scenes
+of the same place from earlier days, and needs at least two. `--threshold`, `--device`,
+`--geojson` (points) and `--json` work as for `scan`; the JSON report also lists what was
+left out. A scene of 6,000 × 7,000 pixels takes about 20 seconds on an M1 Pro and 2 GB of
+memory. `verify` can't repeat these reports yet. The trained radar model isn't in a release
+yet; the commands [below](#ships-in-radar-scenes) train and export one.
+
 ### Web demo
 
 `demo/` is a static page, published as a
@@ -287,11 +311,12 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 118 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane detector's training targets and tiled inference, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
-| Rust   | 45 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), CLI end to end, and inference through ONNX Runtime |
+| Python | 169 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Rust   | 54 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, CLI end to end, and inference through ONNX Runtime |
 
-The Rust integration tests and the web demo's page tests use a 172-byte ONNX model that
-scores a tile by its mean brightness, so they need no trained weights or downloaded data.
+The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
+tile by its mean brightness, or a radar scene by its brightest pixels, so they need no
+trained weights or downloaded data.
 The page tests run the installed Google Chrome through Playwright and are skipped without
 it.
 
@@ -337,7 +362,8 @@ to show that retraining reduced them.
 python/groundtruth/     training package: data, model, train, metrics, export, cli;
                         plane detector; radar ship detector
 tests/                  Python test suite
-crates/groundtruth/     Rust library: model loading, tile classification, scene scanning
+crates/groundtruth/     Rust library: model loading, tile classification, scene scanning,
+                        ships in radar scenes
 crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
@@ -379,6 +405,8 @@ shows each scene with its labels to check and correct by hand:
 uv run --group rareplanes python scripts/planet_import.py downloads/*_Visual*.tif
 uv run python scripts/label_scenes.py                 # opens http://127.0.0.1:8765/
 ```
+
+## Ships in radar scenes
 
 For ships in Sentinel-1 radar scenes, `scripts/xview3.py` scores detections on
 [xView3](https://iuu.xview.us/) the way xView3 does (its detection F1), and runs a
@@ -518,6 +546,7 @@ $S1 prepare data/sentinel1/*/* --fixed data/sentinel1/fixed.json
 $S1 train --train data/sentinel1/train --val data/sentinel1/val   # 45 min on an M1 Pro
 $S1 evaluate data/sentinel1/test --calibrate data/sentinel1/train \
     --history data/sentinel1/*/*   # only days before each scene's are used
+$S1 export                         # models/radar/ships.onnx for `groundtruth radar`
 ```
 
 ## License

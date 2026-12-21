@@ -24,9 +24,9 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   earlier version found 3 likely ships without AIS; most were fixed objects or second
   detections of large ships, which labels at the middle of a ship's echo have since made
   rare. Leaving out spots that were already bright on earlier days, such as buoys and
-  turbines, finds slightly more ships at the same number of unmatched detections. Still to
-  do: confirming that on scenes not used so far; and the network in the command-line tool,
-  with that comparison as an option.
+  turbines, finds slightly more ships at the same number of unmatched detections. Both are
+  in the command-line tool, as `groundtruth radar`. Still to do: confirming that gain on
+  scenes not used so far, and the measurement on xView3.
 - **Ships in Sentinel-2 images,** free worldwide at 10 m every few days. The same position
   reports can label them, with no hand labels, after correcting for the ships' movement
   between a report and the image. Optical images show ships only by day and through clear

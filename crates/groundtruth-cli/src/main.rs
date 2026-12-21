@@ -9,8 +9,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use groundtruth::{
-    Classifier, Detection, Device, GeoReference, ModelMeta, Prediction, ScanOptions,
-    draw_detections,
+    Classifier, Detection, Device, GeoReference, ModelMeta, Prediction, RadarMeta, ScanOptions,
+    draw_detections, radar::RADAR_KIND,
 };
 use image::{Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,8 @@ macro_rules! outln {
         write_line(format_args!($($arg)*))
     };
 }
+
+mod radar; // after `outln!`, which it uses
 
 fn write_line(line: std::fmt::Arguments) -> Result<()> {
     if STDOUT_CLOSED.load(Ordering::Relaxed) {
@@ -145,6 +147,34 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         annotate: Option<PathBuf>,
         /// Save the detections as GeoJSON, for a GeoTIFF scene.
+        #[arg(long, value_name = "FILE")]
+        geojson: Option<PathBuf>,
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find ships in a Sentinel-1 radar scene.
+    ///
+    /// The scene is a folder with VV_dB.tif and VH_dB.tif, the backscatter in dB, and
+    /// water.tif, 0 on land, on one grid of 10 m pixels.
+    Radar {
+        /// The radar model (`.onnx`) with its `.json` description next to it.
+        #[arg(short, long)]
+        model: PathBuf,
+        /// The scene folder.
+        scene: PathBuf,
+        /// Scene folders of the same place. Detections at spots that were already bright on
+        /// earlier days, such as buoys and turbines, are left out. Needs scene.json, with
+        /// the time of the pass in `start`, in every folder; later days are never used.
+        #[arg(long, num_args = 1.., value_name = "FOLDER")]
+        history: Vec<PathBuf>,
+        /// Minimum score for a detection [default: the threshold stored with the model].
+        #[arg(long)]
+        threshold: Option<f32>,
+        /// Hardware to run on.
+        #[arg(long, value_enum, default_value = "cpu")]
+        device: DeviceArg,
+        /// Save the ships as GeoJSON points.
         #[arg(long, value_name = "FILE")]
         geojson: Option<PathBuf>,
         /// Print JSON instead of a table.
@@ -274,6 +304,17 @@ fn main() -> Result<()> {
             let outputs =
                 Outputs { annotate: annotate.as_deref(), geojson: geojson.as_deref(), json };
             scan(&model, &scene, &options, device, &outputs)
+        }
+        Command::Radar { model, scene, history, threshold, device, geojson, json } => {
+            radar::run(&radar::Options {
+                model: &model,
+                scene: &scene,
+                history: &history,
+                threshold,
+                device,
+                geojson: geojson.as_deref(),
+                json,
+            })
         }
         Command::Verify { report, scene, model, score_tolerance } => {
             verify(&report, scene.as_deref(), &model, score_tolerance)
@@ -657,6 +698,9 @@ fn read_report(path: &Path) -> Result<(Provenance, Vec<Recorded>)> {
     if provenance.is_null() {
         bail!("{} has no provenance: it was not written by `groundtruth scan`", path.display());
     }
+    if provenance["kind"] == radar::REPORT_KIND {
+        bail!("{} is a radar report; `verify` repeats only `scan` reports", path.display());
+    }
     let provenance = serde_json::from_value(provenance)
         .with_context(|| format!("cannot read the provenance in {}", path.display()))?;
     let detections =
@@ -766,8 +810,18 @@ fn info(model: &Path) -> Result<()> {
         }
         ModelMeta::sidecar_path(model)
     };
-    let meta = ModelMeta::load(&sidecar)
-        .with_context(|| format!("cannot load model description {}", sidecar.display()))?;
+    let problem = || format!("cannot load model description {}", sidecar.display());
+    let text = std::fs::read_to_string(&sidecar).with_context(problem)?;
+    let kind = serde_json::from_str::<serde_json::Value>(&text).with_context(problem)?;
+    if kind["kind"] == RADAR_KIND {
+        let meta = RadarMeta::load(&sidecar).with_context(problem)?;
+        outln!("task        {}", meta.task)?;
+        outln!("finds       {} in radar scenes (`groundtruth radar`)", meta.label)?;
+        outln!("pixel size  {} m", meta.pixel_size_m)?;
+        outln!("threshold   {:.3}", meta.threshold)?;
+        return Ok(());
+    }
+    let meta = ModelMeta::load(&sidecar).with_context(problem)?;
     outln!("task        {}", meta.task)?;
     outln!("labels      {} / {}", meta.positive_label, meta.negative_label)?;
     outln!("tile size   {0}x{0} px", meta.tile_size)?;
