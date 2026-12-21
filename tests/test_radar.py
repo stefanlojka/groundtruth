@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import torch
 
+from groundtruth import radar
 from groundtruth.radar import RadarDetector, decode, predict, targets
 
 
@@ -231,3 +232,23 @@ def test_what_radar_sees_in_one_place_day_after_day_is_no_ship(tmp_path):
     # The spot without AIS is now sea, not ignored; the unseen reporting ship stays ignored.
     assert np.array(labels["ignore"]) == pytest.approx(np.array([[200.5, 200.5]]), abs=0.01)
     assert len(labels["fixed"]) == 6 and len(labels["ships"]) == 2
+
+
+def test_the_exported_network_takes_backscatter_in_db(tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    torch.manual_seed(0)
+    model = RadarDetector().eval()
+    torch.save({"model": model.state_dict(), "threshold": 0.2}, tmp_path / "ships.pt")
+    sentinel1_detector.export(tmp_path / "ships.pt", tmp_path / "ships.onnx")
+    description = json.loads((tmp_path / "ships.json").read_text())
+    assert description["kind"] == "radar-detector" and description["threshold"] == 0.2
+    # What the evaluation computes from the same scene, no data included.
+    db = np.random.default_rng(0).normal(-22, 4, (2, 72, 104)).astype(np.float32)
+    db[:, 10:20, 10:20] = np.nan
+    expected = predict(model, radar.scale(*db).astype(np.float32), torch.device("cpu")).numpy()
+    session = ort.InferenceSession(tmp_path / "ships.onnx", providers=["CPUExecutionProvider"])
+    (got,) = session.run(["ships"], {"backscatter": db[None]})
+    assert got.shape == (1, 4, 36, 52)
+    assert got[0, 0] == pytest.approx(1 / (1 + np.exp(-expected[0])), abs=1e-3)
+    assert got[0, 1:3] == pytest.approx(expected[1:3], abs=1e-2)
+    assert got[0, 3] == pytest.approx(np.exp(expected[3]), rel=1e-2)

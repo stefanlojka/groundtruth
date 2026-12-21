@@ -13,6 +13,7 @@ neither rewarded nor penalized there. Everything else on the open sea is sea.
     $S1 prepare data/sentinel1/*/* --fixed data/sentinel1/fixed.json
     $S1 train --train data/sentinel1/train --val data/sentinel1/val
     $S1 evaluate data/sentinel1/test --calibrate data/sentinel1/train
+    $S1 export   # models/radar/ships.onnx, for `groundtruth radar`
 
 Scenes are folders made by sentinel1_ais.py's `scene` and `ais` commands; fixed places
 come from the training and validation days only. `evaluate` measures the network and the
@@ -655,6 +656,68 @@ def evaluate(args) -> None:
     print(f"    CFAR    {length_error(true, np.array([c['matched'][k][1] for k in both]))}")
 
 
+def export(checkpoint_path: Path, onnx_path: Path) -> None:
+    """Write the network as ONNX, with the JSON description `groundtruth radar` reads, once
+    ONNX Runtime gives what PyTorch does."""
+    import onnxruntime as ort
+    import torch
+
+    from groundtruth.radar import MULTIPLE, STRIDE, ExportModel, RadarDetector
+
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    detector = RadarDetector()
+    detector.load_state_dict(checkpoint["model"])
+    model = ExportModel(detector).eval()
+    height, width = (MULTIPLE * torch.export.Dim(name, min=2, max=4096) for name in "hw")
+    part = onnx_path.with_name(onnx_path.name + ".part")
+    try:
+        torch.onnx.export(
+            model,
+            (torch.full((1, 2, 64, 96), -20.0),),
+            str(part),
+            input_names=["backscatter"],
+            output_names=["ships"],
+            dynamic_shapes={"db": {2: height, 3: width}},
+            opset_version=18,
+            dynamo=True,
+            external_data=False,
+            verbose=False,
+        )
+        session = ort.InferenceSession(str(part), providers=["CPUExecutionProvider"])
+        rng = np.random.default_rng(0)
+        for shape in ((128, 128), (256, 200)):  # sizes other than the one it was traced at
+            db = rng.normal(-22, 4, (1, 2, *shape)).astype(np.float32)
+            db[:, :, 60:66, 60:72] = -2  # a ship
+            db[:, :, :, :10] = np.nan  # no data
+            with torch.no_grad():
+                expected = model(torch.from_numpy(db)).numpy()
+            got = session.run(["ships"], {"backscatter": db})[0]
+            worst = float(np.abs(got[:, :3] - expected[:, :3]).max())
+            longer = float(np.abs(got[:, 3] / expected[:, 3] - 1).max())
+            if worst > 1e-3 or longer > 1e-3:
+                raise RuntimeError(f"ONNX differs from PyTorch by {worst:.1e}, {longer:.1e}")
+            print(f"{shape}: ONNX matches PyTorch within {worst:.1e}, lengths {longer:.1e}")
+        part.replace(onnx_path)
+    finally:
+        part.unlink(missing_ok=True)
+    description = {
+        "schema_version": 1,
+        "kind": "radar-detector",
+        "task": "radar ships",
+        "label": "ship",
+        "threshold": round(float(checkpoint["threshold"]), 4),
+        "pixel_size_m": 10.0,
+        "tile_size": 1024,
+        "margin": 64,
+        "multiple": MULTIPLE,
+        "stride": STRIDE,
+        "input": {"name": "backscatter", "channels": ["VV", "VH"], "unit": "dB"},
+        "output": {"name": "ships", "channels": ["score", "offset x", "offset y", "length m"]},
+    }
+    onnx_path.with_suffix(".json").write_text(json.dumps(description, indent=2) + "\n")
+    print(f"wrote {onnx_path} and {onnx_path.with_suffix('.json').name}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -694,6 +757,9 @@ def main(argv: list[str] | None = None) -> None:
         help="scene folders of other days, to leave out "
         "fixed objects: only those before each scene's day are used",
     )
+    out = commands.add_parser("export", help="write the network for `groundtruth radar`")
+    out.add_argument("--model", type=Path, default=MODEL)
+    out.add_argument("--out", type=Path, default=MODEL.with_suffix(".onnx"))
     args = parser.parse_args(argv)
     if args.command == "fixed":
         found = fixed_places(args.scenes, workers=args.workers)
@@ -706,6 +772,8 @@ def main(argv: list[str] | None = None) -> None:
                 prepare(folder, fixed=fixed)
     elif args.command == "train":
         train(args)
+    elif args.command == "export":
+        export(args.model, args.out)
     else:
         evaluate(args)
 
