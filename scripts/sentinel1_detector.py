@@ -667,6 +667,7 @@ def evaluate(args) -> None:
 def export(checkpoint_path: Path, onnx_path: Path) -> None:
     """Write the network as ONNX, with the JSON description `groundtruth radar` reads, once
     ONNX Runtime gives what PyTorch does."""
+    import onnx
     import onnxruntime as ort
     import torch
 
@@ -691,6 +692,12 @@ def export(checkpoint_path: Path, onnx_path: Path) -> None:
             external_data=False,
             verbose=False,
         )
+        # The exporter notes where in the source each node came from, with this computer's paths.
+        graph = onnx.load(str(part))
+        for item in (*graph.graph.node, *graph.graph.value_info, graph.graph, graph):
+            item.ClearField("metadata_props")
+            item.ClearField("doc_string")
+        onnx.save(graph, str(part))
         session = ort.InferenceSession(str(part), providers=["CPUExecutionProvider"])
         rng = np.random.default_rng(0)
         for shape in ((128, 128), (256, 200)):  # sizes other than the one it was traced at
