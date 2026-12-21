@@ -33,6 +33,10 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   between a report and the image. Optical images show ships only by day and through clear
   sky, and at 10 m small ships cover a few pixels, so results will be reported by ship
   length. Training and test scenes come from different days, with cloudy scenes left out.
+  A first look at six windows (`scripts/sentinel2_ais.py`) shows that the reports fit the
+  images to about a pixel, and that even most boats under 15 m stand out from the sea. The
+  hard part is telling ships from other bright spots: brightness alone finds 83% of the
+  reporting ships with 212 unmatched detections per 1,000 km².
 
 Success criteria: the Sentinel-1 detector's recall and precision on xView3 published; the
 Sentinel-2 detector measured the same way as the Sentinel-1 one, on days never used in

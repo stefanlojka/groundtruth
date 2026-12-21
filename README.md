@@ -311,7 +311,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 169 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 176 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, georeferencing the example scenes from them, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 55 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -570,6 +570,40 @@ $S1 train --train data/sentinel1/train --val data/sentinel1/val   # 45 min on an
 $S1 evaluate data/sentinel1/test --calibrate data/sentinel1/train \
     --history data/sentinel1/*/*   # only days before each scene's are used
 $S1 export                         # models/radar/ships.onnx for `groundtruth radar`
+```
+
+## Ships in Sentinel-2 images
+
+There is no Sentinel-2 ship detector yet, only a first look at whether AIS reports can label
+one. `scripts/sentinel2_ais.py` reads a window of a Sentinel-2 image from the Planetary
+Computer, with its clouds and water, and places each reporting ship where it was when the
+satellite passed. On six windows of the Kattegat, Skagerrak and Great Belt, from 15 July and
+12 December 2026:
+
+- **The reports fit the images.** 33 larger ships under way lay a median 13 m from their
+  predicted place, about one pixel.
+- **Small boats show too.** 203 of 211 ships under 15 m have a spot within 100 m that is
+  brighter, in near infrared, than at 95% of empty places nearby.
+- **So does much else.** Marking every spot brighter than the sea around it, the simple
+  baseline a trained detector must beat, leaves many without a reporting ship:
+
+| Brighter than the sea by | Found | Unmatched per 1,000 km² |
+| ------------------------ | ----- | ----------------------- |
+| 10 standard deviations | 340 of 362 (94%) | 683 |
+| 20 | 300 of 362 (83%) | 212 |
+| 50 | 174 of 362 (48%) | 55 |
+
+What the unmatched spots are hasn't been checked: boats without AIS, waves, wakes, algae or
+cloud edges are all possible. With so many spots, some ships are paired with one by chance.
+Only two days were tried, and 32 of the 362 ships are from December.
+
+```sh
+S2="uv run --group sentinel1 python scripts/sentinel2_ais.py"
+$S2 scene 2026-07-15 --bbox 10.6 55.5 11.6 56.1 --name kattegat
+uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais data/ais/aisdk-2026-07-15.zip \
+    data/sentinel2/2026-07-15_kattegat
+$S2 look data/sentinel2/*       # how far each reporting ship stands out
+$S2 baseline data/sentinel2/*   # every bright spot on the clear open sea
 ```
 
 ## License

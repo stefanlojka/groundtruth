@@ -87,12 +87,37 @@ def _signed(href: str, collection: str) -> str:
     return f"/vsicurl/{href}?{token}"
 
 
+def water_mask(bbox: list[float], shape, transform, crs) -> tuple[np.ndarray, list[str]]:
+    """1 on the WorldCover land-cover map's water and 0 elsewhere, on the given grid, and the
+    IDs of the map tiles read."""
+    import rasterio
+    from rasterio.warp import Resampling, reproject
+
+    water = np.zeros(shape, np.uint8)
+    found = _get_json(f"{STAC}/search", {"collections": ["esa-worldcover"], "bbox": bbox})
+    # IDs end in the tile's name and sort by year: keep the newest map of each tile.
+    tiles = sorted(found["features"], key=lambda t: t["id"])
+    newest = {t["id"].rsplit("_", 1)[1]: t for t in tiles}
+    for tile in newest.values():
+        landcover = np.zeros(shape, np.uint8)
+        with rasterio.open(_signed(tile["assets"]["map"]["href"], "esa-worldcover")) as src:
+            reproject(
+                rasterio.band(src, 1),
+                landcover,
+                dst_transform=transform,
+                dst_crs=crs,
+                resampling=Resampling.nearest,
+            )
+        water |= landcover == WATER_CLASS
+    return water, sorted(t["id"] for t in newest.values())
+
+
 def fetch_scene(item_id: str, bbox: list[float], out_root: Path, name: str = "") -> Path:
     """Write the scene's VV and VH backscatter in dB and a water mask, for ``bbox``
     (degrees), into ``out_root``/<item_id>, or <item_id>_<name> for a named window; returns
     that folder."""
     import rasterio
-    from rasterio.warp import Resampling, reproject, transform_bounds
+    from rasterio.warp import transform_bounds
     from rasterio.windows import from_bounds
 
     item = _get_json(f"{STAC}/collections/sentinel-1-rtc/items/{item_id}")
@@ -117,22 +142,7 @@ def fetch_scene(item_id: str, bbox: list[float], out_root: Path, name: str = "")
         with rasterio.open(path, "w", dtype="float32", nodata=np.nan, **profile) as f:
             f.write(db.astype(np.float32), 1)
 
-    water = np.zeros(power.shape, np.uint8)
-    found = _get_json(f"{STAC}/search", {"collections": ["esa-worldcover"], "bbox": bbox})
-    # IDs end in the tile's name and sort by year: keep the newest map of each tile.
-    tiles = sorted(found["features"], key=lambda t: t["id"])
-    newest = {t["id"].rsplit("_", 1)[1]: t for t in tiles}
-    for tile in newest.values():
-        landcover = np.zeros(power.shape, np.uint8)
-        with rasterio.open(_signed(tile["assets"]["map"]["href"], "esa-worldcover")) as src:
-            reproject(
-                rasterio.band(src, 1),
-                landcover,
-                dst_transform=transform,
-                dst_crs=crs,
-                resampling=Resampling.nearest,
-            )
-        water |= landcover == WATER_CLASS
+    water, landcover = water_mask(bbox, power.shape, transform, crs)
     env.__exit__(None, None, None)
     with rasterio.open(out / "water.tif", "w", dtype="uint8", **profile) as f:
         f.write(water, 1)
@@ -152,7 +162,7 @@ def fetch_scene(item_id: str, bbox: list[float], out_root: Path, name: str = "")
         "footprint": rings[0],
         "vv_checksum": item["assets"]["vv"].get("file:checksum"),
         "vh_checksum": item["assets"]["vh"].get("file:checksum"),
-        "landcover": sorted(t["id"] for t in newest.values()),
+        "landcover": landcover,
     }
     (out / "scene.json").write_text(json.dumps(info, indent=1))
     print(f"{out.name}: {power.shape[1]} x {power.shape[0]} px, {water.mean():.0%} water")
