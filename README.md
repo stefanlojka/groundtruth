@@ -321,10 +321,10 @@ push and pull request.
   because most ships in the training data are in open water, and so are planes parked
   side by side at a gate (see [whole airport scenes](#whole-airport-scenes)).
 
-Next steps are in the [roadmap](docs/roadmap.md): first PlanetScope scenes of 30 airports
-for the plane detector to learn from and be tested on, then ships in Sentinel-1 radar
-images, running in the Copernicus Data Space Ecosystem, and verifiable reports for open
-source investigators.
+Next steps are in the [roadmap](docs/roadmap.md): ships in free Sentinel-1 radar and
+Sentinel-2 optical images, then running in the Copernicus Data Space Ecosystem, and
+verifiable reports for open source investigators. Better plane detection in PlanetScope
+scenes is on hold until there is imagery to train and test on.
 
 Hard-negative mining, retraining on false positives collected from full-scene scans, is
 not on the list: on the scenes held out of training, false positives are rare, and too few
@@ -370,9 +370,9 @@ uv run python scripts/planet_labels.py data/planes/scenes/scene_4.png data/ships
 uv run gt-train train-detector --planet-share 0.2
 ```
 
-PlanetScope scenes of the [roadmap's](docs/roadmap.md) airports go in the same way, clipped
-to 5 × 5 km around each airport and split by airport; a page on this computer then shows
-each scene with its labels to check and correct by hand:
+PlanetScope scenes of airports (see the [roadmap](docs/roadmap.md)) go in the same way,
+clipped to 5 × 5 km around each airport and split by airport; a page on this computer then
+shows each scene with its labels to check and correct by hand:
 
 ```sh
 uv run --group rareplanes python scripts/planet_import.py downloads/*_Visual*.tif
