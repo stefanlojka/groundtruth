@@ -69,7 +69,7 @@ def test_a_bright_pixel_stays_under_its_point_through_flips_and_turns():
             assert moved[0, int(point[0]), int(point[1])] == 1, (turns, flip)
 
 
-def _scene(folder):
+def _scene(folder, seed=3):
     """A 4 x 4 km scene at 56 N, descending, with four bright or faint spots."""
     from rasterio.transform import from_origin
     from rasterio.warp import transform as warp
@@ -77,7 +77,7 @@ def _scene(folder):
     size, crs = 400, "EPSG:32632"
     (x0,), (y0,) = warp("EPSG:4326", crs, [10.97], [56.02])
     transform = from_origin(x0, y0, 10, 10)
-    rng = np.random.default_rng(3)
+    rng = np.random.default_rng(seed)
     sea_db = lambda level: level + 10 * np.log10(rng.gamma(4.4, 1 / 4.4, (size, size)))  # noqa: E731
     vv, vh = sea_db(-20.0).astype(np.float32), sea_db(-27.0).astype(np.float32)
     vv[100, 100] = vh[100, 100] = 5.0  # a reporting ship: CFAR finds it
@@ -149,26 +149,60 @@ def test_a_spot_is_as_long_as_its_bright_pixels_reach():
     contrast[30, 10:40] = 12.0  # 30 px, 300 m, east-west
     contrast[45:53, 45:53] = np.eye(8) * 12  # 8 px along the diagonal: 113 m
     contrast[45:53, 45:53][np.eye(8) == 0] = -1.0
-    assert sentinel1_detector.spot_length(contrast, 30, 25) == pytest.approx(300.0)
-    assert sentinel1_detector.spot_length(contrast, 48, 48) == pytest.approx(
-        80 * math.sqrt(2), rel=0.01
-    )
-    assert sentinel1_detector.spot_length(contrast, 5, 5) == 10.0  # nothing bright there
+    middle, length = sentinel1_detector.spot(contrast, 30, 12)  # asked near one end
+    assert length == pytest.approx(300.0) and middle.tolist() == [30.5, 25.0]
+    middle, length = sentinel1_detector.spot(contrast, 48, 48)
+    assert length == pytest.approx(80 * math.sqrt(2), rel=0.01)
+    assert middle.tolist() == [49.0, 49.0]
+    middle, length = sentinel1_detector.spot(contrast, 5, 5)  # nothing bright there
+    assert length == 10.0 and middle.tolist() == [5.5, 5.5]
+
+
+def test_a_large_ship_is_labeled_at_its_middle_not_its_brightest_end(tmp_path):
+    _scene(tmp_path)
+    with rasterio.open(tmp_path / "VV_dB.tif", "r+") as f:
+        band = f.read(1)
+        band[100, 100:115] = -5.0  # 150 m long, and brightest at its west end
+        band[100, 100] = 5.0
+        f.write(band, 1)
+    labels = sentinel1_detector.prepare(tmp_path, coast_m=0.0)
+    ship = next(s for s in labels["ships"] if s[2] == 150)
+    assert ship[:2] == pytest.approx([100.5, 107.5], abs=0.5)
+
+
+def test_a_ship_marked_twice_is_counted_as_a_second_detection():
+    result = {
+        "centres": np.array([[100.0, 100.0], [100.0, 115.0], [300.0, 300.0]]),
+        "scores": np.array([0.9, 0.8, 0.7]),
+        "lengths": np.array([200.0, 200.0, 50.0]),
+        "ais": np.array([[100.0, 102.0, 220.0]]),
+        "fixed": np.array([[300.0, 305.0]]),
+        "open_sea_km2": 100.0,
+    }
+    m = sentinel1_detector.at_threshold([result], 0.5)
+    assert (m["found"], m["unmatched"]) == (1, 2)
+    assert (m["second"], m["unmatched_moving"]) == (1, 1)
+    assert sentinel1_detector.at_threshold([result], 0.85)["second"] == 0
 
 
 def test_what_radar_sees_in_one_place_day_after_day_is_no_ship(tmp_path):
     folders = []
-    for day in ("2026-12-11", "2026-12-12", "2026-12-13"):
+    for seed, day in enumerate(("2026-12-11", "2026-12-12", "2026-12-13")):
         folder = tmp_path / day
         folder.mkdir()
-        _scene(folder)
+        _scene(folder, seed)  # the sea differs from day to day
         info = json.loads((folder / "scene.json").read_text())
         (folder / "scene.json").write_text(json.dumps(info | {"start": f"{day}T05:32:00Z"}))
         folders.append(folder)
+    # A spot seen on the first day only is no fixed object.
+    with rasterio.open(folders[0] / "VV_dB.tif", "r+") as f:
+        band = f.read(1)
+        band[200, 100] = 5.0
+        f.write(band, 1)
     # The bright spots are there every day; only one has no reporting ship.
     places = sentinel1_detector.fixed_places(folders, coast_m=0.0)
     assert len(places) == 6  # two places, three days
-    assert len(sentinel1_detector.fixed_places(folders, min_days=4, coast_m=0.0)) == 0
+    assert len(sentinel1_detector.fixed_places(folders[2:], coast_m=0.0)) == 0  # no other day
     # The ships report on the 13th.
     labels = sentinel1_detector.prepare(folders[2], coast_m=0.0, fixed=places)
     # The spot without AIS is now sea, not ignored; the unseen reporting ship stays ignored.

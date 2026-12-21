@@ -2,11 +2,11 @@
 
 No one labels the scenes: scripts/sentinel1_ais.py places each ship reporting by AIS where
 the radar should show it, and that is the label. A ship the CFAR baseline found there is
-centered on its echo; one it missed is centered on the brightest spot within 150 m, if that
-spot stands out from the sea at all, and otherwise left out. A CFAR detection with no
-reporting ship nearby is no ship if CFAR sees something in the same place on three or
-more days, like the turbines of a wind farm; otherwise it may be a ship without AIS, so
-the network is neither rewarded nor penalized there. Everything else on the open sea is sea.
+centered on the middle of its echo; one it missed is centered on that of the brightest spot
+within 150 m, if it stands out from the sea at all, and otherwise left out. A CFAR detection with no
+reporting ship nearby is no ship if the same spot is bright on a third of the other days,
+like the turbines of a wind farm; otherwise it may be a ship without AIS, so the network is
+neither rewarded nor penalized there. Everything else on the open sea is sea.
 
     S1="uv run --group sentinel1 python scripts/sentinel1_detector.py"
     $S1 fixed data/sentinel1/train/* data/sentinel1/val/* --out data/sentinel1/fixed.json
@@ -15,11 +15,11 @@ the network is neither rewarded nor penalized there. Everything else on the open
     $S1 evaluate data/sentinel1/test --calibrate data/sentinel1/train
 
 Scenes are folders made by sentinel1_ais.py's `scene` and `ais` commands; fixed places
-come from the training days only. `evaluate` measures the network and the CFAR baseline
-the same way as sentinel1_ais.py's `compare`: ships reporting by AIS found within 200 m,
-and detections with no reporting ship nearby per 1,000 km2 of open sea, also leaving out
-those at fixed places, for a range of thresholds. It also compares each found ship's
-estimated length with the length it reports.
+come from the training and validation days only. `evaluate` measures the network and the
+CFAR baseline the same way as sentinel1_ais.py's `compare`: ships reporting by AIS found
+within 200 m, and detections with no reporting ship nearby per 1,000 km2 of open sea,
+also leaving out those at fixed places, for a range of thresholds. It also compares each
+found ship's estimated length with the length it reports.
 """
 
 from __future__ import annotations
@@ -31,6 +31,8 @@ import json
 import math
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -41,8 +43,10 @@ sys.path.insert(0, str(ROOT / "python"))
 from sentinel1_ais import COAST_M, TOLERANCE_M, compare, open_sea  # noqa: E402
 from xview3 import _pairs, contrast_map, read_band, scan_scene  # noqa: E402
 
-FIXED_DAYS = 3  # a place where CFAR sees something on this many days holds a fixed object
-FIXED_M = 100.0
+FIXED_M = 100.0  # a detection this close to a fixed object is that object
+FIXED_DB = 6  # a spot this far above the sea, in VV and VH on average, is bright
+FIXED_SHARE = 1 / 3  # a spot bright on this share of the other days holds a fixed object
+SPOT_REACH = 3  # pixels: how exactly a fixed object's spot lies in the same place each day
 REFINE_PX = 15  # a missed ship's echo is looked for this far from its predicted place
 REFINE_DB = 6.0  # and must stand this far above the sea
 CROP = 256
@@ -52,33 +56,69 @@ MODEL = ROOT / "models" / "radar" / "ships.pt"
 # --- labels ----------------------------------------------------------------------------
 
 
-def fixed_places(
-    folders: list[Path], min_days: int = FIXED_DAYS, radius_m: float = FIXED_M, coast_m=COAST_M
-) -> np.ndarray:
-    """Places ``(N, 2)`` lon, lat where CFAR sees something within ``radius_m`` on at least
-    ``min_days`` different days: wind turbines, platforms and the like, which have no AIS
-    but are no ships either. Ships rarely stay in one place for days."""
+def _bright_spots(folder: Path, coast_m: float) -> tuple[np.ndarray, str, np.ndarray, int]:
+    """For ``fixed_places``: CFAR's detections (lon, lat), the scene's day, and two masks,
+    where it has data and where it is bright, as packed bits with the width of a row."""
     import rasterio
     from rasterio.warp import transform as warp
-    from scipy.spatial import cKDTree
 
-    points, days = [], []
-    for folder in folders:
-        centres, _, _ = scan_scene(
-            folder, water_file="water.tif", is_water=lambda w: open_sea(w > 0, coast_m)
-        )
+    water = read_band(folder / "water.tif") > 0
+    both = contrast_map(read_band(folder / "VV_dB.tif"), water)
+    both += contrast_map(read_band(folder / "VH_dB.tif"), water)
+    masks = np.stack([np.isfinite(both), both / 2 >= FIXED_DB])
+    centres, _, _ = scan_scene(
+        folder,
+        water_file="water.tif",
+        is_water=lambda w: open_sea(w > 0, coast_m),
+        contrast_db=float(CFAR_DB[0]),
+    )
+    with rasterio.open(folder / "VV_dB.tif") as src:
+        xs, ys = rasterio.transform.xy(src.transform, centres[:, 0], centres[:, 1])
+        lon, lat = warp(src.crs, "EPSG:4326", xs, ys)
+    day = json.loads((folder / "scene.json").read_text())["start"][:10]
+    lonlat = np.stack([np.asarray(lon), np.asarray(lat)], 1).reshape(-1, 2)
+    return lonlat, day, np.packbits(masks, axis=2), masks.shape[2]
+
+
+def fixed_places(folders: list[Path], coast_m: float = COAST_M, workers: int = 1) -> np.ndarray:
+    """Places ``(N, 2)`` lon, lat of fixed objects: wind turbines, buoys, platforms and the
+    like, which have no AIS but are no ships either.
+
+    A place is a spot CFAR sees at 7 dB on one day that is bright, in VV and VH on average,
+    on at least a third of the other days that show it, and on one at least. Random open
+    sea is that bright on about 1 day in 200, and ships rarely stay in one place."""
+    import rasterio
+    from rasterio.warp import transform as warp
+
+    measure = partial(_bright_spots, coast_m=coast_m)
+    if workers > 1:
+        with ProcessPoolExecutor(workers) as pool:
+            scenes = list(pool.map(measure, folders))
+    else:
+        scenes = [measure(folder) for folder in folders]
+    points = np.concatenate([lonlat for lonlat, *_ in scenes] or [np.zeros((0, 2))])
+    if not len(points):
+        return points
+    days = np.concatenate([[day] * len(lonlat) for lonlat, day, *_ in scenes])
+    # Per spot, the other days that show it and those on which it is bright.
+    looked: list[set] = [set() for _ in points]
+    seen: list[set] = [set() for _ in points]
+    for folder, (_, day, packed, width) in zip(folders, scenes, strict=True):
+        known, spots = np.unpackbits(packed, axis=2, count=width).astype(bool)
         with rasterio.open(folder / "VV_dB.tif") as src:
-            xs, ys = rasterio.transform.xy(src.transform, centres[:, 0], centres[:, 1])
-            lon, lat = warp(src.crs, "EPSG:4326", xs, ys)
-        points += list(zip(lon, lat, strict=True))
-        day = json.loads((folder / "scene.json").read_text())["start"][:10]
-        days += [day] * len(centres)
-    if not points:
-        return np.zeros((0, 2))
-    points, days = np.array(points), np.array(days)
-    tree = cKDTree(_meters(points))
-    seen_on = [len(set(days[near])) for near in tree.query_ball_point(_meters(points), radius_m)]
-    return points[np.array(seen_on) >= min_days]
+            xs, ys = warp("EPSG:4326", src.crs, points[:, 0], points[:, 1])
+            rows, cols = rasterio.transform.rowcol(src.transform, xs, ys)
+        n = SPOT_REACH
+        for i, (r, c) in enumerate(zip(rows, cols, strict=True)):
+            if days[i] == day or not (n <= r < spots.shape[0] - n and n <= c < spots.shape[1] - n):
+                continue
+            if not known[r, c]:
+                continue
+            looked[i].add(day)
+            if spots[r - n : r + n + 1, c - n : c + n + 1].any():
+                seen[i].add(day)
+    share = np.array([len(s) / len(k) if k else 0.0 for s, k in zip(seen, looked, strict=True)])
+    return points[share >= FIXED_SHARE]
 
 
 def _meters(lonlat: np.ndarray) -> np.ndarray:
@@ -137,8 +177,10 @@ def prepare(folder: Path, coast_m: float = COAST_M, fixed: np.ndarray | None = N
         ais.append([s["row"], s["col"], length])
         if s["found"]:
             d = detections[s["mmsi"]]
-            # CFAR gives a pixel's index; labels are in continuous pixel coordinates.
-            ships.append([d["row"] + 0.5, d["col"] + 0.5, length, "cfar"])
+            # The middle of the echo, not its brightest pixel: that is often one end of a
+            # large ship, which would teach the network to mark either end.
+            middle, _ = echo(vv, sea, int(d["row"]), int(d["col"]))
+            ships.append([*middle.tolist(), length, "cfar"])
             continue
         if contrast is None:
             contrast = contrast_map(vv, sea)
@@ -149,7 +191,8 @@ def prepare(folder: Path, coast_m: float = COAST_M, fixed: np.ndarray | None = N
         window = np.where((rows - r) ** 2 + (cols - c) ** 2 <= REFINE_PX**2, window, -np.inf)
         best = np.unravel_index(np.argmax(window), window.shape)
         if window[best] >= REFINE_DB:
-            ships.append([r0 + best[0] + 0.5, c0 + best[1] + 0.5, length, "refined"])
+            middle, _ = echo(vv, sea, int(r0 + best[0]), int(c0 + best[1]))
+            ships.append([*middle.tolist(), length, "refined"])
         else:
             ignore.append([s["row"], s["col"]])
     fixed_px = to_pixels(folder, np.zeros((0, 2)) if fixed is None else fixed)
@@ -331,7 +374,7 @@ def detect(model, scenes: Scenes, device, floor: float = 0.05) -> list[dict]:
 
 def at_threshold(results: list[dict], threshold: float) -> dict:
     """Ships found within 200 m and detections without one, over all scenes."""
-    found = unmatched = moving = 0
+    found = unmatched = moving = second = 0
     lengths, estimates, by_length, matched = [], [], {}, {}
     for i, r in enumerate(results):
         keep = r["scores"] >= threshold
@@ -343,6 +386,7 @@ def at_threshold(results: list[dict], threshold: float) -> dict:
         lone = np.ones(len(centres), bool)
         lone[pairs[:, 0]] = False
         moving += int((~_near(centres[lone], r["fixed"], FIXED_M / 10)).sum())
+        second += int(_near(centres[lone], ais[:, :2], TOLERANCE_M / 10).sum())
         hit = np.zeros(len(ais), bool)
         hit[pairs[:, 1]] = True
         for name, pick in LENGTH_CLASSES:
@@ -366,6 +410,8 @@ def at_threshold(results: list[dict], threshold: float) -> dict:
         # Of those, the ones away from fixed places (see fixed_places).
         "unmatched_moving": moving,
         "unmatched_moving_per_1000_km2": 1000 * moving / sea,
+        # And those within 200 m of a reporting ship, mostly one ship marked twice.
+        "second": second,
         "lengths": np.array(lengths),
         "estimates": np.array(estimates),
         "matched": matched,
@@ -419,27 +465,40 @@ SPOT_DB = 6.0  # a ship's echo: pixels this far above the sea around it
 SPOT_PX = 40  # looked for this far from a detection: a 400 m ship's half length is 20 px
 
 
-def spot_length(contrast: np.ndarray, row: int, col: int, floor_db: float = SPOT_DB) -> float:
-    """The length in meters of the bright spot at ``row``, ``col`` of a contrast map (see
-    xview3.contrast_map): the spot is the pixels at least ``floor_db`` above the sea joined
-    to that pixel, and its length is that of a line of pixels with the same spread along
-    its main axis: n pixels in a row have a variance of (n^2 - 1) / 12."""
+def spot(
+    contrast: np.ndarray, row: int, col: int, floor_db: float = SPOT_DB
+) -> tuple[np.ndarray, float]:
+    """The middle (row, column) and the length in meters of the bright spot at ``row``,
+    ``col`` of a contrast map (see xview3.contrast_map): the spot is the pixels at least
+    ``floor_db`` above the sea joined to that pixel, its middle is their mean, and its
+    length is that of a line of pixels with the same spread along its main axis: n pixels in
+    a row have a variance of (n^2 - 1) / 12."""
     from scipy import ndimage
 
     spots, _ = ndimage.label(contrast >= floor_db, np.ones((3, 3)))
     if spots[row, col] == 0:
-        return 10.0
-    rows, cols = np.nonzero(spots == spots[row, col])
-    if len(rows) < 2:
-        return 10.0
-    spread = np.linalg.eigvalsh(np.cov(np.stack([rows, cols]).astype(float), bias=True))[-1]
-    return 10.0 * math.sqrt(12 * max(spread, 0.0) + 1)
+        return np.array([row + 0.5, col + 0.5]), 10.0
+    pixels = np.argwhere(spots == spots[row, col]).astype(float)
+    middle = pixels.mean(0) + 0.5
+    if len(pixels) < 2:
+        return middle, 10.0
+    spread = np.linalg.eigvalsh(np.cov(pixels.T, bias=True))[-1]
+    return middle, 10.0 * math.sqrt(12 * max(spread, 0.0) + 1)
+
+
+def echo(vv: np.ndarray, sea: np.ndarray, row: int, col: int) -> tuple[np.ndarray, float]:
+    """The middle and length of the ``spot`` at ``row``, ``col`` of a scene."""
+    r0, c0 = max(row - SPOT_PX - 30, 0), max(col - SPOT_PX - 30, 0)
+    window = (slice(r0, row + SPOT_PX + 31), slice(c0, col + SPOT_PX + 31))
+    contrast = contrast_map(vv[window], np.asarray(sea[window]) > 0)
+    middle, length = spot(contrast, row - r0, col - c0)
+    return middle + np.array([r0, c0]), length
 
 
 def cfar_detect(folders: list[Path], scenes: Scenes, coast_m: float = COAST_M) -> list[dict]:
     """CFAR's detections at 7 dB with their contrast as the score, so that thresholds on it
     stand for CFAR run at higher contrasts (nearly: a higher contrast can split a spot), and
-    each spot's length (``spot_length``), uncalibrated."""
+    each spot's length (``echo``), uncalibrated."""
     results = []
     for folder, scene in zip(folders, scenes.items, strict=True):
         centres, scores, _ = scan_scene(
@@ -455,10 +514,7 @@ def cfar_detect(folders: list[Path], scenes: Scenes, coast_m: float = COAST_M) -
         vv = read_band(folder / "VV_dB.tif")
         lengths = []
         for r, c in centres.astype(int):
-            r0, c0 = max(r - SPOT_PX - 30, 0), max(c - SPOT_PX - 30, 0)
-            window = (slice(r0, r + SPOT_PX + 31), slice(c0, c + SPOT_PX + 31))
-            contrast = contrast_map(vv[window], np.asarray(sea[window]) > 0)
-            lengths.append(spot_length(contrast, r - r0, c - c0))
+            lengths.append(echo(vv, sea, r, c)[1])
         results.append(
             {
                 "name": scene["name"],
@@ -497,6 +553,7 @@ def evaluate(args) -> None:
     c = at_threshold(cfar, 10.0)
     print(f"  at 10 dB: found {c['found']} of {c['ships']}, by length {c['by_length']}")
     print(f"  {c['unmatched']} unmatched, {c['unmatched_per_1000_km2']:.1f} per 1,000 km2")
+    print(f"  {c['second']} of them within 200 m of a reporting ship")
     print(f"  spot length, uncalibrated: {length_error(c['lengths'], c['estimates'])}")
     if args.calibrate:
         train = sorted(p for p in args.calibrate.iterdir() if (p / "labels.json").exists())
@@ -516,6 +573,7 @@ def evaluate(args) -> None:
     print(f"at its threshold {threshold:.2f}, chosen on the validation scenes:")
     print(f"  found {m['found']} of {m['ships']}, by length {m['by_length']}")
     print(f"  {m['unmatched']} unmatched, {m['unmatched_per_1000_km2']:.1f} per 1,000 km2")
+    print(f"  {m['second']} of them within 200 m of a reporting ship")
     print(f"  length: {length_error(m['lengths'], m['estimates'])}")
     both = sorted(set(m["matched"]) & set(c["matched"]))
     true = np.array([m["matched"][k][0] for k in both])
@@ -530,10 +588,10 @@ def main(argv: list[str] | None = None) -> None:
     prep = commands.add_parser("prepare", help="labels and inputs of scene folders")
     prep.add_argument("scenes", type=Path, nargs="+")
     prep.add_argument("--fixed", type=Path, help="fixed places, from the fixed command")
-    places = commands.add_parser("fixed", help="find fixed objects: CFAR sees them every day")
+    places = commands.add_parser("fixed", help="find fixed objects: bright on other days too")
     places.add_argument("scenes", type=Path, nargs="+")
     places.add_argument("--out", type=Path, required=True, help="JSON file to write")
-    places.add_argument("--min-days", type=int, default=FIXED_DAYS)
+    places.add_argument("--workers", type=int, default=3, help="scenes measured at once")
     run = commands.add_parser("train", help="train the network")
     run.add_argument("--train", type=Path, required=True, help="folder of prepared scenes")
     run.add_argument("--val", type=Path, help="folder of prepared scenes to set the threshold")
@@ -558,9 +616,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
     if args.command == "fixed":
-        found = fixed_places(args.scenes, args.min_days)
-        args.out.write_text(json.dumps({"min_days": args.min_days, "lonlat": found.tolist()}))
-        print(f"{len(found)} detections at places seen on {args.min_days} or more days")
+        found = fixed_places(args.scenes, workers=args.workers)
+        args.out.write_text(json.dumps({"lonlat": found.tolist()}))
+        print(f"{len(found)} detections at spots bright on other days too")
     elif args.command == "prepare":
         fixed = np.array(json.loads(args.fixed.read_text())["lonlat"]) if args.fixed else None
         for folder in args.scenes:
