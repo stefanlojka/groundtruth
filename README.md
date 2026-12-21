@@ -461,8 +461,37 @@ reporting ship, now 24. Where few unmatched detections are allowed, the new vers
 more ships: 223 to 233 over the three runs against 208, at 100 of them. At 300, it finds 4
 to 7 fewer. The network hasn't learned to leave out fixed objects: it has 91 unmatched
 detections at them on the ten windows, against CFAR's 97 and the earlier version's 72,
-probably because a buoy or a turbine looks much like a ship in a single image. Comparing
-days can tell them apart.
+probably because a buoy or a turbine looks much like a ship in a single image.
+
+Earlier images of the same place can help. With `--history`, `evaluate` also leaves out
+detections whose spot was bright on at least a third of the earlier days on file, if at
+least two earlier days show it:
+
+| | Found | Unmatched per 1,000 km² |
+| ---------------------- | ----------------------- | ----------- |
+| **ten windows** | | |
+| CFAR, 10 dB | 233 → 225 of 267 | 9.7 → 6.3 |
+| network | 247 → 244 of 267 | 10.7 → 6.9 |
+| **six new windows** | | |
+| CFAR, 10 dB | 87 → 86 of 92 | 13.3 → 10.0 |
+| network | 87 → 87 of 92 | 9.7 → 7.6 |
+
+A higher threshold also leaves out detections, so the fair question is how many ships are
+found at the same number of unmatched ones. Over the three training runs:
+
+| | Unmatched allowed | Found, higher threshold | Found, earlier images |
+| --------------- | --- | ---------- | ---------- |
+| ten windows | 100 | 222 to 233 | 232 to 239 |
+| | 200 | 238 to 241 | 241 to 244 |
+| | 300 | 243 to 246 | 247 to 249 |
+| six new windows | 50 | 82 to 86 | 85 to 86 |
+| | 100 | 87 to 88 | 88 |
+
+So the gain is small, and largest when few unmatched detections are allowed. It is not
+confirmed on independent scenes either: the rule for a fixed object was checked against the
+ten windows, and the minimum of two days was added after one earlier day had cost three
+ships in the six. A ship that stays anchored in one spot for days would be left out too,
+whether it reports or not.
 
 What are unmatched detections? The earlier version's 309 on the ten windows were judged one
 by one from 1 km image crops, and from how bright the same spot is on the other test days:
@@ -487,7 +516,8 @@ S1="uv run --group sentinel1 python scripts/sentinel1_detector.py"
 $S1 fixed data/sentinel1/train/* data/sentinel1/val/* --out data/sentinel1/fixed.json
 $S1 prepare data/sentinel1/*/* --fixed data/sentinel1/fixed.json
 $S1 train --train data/sentinel1/train --val data/sentinel1/val   # 45 min on an M1 Pro
-$S1 evaluate data/sentinel1/test --calibrate data/sentinel1/train
+$S1 evaluate data/sentinel1/test --calibrate data/sentinel1/train \
+    --history data/sentinel1/*/*   # only days before each scene's are used
 ```
 
 ## License

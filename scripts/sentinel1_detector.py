@@ -19,7 +19,8 @@ come from the training and validation days only. `evaluate` measures the network
 CFAR baseline the same way as sentinel1_ais.py's `compare`: ships reporting by AIS found
 within 200 m, and detections with no reporting ship nearby per 1,000 km2 of open sea,
 also leaving out those at fixed places, for a range of thresholds. It also compares each
-found ship's estimated length with the length it reports.
+found ship's estimated length with the length it reports. With `--history`, it also
+leaves out detections at spots that were bright on earlier days.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from xview3 import _pairs, contrast_map, read_band, scan_scene  # noqa: E402
 FIXED_M = 100.0  # a detection this close to a fixed object is that object
 FIXED_DB = 6  # a spot this far above the sea, in VV and VH on average, is bright
 FIXED_SHARE = 1 / 3  # a spot bright on this share of the other days holds a fixed object
+HISTORY_DAYS = 2  # leave_out_fixed judges a spot only if this many earlier days show it
 SPOT_REACH = 3  # pixels: how exactly a fixed object's spot lies in the same place each day
 REFINE_PX = 15  # a missed ship's echo is looked for this far from its predicted place
 REFINE_DB = 6.0  # and must stand this far above the sea
@@ -529,6 +531,69 @@ def cfar_detect(folders: list[Path], scenes: Scenes, coast_m: float = COAST_M) -
     return results
 
 
+def bright_before(folder: Path, centres: np.ndarray, history: list[Path]) -> np.ndarray:
+    """For places ``(M, 2)`` row, column of a scene: on how many earlier days in ``history``
+    the same spot is bright, and how many earlier days show it, ``(M, 2)``.
+
+    Bright is as in ``fixed_places``. Only a patch around each place is read, so a few
+    hundred detections take seconds per earlier scene."""
+    import rasterio
+    from rasterio.warp import transform as warp
+    from rasterio.windows import Window
+
+    days = lambda f: json.loads((f / "scene.json").read_text())["start"][:10]  # noqa: E731
+    seen: list[set] = [set() for _ in centres]
+    looked: list[set] = [set() for _ in centres]
+    if not len(centres):
+        return np.zeros((0, 2), int)
+    with rasterio.open(folder / "VV_dB.tif") as src:
+        crs = src.crs
+        xs, ys = rasterio.transform.xy(src.transform, *centres.T, offset="ul")
+    n, half = SPOT_REACH, SPOT_REACH + 25  # 25: half of contrast_map's background square
+    for other in history:
+        day = days(other)
+        if day >= days(folder):
+            continue
+        with (
+            rasterio.open(other / "VV_dB.tif") as vv,
+            rasterio.open(other / "VH_dB.tif") as vh,
+            rasterio.open(other / "water.tif") as water,
+        ):
+            rows, cols = rasterio.transform.rowcol(vv.transform, *warp(crs, vv.crs, xs, ys))
+            for i, (r, c) in enumerate(zip(rows, cols, strict=True)):
+                if not (half <= r < vv.height - half and half <= c < vv.width - half):
+                    continue
+                window = Window(c - half, r - half, 2 * half + 1, 2 * half + 1)
+                sea = water.read(1, window=window) > 0
+                both = np.zeros(sea.shape)
+                for band in (vv, vh):
+                    db = band.read(1, window=window).astype(np.float32)
+                    db[db == band.nodata] = np.nan
+                    both += contrast_map(db, sea) / 2
+                if not np.isfinite(both[half, half]):
+                    continue
+                looked[i].add(day)
+                if (both[half - n : half + n + 1, half - n : half + n + 1] >= FIXED_DB).any():
+                    seen[i].add(day)
+    return np.array([[len(s), len(k)] for s, k in zip(seen, looked, strict=True)])
+
+
+def leave_out_fixed(
+    results: list[dict], folders: list[Path], history: list[Path], threshold: float
+) -> list[dict]:
+    """Detections at ``threshold`` less those at spots that were bright on at least a third
+    of the earlier days: fixed objects. With fewer than ``HISTORY_DAYS`` earlier days, a
+    ship that happened to lie there looks the same, so the detection stays."""
+    out = []
+    for r, folder in zip(results, folders, strict=True):
+        keep = r["scores"] >= threshold
+        r = r | {k: r[k][keep] for k in ("centres", "lengths", "scores")}
+        seen, looked = bright_before(folder, r["centres"], history).T
+        moving = (looked < HISTORY_DAYS) | (seen < np.maximum(looked * FIXED_SHARE, 1))
+        out.append(r | {k: r[k][moving] for k in ("centres", "lengths", "scores")})
+    return out
+
+
 def calibrate(lengths: np.ndarray, measured: np.ndarray) -> tuple[float, float]:
     """A, b of the fit log(length) = a + b log(measured), by least squares."""
     b, a = np.polyfit(np.log(measured), np.log(lengths), 1)
@@ -575,6 +640,14 @@ def evaluate(args) -> None:
     print(f"  {m['unmatched']} unmatched, {m['unmatched_per_1000_km2']:.1f} per 1,000 km2")
     print(f"  {m['second']} of them within 200 m of a reporting ship")
     print(f"  length: {length_error(m['lengths'], m['estimates'])}")
+    if args.history:
+        print("less those at spots that were bright on a third of the earlier days:")
+        for name, found, level in (("network", results, threshold), ("CFAR", cfar, 10.0)):
+            f = at_threshold(leave_out_fixed(found, folders, args.history, level), level)
+            print(
+                f"  {name}: found {f['found']} of {f['ships']}, by length {f['by_length']}, "
+                f"{f['unmatched']} unmatched, {f['unmatched_per_1000_km2']:.1f} per 1,000 km2"
+            )
     both = sorted(set(m["matched"]) & set(c["matched"]))
     true = np.array([m["matched"][k][0] for k in both])
     print(f"  on the {len(both)} ships of known length that both found:")
@@ -613,6 +686,13 @@ def main(argv: list[str] | None = None) -> None:
     test.add_argument("--device", default="auto")
     test.add_argument(
         "--calibrate", type=Path, help="folder of prepared scenes to calibrate CFAR's lengths on"
+    )
+    test.add_argument(
+        "--history",
+        type=Path,
+        nargs="+",
+        help="scene folders of other days, to leave out "
+        "fixed objects: only those before each scene's day are used",
     )
     args = parser.parse_args(argv)
     if args.command == "fixed":

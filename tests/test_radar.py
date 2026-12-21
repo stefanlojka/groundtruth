@@ -170,6 +170,29 @@ def test_a_large_ship_is_labeled_at_its_middle_not_its_brightest_end(tmp_path):
     assert ship[:2] == pytest.approx([100.5, 107.5], abs=0.5)
 
 
+def test_only_earlier_days_tell_a_fixed_object(tmp_path):
+    folders = []
+    for seed, day in enumerate(("2026-12-11", "2026-12-12", "2026-12-13")):
+        folder = tmp_path / day
+        folder.mkdir()
+        _scene(folder, seed)
+        info = json.loads((folder / "scene.json").read_text())
+        (folder / "scene.json").write_text(json.dumps(info | {"start": f"{day}T05:32:00Z"}))
+        folders.append(folder)
+    centres = np.array([[100.5, 100.5], [200.5, 300.5], [10.0, 10.0]])
+    count = lambda i: sentinel1_detector.bright_before(folders[i], centres, folders)  # noqa: E731
+    # The bright ship's spot, open sea, and a place too near the edge to judge.
+    assert count(2).tolist() == [[2, 2], [0, 2], [0, 0]]
+    assert count(1).tolist() == [[1, 1], [0, 1], [0, 0]]
+    assert count(0).tolist() == [[0, 0]] * 3  # later days are never used
+    result = {"centres": centres, "lengths": np.ones(3), "scores": np.array([0.9, 0.8, 0.1])}
+    (left,) = sentinel1_detector.leave_out_fixed([result], [folders[2]], folders, 0.5)
+    assert left["centres"].tolist() == [[200.5, 300.5]]
+    # One earlier day is too few to judge by.
+    (left,) = sentinel1_detector.leave_out_fixed([result], [folders[1]], folders, 0.5)
+    assert left["centres"].tolist() == [[100.5, 100.5], [200.5, 300.5]]
+
+
 def test_a_ship_marked_twice_is_counted_as_a_second_detection():
     result = {
         "centres": np.array([[100.0, 100.0], [100.0, 115.0], [300.0, 300.0]]),
