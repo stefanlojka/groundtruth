@@ -16,6 +16,7 @@ from sentinel1_ais import (  # noqa: E402
     AIS_COLUMNS,
     antenna_to_centre,
     azimuth_shift,
+    close_pairs,
     compare,
     extract_ais,
     incidence,
@@ -25,6 +26,20 @@ from sentinel1_ais import (  # noqa: E402
     ships_at_pass,
     summary,
 )
+
+
+def test_a_ship_keeps_the_detection_beside_it():
+    # The second ship has no detection. Least total distance would give it the first
+    # ship's, and the first ship the far one: no pair within 200 m.
+    ships = np.array([[200.5, 200.5], [300.5, 120.5]])
+    detections = np.array([[60.5, 320.5], [200.5, 201.5]])
+    assert close_pairs(detections, ships, 200.0).tolist() == [[1, 0]]
+    assert close_pairs(detections[:1], ships, 200.0).shape == (0, 2)
+    # As many as possible: the nearer detection goes to the ship that has no other.
+    crowded = np.array([[200.5, 205.5], [200.5, 190.5]])
+    ships = np.array([[200.5, 200.5], [200.5, 215.5]])
+    assert sorted(close_pairs(crowded, ships, 120.0).tolist()) == [[0, 1], [1, 0]]
+
 
 START = "2026-12-13T05:32:00Z"
 INFO = {

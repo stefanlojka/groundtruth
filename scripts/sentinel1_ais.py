@@ -47,7 +47,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from xview3 import _pairs, scan_scene  # noqa: E402
+from xview3 import scan_scene  # noqa: E402
 
 STAC = "https://planetarycomputer.microsoft.com/api/stac/v1"
 TOKENS = "https://planetarycomputer.microsoft.com/api/sas/v1/token"
@@ -367,6 +367,24 @@ def azimuth_shift(info: dict, lat: float, lon: float, sog: float, cog: float):
     return float(ahead * np.cos(h)), float(ahead * np.sin(h))
 
 
+def close_pairs(detections: np.ndarray, ships: np.ndarray, tolerance_m: float) -> np.ndarray:
+    """Pairs ``(K, 2)`` of detection and ship indices closer than the tolerance: as many as
+    possible, and of those the closest.
+
+    xView3's scoring (``xview3.score``) instead makes the total distance of all pairs least
+    and then drops the far ones. That can give a ship a far detection although its own is
+    beside it, so it is kept for xView3 only."""
+    from scipy.optimize import linear_sum_assignment
+
+    if not len(detections) or not len(ships):
+        return np.zeros((0, 2), int)
+    distance = np.hypot(*(detections[:, None] - ships[None]).transpose(2, 0, 1)) * 10.0
+    far = 1e6  # more than all close pairs together, so that one more close pair always wins
+    rows, cols = linear_sum_assignment(np.where(distance < tolerance_m, distance, far))
+    close = distance[rows, cols] < tolerance_m
+    return np.stack([rows[close], cols[close]], 1)
+
+
 def open_sea(water: np.ndarray, coast_m: float) -> np.ndarray:
     """Water at least ``coast_m`` from land; land beyond the array's edge is not known."""
     from scipy import ndimage
@@ -422,7 +440,7 @@ def compare(
             seen.append(ship)
 
     ship_rc = np.array([[s["row"], s["col"]] for s in seen]).reshape(-1, 2)
-    pairs = _pairs(centres, ship_rc, tolerance_m)
+    pairs = close_pairs(centres, ship_rc, tolerance_m)
     found_ship = set(pairs[:, 1].tolist())
     found_detection = dict(zip(pairs[:, 0].tolist(), pairs[:, 1].tolist(), strict=True))
     for k, ship in enumerate(seen):

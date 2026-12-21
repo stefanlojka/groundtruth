@@ -42,8 +42,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "python"))
-from sentinel1_ais import COAST_M, TOLERANCE_M, compare, open_sea  # noqa: E402
-from xview3 import _pairs, contrast_map, read_band, scan_scene  # noqa: E402
+from sentinel1_ais import COAST_M, TOLERANCE_M, close_pairs, compare, open_sea  # noqa: E402
+from xview3 import contrast_map, read_band, scan_scene  # noqa: E402
 
 FIXED_M = 100.0  # a detection this close to a fixed object is that object
 FIXED_DB = 6  # a spot this far above the sea, in VV and VH on average, is bright
@@ -391,7 +391,7 @@ def at_threshold(results: list[dict], threshold: float) -> dict:
         keep = r["scores"] >= threshold
         centres, est = r["centres"][keep], r["lengths"][keep]
         ais = r["ais"]
-        pairs = _pairs(centres, ais[:, :2], TOLERANCE_M)
+        pairs = close_pairs(centres, ais[:, :2], TOLERANCE_M)
         found += len(pairs)
         unmatched += int(keep.sum()) - len(pairs)
         lone = np.ones(len(centres), bool)

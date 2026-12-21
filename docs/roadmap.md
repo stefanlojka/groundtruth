@@ -14,7 +14,7 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   on illegal fishing, sanctions evasion and maritime safety. Measured on the public
   [xView3](https://iuu.xview.us/) dataset, against a classical CFAR detector as the
   baseline to beat (`scripts/xview3.py`), and compared with AIS in Danish waters
-  (`scripts/sentinel1_ais.py`): on ten scenes, the baseline found 234 of 267 ships
+  (`scripts/sentinel1_ais.py`): on ten scenes, the baseline found 236 of 267 ships
   reporting by AIS on the open sea, correcting for the shift of moving ships along the
   satellite's track. A network trained on AIS reports alone, with no hand labels
   (`scripts/sentinel1_detector.py`), found 247 of them at about the same rate of unmatched
