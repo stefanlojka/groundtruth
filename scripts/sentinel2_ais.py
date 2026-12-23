@@ -31,7 +31,6 @@ import json
 import re
 import sys
 import urllib.request
-import warnings
 from datetime import timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -238,24 +237,58 @@ def read_scene(folder: Path) -> tuple[np.ndarray, np.ndarray, list[dict], np.nda
     return nir, sea, ships, places
 
 
+def _percentiles(values: np.ndarray, shares: tuple[float, ...]) -> list[np.ndarray]:
+    """``np.nanpercentile`` over the last axis, without its slow path for missing values."""
+    values = np.sort(values, axis=-1)  # NaN last
+    last = np.isfinite(values).sum(-1) - 1
+    out = []
+    for share in shares:
+        at = np.maximum(last, 0) * share
+        low = np.floor(at).astype(int)
+        high = np.minimum(low + 1, np.maximum(last, 0))
+        a, b = (np.take_along_axis(values, k[..., None], -1)[..., 0] for k in (low, high))
+        out.append(np.where(last >= 0, a + (b - a) * (at - low), np.nan))
+    return out
+
+
+def sea_level(band: np.ndarray, sea: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The median and spread of a band's sea around each block of ``BLOCK`` pixels, NaN
+    where there is none within two blocks."""
+    height, width = (n // BLOCK for n in band.shape)
+    known = np.where(sea, band, np.nan).astype(np.float32)[: height * BLOCK, : width * BLOCK]
+    blocks = known.reshape(height, BLOCK, width, BLOCK).swapaxes(1, 2).reshape(height, width, -1)
+    low, middle, high = _percentiles(blocks, (0.25, 0.5, 0.75))
+    # Over 5 x 5 blocks, so that a ship filling a block doesn't hide itself.
+    around = lambda a: np.lib.stride_tricks.sliding_window_view(  # noqa: E731
+        np.pad(a, 2, mode="symmetric"), (5, 5)
+    ).reshape(height, width, 25)
+    return tuple(_percentiles(around(a), (0.5,))[0] for a in (middle, (high - low) / 1.349))
+
+
+def whole(blocks: np.ndarray, shape: tuple[int, int], fill: float) -> np.ndarray:
+    """A value per block as one per pixel of an image of ``shape``."""
+    out = np.full(shape, fill, np.float32)
+    wide = np.repeat(np.repeat(blocks, BLOCK, 0), BLOCK, 1)
+    out[: wide.shape[0], : wide.shape[1]] = wide
+    return out
+
+
+def brightness(nir: np.ndarray, sea: np.ndarray) -> np.ndarray:
+    """How far each pixel of the sea stands above the sea around it, in standard deviations of
+    that sea; -inf elsewhere."""
+    level, spread = sea_level(nir, sea)
+    sigmas = np.where(sea, nir, np.nan).astype(np.float32) - whole(level, nir.shape, np.nan)
+    sigmas /= np.maximum(whole(spread, nir.shape, np.nan), 1)
+    sigmas[~np.isfinite(sigmas)] = -np.inf
+    return sigmas
+
+
 def bright_spots(nir: np.ndarray, sea: np.ndarray, floor: float) -> tuple[np.ndarray, np.ndarray]:
     """Places ``(N, 2)`` of the pixels that are the brightest within 50 m and at least
     ``floor`` standard deviations above the sea around them, and by how many they are."""
     from scipy import ndimage
 
-    height, width = (n // BLOCK for n in nir.shape)
-    known = np.where(sea, nir, np.nan)[: height * BLOCK, : width * BLOCK]
-    blocks = known.reshape(height, BLOCK, width, BLOCK).swapaxes(1, 2).reshape(height, width, -1)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)  # blocks without any sea
-        low, middle, high = np.nanpercentile(blocks, [25, 50, 75], axis=2)
-        # Over 5 x 5 blocks, so that a ship filling a block doesn't hide itself.
-        level = ndimage.generic_filter(middle, np.nanmedian, 5)
-        spread = ndimage.generic_filter((high - low) / 1.349, np.nanmedian, 5)
-    wide = lambda a: np.repeat(np.repeat(a, BLOCK, 0), BLOCK, 1)  # noqa: E731
-    sigmas = np.full(nir.shape, -np.inf, np.float32)
-    sigmas[: known.shape[0], : known.shape[1]] = (known - wide(level)) / np.maximum(wide(spread), 1)
-    sigmas[~np.isfinite(sigmas)] = -np.inf
+    sigmas = brightness(nir, sea)
     peaks = (sigmas == ndimage.maximum_filter(sigmas, 11)) & (sigmas >= floor)
     return np.argwhere(peaks) + 0.5, sigmas[peaks]
 
