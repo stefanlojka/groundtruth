@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "optical-detector",
+  "task": "optical brightness",
+  "label": "ship",
+  "threshold": 0.5,
+  "pixel_size_m": 10.0,
+  "tile_size": 32,
+  "margin": 8,
+  "multiple": 8,
+  "stride": 2,
+  "input": {
+    "name": "scene",
+    "channels": [
+      "B02",
+      "B03",
+      "B04",
+      "B08"
+    ]
+  },
+  "output": {
+    "name": "ships",
+    "channels": [
+      "score",
+      "offset x",
+      "offset y",
+      "length m"
+    ]
+  },
+  "credits": [
+    "No training data: made by scripts/make_test_fixture.py"
+  ]
+}

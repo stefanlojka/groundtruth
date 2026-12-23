@@ -17,6 +17,7 @@ patches count as clear.
     $S2 prepare data/sentinel2/train/* data/sentinel2/val/*
     $S2 train --train data/sentinel2/train --val data/sentinel2/val
     $S2 evaluate data/sentinel2/test --tune data/sentinel2/train
+    $S2 export                       # models/sentinel2/ships.onnx for `groundtruth optical`
 
 Scenes are folders made by sentinel2_ais.py's `scene` and sentinel1_ais.py's `ais` commands.
 `evaluate` counts as for radar: reporting ships on the clear open sea found within 200 m, and
@@ -41,11 +42,13 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "python"))
 from sentinel1_ais import COAST_M, TOLERANCE_M, close_pairs, open_sea  # noqa: E402
 from sentinel1_detector import (  # noqa: E402
+    CREDITS,
     CROP,
     Scenes,
     _near,
     at_threshold,
     detect,
+    export,
     length_error,
     train,
 )
@@ -60,6 +63,16 @@ from sentinel2_ais import (  # noqa: E402
 )
 
 MODEL = ROOT / "models" / "sentinel2" / "ships.pt"
+ABOUT = {
+    "kind": "optical-detector",
+    "task": "optical ships",
+    "input": {
+        "name": "scene",
+        "channels": list(BANDS),
+        "unit": "asinh of the digital number above the sea around it / 100",
+    },
+    "credits": ["Contains modified Copernicus Sentinel data 2026", *CREDITS[1:]],
+}
 SCALE = 100.0  # digital numbers; the sea's own noise is some 30
 CLOUD_PX = 400  # a smaller patch of the cloud map may be a ship: 400 pixels are 0.04 km2
 FLOOR = 10.0  # standard deviations above the sea: the faintest spot looked at
@@ -118,16 +131,21 @@ def _smooth(blocks: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return down[:, c0] * (1 - fc) + down[:, c0 + 1] * fc
 
 
-def load(folder: Path):
-    """A scene's bands, its open sea, which of it is clear, the reporting ships and their
-    places ``(N, 2)``, row and column."""
+def read_image(folder: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A scene's bands, its open sea, and which of it is clear."""
     import rasterio
 
-    _, _, ships, places = read_scene(folder)
     read = lambda name: rasterio.open(folder / name).read()  # noqa: E731
     image = read("image.tif")
     water = open_sea(read("water.tif")[0], COAST_M) & (image > 0).all(0)
-    return image, water, water & clear_sky(read("clear.tif")[0]), ships, places
+    return image, water, water & clear_sky(read("clear.tif")[0])
+
+
+def load(folder: Path):
+    """What ``read_image`` gives, the reporting ships, and their places ``(N, 2)``, row and
+    column."""
+    _, _, ships, places = read_scene(folder)
+    return *read_image(folder), ships, places
 
 
 def _at(mask: np.ndarray, places: np.ndarray) -> np.ndarray:
@@ -418,6 +436,9 @@ def main(argv: list[str] | None = None) -> None:
     test.add_argument("--model", type=Path, nargs="+", default=[MODEL])
     test.add_argument("--device", default="auto")
     test.add_argument("--workers", type=int, default=3)
+    out = commands.add_parser("export", help="write the network for `groundtruth optical`")
+    out.add_argument("--model", type=Path, default=MODEL)
+    out.add_argument("--out", type=Path, default=MODEL.with_suffix(".onnx"))
     for command in (run, test):
         command.add_argument(
             "--target-unmatched",
@@ -437,6 +458,8 @@ def main(argv: list[str] | None = None) -> None:
                 print(line, flush=True)
     elif args.command == "train":
         train(args, scenes_of=Images, bands=len(BANDS))
+    elif args.command == "export":
+        export(args.model, args.out, ABOUT)
     else:
         args.levels = np.round(np.arange(0.05, 0.96, 0.025), 3)
         evaluate(args)

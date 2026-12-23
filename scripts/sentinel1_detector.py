@@ -693,29 +693,39 @@ def evaluate(args) -> None:
     print(f"    CFAR    {length_error(true, np.array([c['matched'][k][1] for k in both]))}")
 
 
-def export(checkpoint_path: Path, onnx_path: Path) -> None:
+ABOUT = {
+    "kind": "radar-detector",
+    "task": "radar ships",
+    "input": {"name": "backscatter", "channels": ["VV", "VH"], "unit": "dB"},
+    "credits": CREDITS,
+}
+
+
+def export(checkpoint_path: Path, onnx_path: Path, about: dict = ABOUT) -> None:
     """Write the network as ONNX, with the JSON description `groundtruth radar` reads, once
-    ONNX Runtime gives what PyTorch does."""
+    ONNX Runtime gives what PyTorch does. ``about`` tells what is special to the sensor."""
     import onnx
     import onnxruntime as ort
     import torch
 
-    from groundtruth.radar import MULTIPLE, STRIDE, ExportModel, RadarDetector
+    from groundtruth.radar import MULTIPLE, NO_DATA, STRIDE, ExportModel, RadarDetector
 
+    in_db = about["input"]["unit"] == "dB"
+    name, bands = about["input"]["name"], len(about["input"]["channels"])
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
-    detector = RadarDetector()
+    detector = RadarDetector(bands=bands)
     detector.load_state_dict(checkpoint["model"])
-    model = ExportModel(detector).eval()
+    model = ExportModel(detector, scaled=not in_db).eval()
     height, width = (MULTIPLE * torch.export.Dim(name, min=2, max=4096) for name in "hw")
     part = onnx_path.with_name(onnx_path.name + ".part")
     try:
         torch.onnx.export(
             model,
-            (torch.full((1, 2, 64, 96), -20.0),),
+            (torch.full((1, bands, 64, 96), -20.0 if in_db else 0.0),),
             str(part),
-            input_names=["backscatter"],
+            input_names=[name],
             output_names=["ships"],
-            dynamic_shapes={"db": {2: height, 3: width}},
+            dynamic_shapes={"scene": {2: height, 3: width}},
             opset_version=18,
             dynamo=True,
             external_data=False,
@@ -730,12 +740,13 @@ def export(checkpoint_path: Path, onnx_path: Path) -> None:
         session = ort.InferenceSession(str(part), providers=["CPUExecutionProvider"])
         rng = np.random.default_rng(0)
         for shape in ((128, 128), (256, 200)):  # sizes other than the one it was traced at
-            db = rng.normal(-22, 4, (1, 2, *shape)).astype(np.float32)
-            db[:, :, 60:66, 60:72] = -2  # a ship
-            db[:, :, :, :10] = np.nan  # no data
+            sea, spread, ship, no_data = (-22, 4, -2, np.nan) if in_db else (0, 0.3, 3, NO_DATA)
+            scene = rng.normal(sea, spread, (1, bands, *shape)).astype(np.float32)
+            scene[:, :, 60:66, 60:72] = ship
+            scene[:, :, :, :10] = no_data
             with torch.no_grad():
-                expected = model(torch.from_numpy(db)).numpy()
-            got = session.run(["ships"], {"backscatter": db})[0]
+                expected = model(torch.from_numpy(scene)).numpy()
+            got = session.run(["ships"], {name: scene})[0]
             worst = float(np.abs(got[:, :3] - expected[:, :3]).max())
             longer = float(np.abs(got[:, 3] / expected[:, 3] - 1).max())
             if worst > 1e-3 or longer > 1e-3:
@@ -746,8 +757,8 @@ def export(checkpoint_path: Path, onnx_path: Path) -> None:
         part.unlink(missing_ok=True)
     description = {
         "schema_version": 1,
-        "kind": "radar-detector",
-        "task": "radar ships",
+        "kind": about["kind"],
+        "task": about["task"],
         "label": "ship",
         "threshold": round(float(checkpoint["threshold"]), 4),
         "pixel_size_m": 10.0,
@@ -755,9 +766,9 @@ def export(checkpoint_path: Path, onnx_path: Path) -> None:
         "margin": 64,
         "multiple": MULTIPLE,
         "stride": STRIDE,
-        "input": {"name": "backscatter", "channels": ["VV", "VH"], "unit": "dB"},
+        "input": about["input"],
         "output": {"name": "ships", "channels": ["score", "offset x", "offset y", "length m"]},
-        "credits": CREDITS,
+        "credits": about["credits"],
     }
     onnx_path.with_suffix(".json").write_text(json.dumps(description, indent=2) + "\n")
     print(f"wrote {onnx_path} and {onnx_path.with_suffix('.json').name}")

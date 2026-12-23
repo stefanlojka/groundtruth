@@ -85,17 +85,20 @@ class RadarDetector(nn.Module):
 class ExportModel(nn.Module):
     """The network as the command-line tool runs it: from VV and VH in dB ``(N, 2, H, W)``,
     NaN where there is no data, to ``(N, 4, H/2, W/2)``: score, the center's offset within
-    the cell (x, y, in cells) and the ship's length in meters."""
+    the cell (x, y, in cells) and the ship's length in meters. With ``scaled``, the input is
+    what the network was trained on, as for Sentinel-2 images."""
 
-    def __init__(self, detector: RadarDetector):
+    def __init__(self, detector: RadarDetector, scaled: bool = False):
         super().__init__()
         self.detector = detector
+        self.scaled = scaled
         self.register_buffer("centre_db", torch.tensor(CENTRE_DB).view(1, 2, 1, 1))
 
-    def forward(self, db: torch.Tensor) -> torch.Tensor:
-        scaled = (db - self.centre_db) / SCALE_DB
-        scaled = torch.where(torch.isnan(scaled), NO_DATA, scaled).clamp(NO_DATA, 5.0)
-        out = self.detector(scaled)
+    def forward(self, scene: torch.Tensor) -> torch.Tensor:
+        if not self.scaled:
+            scene = (scene - self.centre_db) / SCALE_DB
+            scene = torch.where(torch.isnan(scene), NO_DATA, scene).clamp(NO_DATA, 5.0)
+        out = self.detector(scene)
         return torch.cat([out[:, HEAT].sigmoid(), out[:, OFFSET], out[:, LENGTH].exp()], 1)
 
 

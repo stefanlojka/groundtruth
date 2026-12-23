@@ -45,8 +45,8 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   reports alone (`scripts/sentinel2_detector.py`) does: on 13 windows from seven days not used
   in training, each of three runs found 91% of 384 reporting ships with 22 to 28 unmatched
   detections per 1,000 km², where a tuned brightness baseline found 67 to 73% with as many.
-  All windows are in Danish waters. Next: the detector in the command-line tool,
-  and a test in other seas.
+  All windows are in Danish waters. It is in the command-line tool, as
+  `groundtruth optical`. Next: a test in other seas.
 
 Success criteria: the Sentinel-1 detector's recall and precision on xView3 published; the
 Sentinel-2 detector measured the same way as the Sentinel-1 one, on days never used in

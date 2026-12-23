@@ -20,12 +20,17 @@
 //!
 //! The model graph contains its own preprocessing (resizing and normalisation), so this
 //! crate only crops pixels and scales them to `0..=1`.
+//!
+//! Two more detectors mark ships in whole scenes of free satellite images: [`radar`] in
+//! Sentinel-1 radar scenes and [`optical`] in Sentinel-2 images.
 
 mod annotate;
 mod classifier;
 mod error;
 pub mod geo;
 mod meta;
+mod network;
+pub mod optical;
 pub mod radar;
 mod raster;
 pub mod scan;
@@ -35,5 +40,7 @@ pub use classifier::{Classifier, Device, Prediction, ScanOptions};
 pub use error::{Error, Result};
 pub use geo::GeoReference;
 pub use meta::{InputSpec, ModelMeta, SCHEMA_VERSION, TensorSpec, TestMetrics};
-pub use radar::{RadarDetection, RadarDetector, RadarMeta, RadarScene};
+pub use network::{COAST_M, DetectorMeta, ShipDetection};
+pub use optical::{OpticalDetector, OpticalScene};
+pub use radar::{RadarDetector, RadarScene};
 pub use scan::{Detection, Window};

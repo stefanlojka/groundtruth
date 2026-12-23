@@ -9,8 +9,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use groundtruth::{
-    Classifier, Detection, Device, GeoReference, ModelMeta, Prediction, RadarMeta, ScanOptions,
-    draw_detections, radar::RADAR_KIND,
+    Classifier, Detection, DetectorMeta, Device, GeoReference, ModelMeta, Prediction, ScanOptions,
+    draw_detections, optical::OPTICAL_KIND, radar::RADAR_KIND,
 };
 use image::{Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ macro_rules! outln {
     };
 }
 
-mod radar; // after `outln!`, which it uses
+mod ships; // after `outln!`, which it uses
 
 fn write_line(line: std::fmt::Arguments) -> Result<()> {
     if STDOUT_CLOSED.load(Ordering::Relaxed) {
@@ -181,6 +181,30 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Find ships in a Sentinel-2 image.
+    ///
+    /// The scene is a folder with image.tif, the bands B02, B03, B04 and B08 as 16-bit
+    /// numbers, clear.tif, 0 under clouds, and water.tif, 0 on land, on one grid of 10 m
+    /// pixels.
+    Optical {
+        /// The optical model (`.onnx`) with its `.json` description next to it.
+        #[arg(short, long)]
+        model: PathBuf,
+        /// The scene folder.
+        scene: PathBuf,
+        /// Minimum score for a detection [default: the threshold stored with the model].
+        #[arg(long)]
+        threshold: Option<f32>,
+        /// Hardware to run on.
+        #[arg(long, value_enum, default_value = "cpu")]
+        device: DeviceArg,
+        /// Save the ships as GeoJSON points.
+        #[arg(long, value_name = "FILE")]
+        geojson: Option<PathBuf>,
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
     /// Repeat a scan from its report and check that it finds the same, with the same files.
     Verify {
         /// The report: what `scan --json` printed, or the file `scan --geojson` saved.
@@ -306,10 +330,21 @@ fn main() -> Result<()> {
             scan(&model, &scene, &options, device, &outputs)
         }
         Command::Radar { model, scene, history, threshold, device, geojson, json } => {
-            radar::run(&radar::Options {
+            ships::run(&ships::Options {
+                sensor: ships::Sensor::Radar { history: &history },
                 model: &model,
                 scene: &scene,
-                history: &history,
+                threshold,
+                device,
+                geojson: geojson.as_deref(),
+                json,
+            })
+        }
+        Command::Optical { model, scene, threshold, device, geojson, json } => {
+            ships::run(&ships::Options {
+                sensor: ships::Sensor::Optical,
+                model: &model,
+                scene: &scene,
                 threshold,
                 device,
                 geojson: geojson.as_deref(),
@@ -698,8 +733,9 @@ fn read_report(path: &Path) -> Result<(Provenance, Vec<Recorded>)> {
     if provenance.is_null() {
         bail!("{} has no provenance: it was not written by `groundtruth scan`", path.display());
     }
-    if provenance["kind"] == radar::REPORT_KIND {
-        bail!("{} is a radar report; `verify` repeats only `scan` reports", path.display());
+    let kind = provenance["kind"].as_str();
+    if let Some(kind) = kind.filter(|k| ships::Sensor::REPORT_KINDS.contains(k)) {
+        bail!("{} is a {kind} report; `verify` repeats only `scan` reports", path.display());
     }
     let provenance = serde_json::from_value(provenance)
         .with_context(|| format!("cannot read the provenance in {}", path.display()))?;
@@ -813,10 +849,14 @@ fn info(model: &Path) -> Result<()> {
     let problem = || format!("cannot load model description {}", sidecar.display());
     let text = std::fs::read_to_string(&sidecar).with_context(problem)?;
     let kind = serde_json::from_str::<serde_json::Value>(&text).with_context(problem)?;
-    if kind["kind"] == RADAR_KIND {
-        let meta = RadarMeta::load(&sidecar).with_context(problem)?;
+    let whole_scenes = [
+        (RADAR_KIND, "in radar scenes (`groundtruth radar`)"),
+        (OPTICAL_KIND, "in Sentinel-2 images (`groundtruth optical`)"),
+    ];
+    if let Some((kind, where_)) = whole_scenes.into_iter().find(|(k, _)| kind["kind"] == *k) {
+        let meta = DetectorMeta::load(&sidecar, kind).with_context(problem)?;
         outln!("task        {}", meta.task)?;
-        outln!("finds       {} in radar scenes (`groundtruth radar`)", meta.label)?;
+        outln!("finds       {} {where_}", meta.label)?;
         outln!("pixel size  {} m", meta.pixel_size_m)?;
         outln!("threshold   {:.3}", meta.threshold)?;
         for credit in &meta.credits {

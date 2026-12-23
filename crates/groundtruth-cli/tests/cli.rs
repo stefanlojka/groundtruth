@@ -27,6 +27,8 @@ fn info_prints_metadata_for_onnx_and_json() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("ship in radar scenes"));
     assert!(stdout.contains("credit      No training data"));
+    let out = bin().arg("info").arg(fixture("optical.onnx")).output().unwrap();
+    assert!(String::from_utf8(out.stdout).unwrap().contains("ship in Sentinel-2 images"));
     for file in ["brightness.onnx", "brightness.json"] {
         let out = bin().arg("info").arg(fixture(file)).output().unwrap();
         assert!(out.status.success(), "{file}: {}", String::from_utf8_lossy(&out.stderr));
@@ -522,5 +524,103 @@ fn radar_explains_what_is_wrong_with_a_scene() {
     std::fs::remove_file(dir.join("VH_dB.tif")).unwrap();
     let (ok, error) = run(false, "radar.onnx");
     assert!(!ok && error.contains("VH_dB.tif"), "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Sentinel-2 scene folder of 160 x 160 pixels of 10 m in UTM zone 32N: sea at 1,100, land
+/// in the 20 western columns, one spot at 40,000 per `ships` (column, row), and a cloud over
+/// the 40 northern rows.
+fn write_optical_scene(folder: &std::path::Path, ships: &[(usize, usize)]) {
+    use tiff::encoder::{TiffEncoder, colortype};
+    use tiff::tags::Tag;
+    const SIDE: usize = 160;
+    std::fs::create_dir_all(folder).unwrap();
+    let mut bands = vec![1100_u16; 4 * SIDE * SIDE];
+    for &(col, row) in ships {
+        bands[4 * (row * SIDE + col)..][..4].fill(40_000);
+    }
+    let water: Vec<u8> = (0..SIDE * SIDE).map(|i| u8::from(i % SIDE >= 20)).collect();
+    let clear: Vec<u8> = (0..SIDE * SIDE).map(|i| u8::from(i / SIDE >= 40)).collect();
+    for name in ["image.tif", "clear.tif", "water.tif"] {
+        let mut file = std::fs::File::create(folder.join(name)).unwrap();
+        let mut tiff = TiffEncoder::new(&mut file).unwrap();
+        macro_rules! write {
+            ($color:ty, $data:expr) => {{
+                let mut image = tiff.new_image::<$color>(SIDE as u32, SIDE as u32).unwrap();
+                let tags = image.encoder();
+                let corner = [0.0, 0.0, 0.0, 600_000.0, 6_200_000.0, 0.0];
+                tags.write_tag(Tag::ModelTiepointTag, &corner[..]).unwrap();
+                tags.write_tag(Tag::ModelPixelScaleTag, &[10.0, 10.0, 0.0][..]).unwrap();
+                let keys: [u16; 8] = [1, 1, 0, 1, 3072, 0, 1, 32632];
+                tags.write_tag(Tag::GeoKeyDirectoryTag, &keys[..]).unwrap();
+                image.write_data($data).unwrap();
+            }};
+        }
+        match name {
+            "image.tif" => write!(colortype::RGBA16, &bands),
+            "clear.tif" => write!(colortype::Gray8, &clear),
+            _ => write!(colortype::Gray8, &water),
+        }
+    }
+}
+
+#[test]
+fn optical_finds_ships_on_the_clear_open_sea() {
+    let dir = temp_dir("optical");
+    let scene = dir.join("scene");
+    // The third lies under the cloud, the fourth 110 m from land.
+    write_optical_scene(&scene, &[(100, 60), (64, 96), (100, 20), (30, 100)]);
+    let file = dir.join("ships.geojson");
+    let out = bin()
+        .args(["optical", "--json", "-m"])
+        .arg(fixture("optical.onnx"))
+        .arg(&scene)
+        .arg("--geojson")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut places: Vec<_> = report["detections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["x"].as_f64().unwrap() as u32, d["y"].as_f64().unwrap() as u32))
+        .collect();
+    places.sort();
+    assert_eq!(places, [(65, 97), (101, 61)]);
+    let provenance = &report["provenance"];
+    assert_eq!(provenance["kind"], "optical");
+    let files = provenance["scene"]["files"].as_array().unwrap();
+    let names: Vec<_> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["image.tif", "clear.tif", "water.tif"]);
+    assert!(provenance.get("history").is_none());
+    let geojson: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(geojson["features"].as_array().unwrap().len(), 2);
+
+    let out = bin().arg("verify").arg(&file).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("optical report"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn optical_explains_what_is_wrong_with_a_scene() {
+    let dir = temp_dir("optical-errors");
+    write_optical_scene(&dir, &[]);
+    let run = |model: &str| {
+        let out = bin().args(["optical", "-m"]).arg(fixture(model)).arg(&dir).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    assert_eq!(run("optical.onnx"), (true, String::new()));
+    let (ok, error) = run("radar.onnx");
+    assert!(!ok && error.contains("optical-detector"), "{error}");
+    std::fs::copy(dir.join("water.tif"), dir.join("kept.tif")).unwrap();
+    std::fs::copy(fixture("radar_scene").join("water.tif"), dir.join("water.tif")).unwrap();
+    let (ok, error) = run("optical.onnx");
+    assert!(!ok && error.contains("not on the same grid"), "{error}");
+    std::fs::copy(dir.join("kept.tif"), dir.join("image.tif")).unwrap();
+    let (ok, error) = run("optical.onnx");
+    assert!(!ok && error.contains("has 1 bands, expected 4"), "{error}");
     let _ = std::fs::remove_dir_all(&dir);
 }

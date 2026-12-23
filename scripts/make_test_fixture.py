@@ -12,6 +12,9 @@ fixed to 1, which the runtime must reject at load time because it always runs ba
 -20 dB in VV and 1 at 0 dB, by its brightest pixel, with the ship in the middle of the cell
 and 100 m long. Pixels without data (NaN) score 0.
 
+``optical.onnx`` stands in for the Sentinel-2 ship detector in the same way: a cell scores 0 at
+the sea's level in near infrared and 1 at 5, in the network's units.
+
 ``radar_scene/`` is a scene for either radar model: 128 x 128 pixels of 10 m of noisy sea in
 UTM zone 32N, with one ship, brightest amidships, in the middle.
 
@@ -46,16 +49,17 @@ def build_model(batch: str | int) -> onnx.ModelProto:
     return model
 
 
-def build_radar_model() -> onnx.ModelProto:
-    size = ["batch", 2, "height", "width"]
-    db = helper.make_tensor_value_info("backscatter", TensorProto.FLOAT, size)
+def build_ship_model(name: str, bands: int, band: int, dark: float, bright: float):
+    """A cell scores 0 at ``dark`` in the given band and 1 at ``bright``."""
+    size = ["batch", bands, "height", "width"]
+    scene = helper.make_tensor_value_info(name, TensorProto.FLOAT, size)
     ships = helper.make_tensor_value_info("ships", TensorProto.FLOAT, ["batch", 4, "h", "w"])
     constants = {
-        "first": np.array([0], np.int64),
-        "second": np.array([1], np.int64),
+        "first": np.array([band], np.int64),
+        "second": np.array([band + 1], np.int64),
         "channel": np.array([1], np.int64),
-        "dark": np.array(-20, np.float32),
-        "range": np.array(20, np.float32),
+        "dark": np.array(dark, np.float32),
+        "range": np.array(bright - dark, np.float32),
         "zero": np.array(0, np.float32),
         "one": np.array(1, np.float32),
         "half": np.array(0.5, np.float32),
@@ -63,9 +67,9 @@ def build_radar_model() -> onnx.ModelProto:
     }
     node = helper.make_node
     nodes = [
-        node("Slice", ["backscatter", "first", "second", "channel"], ["vv"]),
-        node("IsNaN", ["vv"], ["missing"]),
-        node("Where", ["missing", "dark", "vv"], ["known"]),
+        node("Slice", [name, "first", "second", "channel"], ["one_band"]),
+        node("IsNaN", ["one_band"], ["missing"]),
+        node("Where", ["missing", "dark", "one_band"], ["known"]),
         node("MaxPool", ["known"], ["brightest"], kernel_shape=[2, 2], strides=[2, 2]),
         node("Sub", ["brightest", "dark"], ["above"]),
         node("Div", ["above", "range"], ["share"]),
@@ -76,7 +80,7 @@ def build_radar_model() -> onnx.ModelProto:
         node("Concat", ["score", "offset", "offset", "length"], ["ships"], axis=1),
     ]
     values = [onnx.numpy_helper.from_array(v, k) for k, v in constants.items()]
-    graph = helper.make_graph(nodes, "radar", [db], [ships], initializer=values)
+    graph = helper.make_graph(nodes, "ships", [scene], [ships], initializer=values)
     opset = [helper.make_opsetid("", 18)]
     model = helper.make_model(graph, opset_imports=opset, producer_name="groundtruth-tests")
     model.ir_version = 9
@@ -127,7 +131,7 @@ def main() -> None:
         "output": {"name": "prob", "meaning": "mean brightness of the tile"},
     }
     (OUT_DIR / "brightness.json").write_text(json.dumps(sidecar, indent=2) + "\n")
-    onnx.save(build_radar_model(), OUT_DIR / "radar.onnx")
+    onnx.save(build_ship_model("backscatter", 2, 0, -20, 0), OUT_DIR / "radar.onnx")
     radar = {
         "schema_version": 1,
         "kind": "radar-detector",
@@ -144,8 +148,15 @@ def main() -> None:
         "credits": ["No training data: made by scripts/make_test_fixture.py"],
     }
     (OUT_DIR / "radar.json").write_text(json.dumps(radar, indent=2) + "\n")
+    onnx.save(build_ship_model("scene", 4, 3, 0, 5), OUT_DIR / "optical.onnx")
+    optical = radar | {
+        "kind": "optical-detector",
+        "task": "optical brightness",
+        "input": {"name": "scene", "channels": ["B02", "B03", "B04", "B08"]},
+    }
+    (OUT_DIR / "optical.json").write_text(json.dumps(optical, indent=2) + "\n")
     write_radar_scene(OUT_DIR / "radar_scene")
-    print(f"wrote the brightness and radar models and a radar scene in {OUT_DIR}")
+    print(f"wrote the brightness, radar and optical models and a radar scene in {OUT_DIR}")
 
 
 if __name__ == "__main__":
