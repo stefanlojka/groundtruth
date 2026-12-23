@@ -252,3 +252,16 @@ def test_the_exported_network_takes_backscatter_in_db(tmp_path):
     assert got[0, 0] == pytest.approx(1 / (1 + np.exp(-expected[0])), abs=1e-3)
     assert got[0, 1:3] == pytest.approx(expected[1:3], abs=1e-2)
     assert got[0, 3] == pytest.approx(np.exp(expected[3]), rel=1e-2)
+
+
+def test_doubtful_spots_and_long_ships_can_count_less_strictly():
+    sea = np.ones((128, 128), bool)
+    ships, lengths = np.array([[40.5, 40.5], [90.5, 90.5]]), np.array([20.0, 180.0])
+    points = np.array([[20.5, 100.5], [100.5, 20.5]])
+    heat, weight, *_ = targets(
+        ships, lengths, points, sea, doubt=np.array([0.25, 0.0]), spread=1 / 3
+    )
+    assert weight[10, 50] == 0.25
+    assert weight[50, 10] == 0
+    assert heat[20, 22] == pytest.approx(np.exp(-2))  # a short ship's stays one cell wide
+    assert heat[45, 48] == pytest.approx(np.exp(-0.5))  # 9 cells long: 3 wide

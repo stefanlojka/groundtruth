@@ -47,14 +47,15 @@ def _block(c_in: int, c_out: int, stride: int = 1, dilation: int = 1) -> nn.Sequ
 
 
 class RadarDetector(nn.Module):
-    """Input ``(N, 2, H, W)`` from ``scale``, H and W multiples of 8. Output
+    """Input ``(N, 2, H, W)`` from ``scale``, H and W multiples of 8; with ``bands``, as many
+    channels of another sensor (scripts/sentinel2_detector.py). Output
     ``(N, 4, H/2, W/2)``: center logit, the center's offset within the cell (x, y, in
     cells), and the log of the ship's length in meters."""
 
-    def __init__(self, width: int = 32):
+    def __init__(self, width: int = 32, bands: int = 2):
         super().__init__()
         w = width
-        self.enc1 = nn.Sequential(_block(2, w), _block(w, w))  # 10 m
+        self.enc1 = nn.Sequential(_block(bands, w), _block(w, w))  # 10 m
         self.enc2 = nn.Sequential(_block(w, 2 * w, 2), _block(2 * w, 2 * w))  # 20 m
         self.enc3 = nn.Sequential(_block(2 * w, 3 * w, 2), _block(3 * w, 3 * w))  # 40 m
         self.enc4 = nn.Sequential(  # 80 m, seeing some 2 km around
@@ -107,6 +108,8 @@ def targets(
     ignore: np.ndarray,
     sea: np.ndarray,
     ignore_px: float = 10.0,
+    doubt: np.ndarray | None = None,
+    spread: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Training targets for a crop whose open-sea mask is ``sea`` ``(H, W)``.
 
@@ -116,6 +119,10 @@ def targets(
     sea and within ``ignore_px`` of a point to ignore, as such a point may or may not be a
     ship; a mask of the cells holding a center; and their regression target ``(3, h, w)``:
     offset x, y and log length, NaN where the length is unknown.
+
+    ``doubt`` ``(M,)`` is the loss weight around each point to ignore, instead of 0. With
+    ``spread``, a long ship's Gaussian is that share of its length wide, up to 4 cells, as
+    its center is less certain.
     """
     height, width = sea.shape
     h, w = height // STRIDE, width // STRIDE
@@ -126,13 +133,18 @@ def targets(
     has_centre = np.zeros((h, w), bool)
     regression = np.zeros((3, h, w), np.float32)
     ys, xs = np.mgrid[0:h, 0:w]
-    for row, col in ignore:
+    for (row, col), most in zip(
+        ignore, np.zeros(len(ignore)) if doubt is None else doubt, strict=True
+    ):
         cy, cx = row / STRIDE, col / STRIDE
-        weight[(xs - cx) ** 2 + (ys - cy) ** 2 <= (ignore_px / STRIDE) ** 2] = 0
+        around = (xs - cx) ** 2 + (ys - cy) ** 2 <= (ignore_px / STRIDE) ** 2
+        weight[around] = np.minimum(weight[around], most)
     for (row, col), length in zip(ships, lengths, strict=True):
         cy, cx = row / STRIDE, col / STRIDE
         r, c = math.floor(cy), math.floor(cx)
-        bump = np.exp(-((xs - c) ** 2 + (ys - r) ** 2) / 2.0).astype(np.float32)
+        cells = length / (10.0 * STRIDE) if np.isfinite(length) else 0.0
+        wide = min(max(spread * cells, 1.0), 4.0)
+        bump = np.exp(-((xs - c) ** 2 + (ys - r) ** 2) / (2.0 * wide**2)).astype(np.float32)
         heat = np.maximum(heat, bump)
         if 0 <= c < w and 0 <= r < h:
             has_centre[r, c] = True
@@ -186,17 +198,17 @@ def predict(
     tile: int = 1024,
     margin: int = 64,
 ) -> torch.Tensor:
-    """The network's output ``(4, H/2, W/2)`` for a whole scene ``(2, H, W)``, in tiles
+    """The network's output ``(4, H/2, W/2)`` for a whole scene ``(C, H, W)``, in tiles
     that overlap by ``margin`` pixels, so memory stays bounded and tile edges don't show."""
     model.eval()
-    _, height, width = image.shape
+    bands, height, width = image.shape
     out_h, out_w = height // STRIDE, width // STRIDE
     out = torch.zeros((4, out_h, out_w), device=device)
     for top in range(0, height, tile):
         for left in range(0, width, tile):
             y0, x0 = max(top - margin, 0), max(left - margin, 0)
             y1, x1 = min(top + tile + margin, height), min(left + tile + margin, width)
-            crop = np.full((2, _up(y1 - y0), _up(x1 - x0)), NO_DATA, np.float32)
+            crop = np.full((bands, _up(y1 - y0), _up(x1 - x0)), NO_DATA, np.float32)
             crop[:, : y1 - y0, : x1 - x0] = image[:, y0:y1, x0:x1]
             result = model(torch.from_numpy(crop)[None].to(device))[0]
             # Keep the tile's core; cells of the margin come from the neighboring tiles.

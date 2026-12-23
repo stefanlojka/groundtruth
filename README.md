@@ -311,7 +311,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 181 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 188 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 55 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -369,7 +369,8 @@ demo/                   static web demo for Hugging Face Spaces (ONNX Runtime We
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
                         PlanetScope import, hand-labeling page; xView3 scoring and baseline;
-                        Sentinel-1 detections compared with AIS, radar ship detector
+                        Sentinel-1 detections compared with AIS, radar ship detector;
+                        Sentinel-2 images compared with AIS, Sentinel-2 ship detector
 docs/                   roadmap; images used in this README
 data/, models/, dist/   datasets, trained models and the built Space (not tracked in git)
 ```
@@ -623,11 +624,14 @@ $S1 export                         # models/radar/ships.onnx for `groundtruth ra
 
 ## Ships in Sentinel-2 images
 
-There is no Sentinel-2 ship detector yet, only a first look at whether AIS reports can label
-one. `scripts/sentinel2_ais.py` reads a window of a Sentinel-2 image from the Planetary
-Computer, with its clouds and water, and places each reporting ship where it was when the
-satellite passed. On six windows of the Kattegat, Skagerrak and Great Belt, from 15 July and
-12 December 2026:
+A detector trained on AIS reports alone, with no one labeling an image, finds 91% of the
+reporting ships on days it wasn't trained on. It runs from the scripts only so far, not from the
+command-line tool.
+
+**A first look** showed that the reports can label the images. `scripts/sentinel2_ais.py`
+reads a window of a Sentinel-2 image from the Planetary Computer, with its clouds and water,
+and places each reporting ship where it was when the satellite passed. On six windows of the
+Kattegat, Skagerrak and Great Belt, from 15 July and 12 December 2026:
 
 - **The reports fit the images.** 33 larger ships under way lay a median 13 m from their
   predicted place, about one pixel.
@@ -653,6 +657,64 @@ uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais data/ais/aisdk-2
     data/sentinel2/2026-07-15_kattegat
 $S2 look data/sentinel2/*       # how far each reporting ship stands out
 $S2 baseline data/sentinel2/*   # every bright spot on the clear open sea
+```
+
+**The detector** (`scripts/sentinel2_detector.py`) is the radar detector's network with four
+channels: blue, green, red and near infrared, each relative to the sea around it. Each
+reporting ship is a label at its bright spot. Clouds, surf, foam and spots that are bright in
+the same place on other days are examples of no ship. A small spot on its own may be a boat
+without AIS, so it counts as no ship with a quarter of the weight.
+
+It was trained on 23 windows with 853 labeled ships, with its threshold set on four from
+other days, and tested on 13 from seven more days, with 384 reporting ships on 36,848 km² of
+clear open sea. The baseline takes each connected bright area as a ship, unless it is too
+large or has others close by, with those limits tuned on the training windows. The rule, set
+before any training: the network is better only if each of three training runs finds at least
+5 percentage points more of the ships than the baseline does with as many unmatched
+detections. The test windows were evaluated once:
+
+| Of 384 ships | Found | under 30 m | Unmatched per 1,000 km² | Baseline, as many unmatched |
+| ------------ | --------- | ---------- | ---- | --------- |
+| run 1 | 350 (91%) | 180 of 197 | 26.1 | 274 (71%) |
+| run 2 | 351 (91%) | 177 of 197 | 22.3 | 258 (67%) |
+| run 3 | 351 (91%) | 177 of 197 | 27.5 | 279 (73%) |
+
+So the rule is met, by 19 to 24 points. The lead is largest where few unmatched detections are
+allowed:
+
+| Unmatched allowed per 1,000 km² | Network, three runs | Baseline |
+| --- | ---------- | --- |
+| 10 | 323 to 337 | 187 |
+| 20 | 343 to 351 | 248 |
+| 40 | 352 to 356 | 311 |
+| 80 | 359 to 364 | 325 |
+| 160 | 364 to 367 | 325 |
+
+The runs find 65 to 67 of 77 ships of 30 to 100 m, and 87 to 89 of 92 longer ones. Their
+lengths have a median error of 10 to 11%. The model kept is run 3, the best on the validation
+windows.
+
+What to know about these numbers:
+
+- **The first setup was not good enough.** On the validation windows it led the baseline by
+  only one to four of 93 ships. Two changes followed, chosen there and before the test: less
+  strict labels for the middle of long ships, and the small weight for spots on their own,
+  which had been left out of the training.
+- **The days are new, the places are not.** All windows lie in the same Danish waters. 270 of
+  the 384 are of ships whose reports are in none of the training windows; the runs find 94
+  to 95% of those, and 82 to 84% of the others. Other seas haven't been tried.
+- **Unmatched doesn't mean false.** 82 to 86% of the unmatched detections are small spots on
+  their own, such as boats without AIS or waves. Which they are hasn't been checked.
+- **Some days are much harder.** Unmatched detections range from 3 per 1,000 km² in one window
+  to 70 to 105 in another, the one with the most bright spots, on 21 November.
+- **Only clear sky and open sea count:** more than 200 m from land, and not under a cloud.
+  Patches of the cloud map of up to 0.04 km² count as clear, as many are bright ships.
+
+```sh
+S2D="uv run --group sentinel1 python scripts/sentinel2_detector.py"
+$S2D prepare data/sentinel2/train/* data/sentinel2/val/* data/sentinel2/test/*
+$S2D train --train data/sentinel2/train --val data/sentinel2/val   # 40 min on an M1 Pro
+$S2D evaluate data/sentinel2/test --tune data/sentinel2/train
 ```
 
 ## License

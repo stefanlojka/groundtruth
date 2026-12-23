@@ -41,7 +41,12 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   A first look at six windows (`scripts/sentinel2_ais.py`) shows that the reports fit the
   images to about a pixel, and that even most boats under 15 m stand out from the sea. The
   hard part is telling ships from other bright spots: brightness alone finds 83% of the
-  reporting ships with 212 unmatched detections per 1,000 km².
+  reporting ships with 212 unmatched detections per 1,000 km². A network trained on the
+  reports alone (`scripts/sentinel2_detector.py`) does: on 13 windows from seven days not used
+  in training, each of three runs found 91% of 384 reporting ships with 22 to 28 unmatched
+  detections per 1,000 km², where a tuned brightness baseline found 67 to 73% with as many.
+  All windows are in Danish waters. Next: the detector in the command-line tool,
+  and a test in other seas.
 
 Success criteria: the Sentinel-1 detector's recall and precision on xView3 published; the
 Sentinel-2 detector measured the same way as the Sentinel-1 one, on days never used in

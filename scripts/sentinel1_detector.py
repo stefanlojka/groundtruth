@@ -33,7 +33,7 @@ import json
 import math
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
@@ -255,6 +255,8 @@ def dihedral(image, sea, points, turns: int, flip: bool):
 class Scenes:
     """Prepared scenes, read from disk crop by crop."""
 
+    spread = 0.0  # see radar.targets
+
     def __init__(self, folders: list[Path]):
         self.items = []
         for folder in folders:
@@ -273,9 +275,8 @@ class Scenes:
                 }
             )
 
-    def crop(self, rng: np.random.Generator):
-        from groundtruth.radar import NO_DATA, targets
-
+    def place(self, rng: np.random.Generator) -> tuple[dict, int, int]:
+        """A scene to crop, and the crop's top and left: half of them around a ship."""
         weights = np.array([len(s["ships"]) + 1.0 for s in self.items])
         scene = self.items[rng.choice(len(self.items), p=weights / weights.sum())]
         _, height, width = scene["image"].shape
@@ -288,24 +289,44 @@ class Scenes:
                 top, left = int(rng.integers(0, height - CROP)), int(rng.integers(0, width - CROP))
                 if scene["sea"][top + CROP // 2, left + CROP // 2]:
                     break
-        image = np.full((2, CROP, CROP), NO_DATA, np.float32)
+        return scene, top, left
+
+    def vary(self, image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        """Calibration and wind change the sea's brightness: shift each band a little."""
+        return image + rng.normal(0, 0.15, (len(image), 1, 1)).astype(np.float32)
+
+    def crop(self, rng: np.random.Generator):
+        from groundtruth.radar import NO_DATA, targets
+
+        scene, top, left = self.place(rng)
+        bands, height, width = scene["image"].shape
+        image = np.full((bands, CROP, CROP), NO_DATA, np.float32)
         sea = np.zeros((CROP, CROP), bool)
         y0, x0 = max(top, 0), max(left, 0)
         y1, x1 = min(top + CROP, height), min(left + CROP, width)
         image[:, y0 - top : y1 - top, x0 - left : x1 - left] = scene["image"][:, y0:y1, x0:x1]
         sea[y0 - top : y1 - top, x0 - left : x1 - left] = scene["sea"][y0:y1, x0:x1] > 0
-        points = np.concatenate([scene["ships"], scene["ignore"]]) - [top, left]
+        # Only what is in or near the crop: a scene can have thousands of points.
+        ships, ignore = (scene[k] - [top, left] for k in ("ships", "ignore"))
+        near = [((p > -40) & (p < CROP + 40)).all(1) for p in (ships, ignore)]
+        points = np.concatenate([ships[near[0]], ignore[near[1]]])
+        doubt = scene["doubt"][near[1]] if "doubt" in scene else None
         image, sea, points = dihedral(image, sea, points, int(rng.integers(4)), rng.random() < 0.5)
-        # Calibration and wind change the sea's brightness: shift each band a little.
-        image = image + rng.normal(0, 0.15, (2, 1, 1)).astype(np.float32)
-        n = len(scene["ships"])
+        image = self.vary(image, rng)
+        n = int(near[0].sum())
         heat, weight, has_centre, regression = targets(
-            points[:n], scene["lengths"], points[n:], sea
+            points[:n],
+            scene["lengths"][near[0]],
+            points[n:],
+            sea,
+            doubt=doubt,
+            spread=self.spread,
         )
         return image, heat, weight, has_centre, regression
 
 
-def train(args) -> None:
+def train(args, scenes_of=Scenes, bands: int = 2) -> None:
+    """Train on the prepared scenes that ``scenes_of`` reads, of ``bands`` channels."""
     import torch
 
     from groundtruth.radar import RadarDetector, loss
@@ -313,19 +334,27 @@ def train(args) -> None:
 
     device = pick_device(args.device)
     folders = sorted(p for p in args.train.iterdir() if (p / "labels.json").exists())
-    scenes = Scenes(folders)
+    scenes = scenes_of(folders)
     ships = sum(len(s["ships"]) for s in scenes.items)
     print(f"{len(folders)} scenes, {ships} ships, on {device}")
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
-    model = RadarDetector().to(device)
+    model = RadarDetector(bands=bands).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, args.lr, total_steps=args.steps)
     started, running = time.time(), {}
+    model.train()
+
+    def crops() -> list[np.ndarray]:
+        batch = [scenes.crop(rng) for _ in range(args.batch_size)]
+        return [np.stack(part) for part in zip(*batch, strict=True)]
+
+    ahead = ThreadPoolExecutor(1)  # cuts the next batch while the GPU works on this one
+    upcoming = ahead.submit(crops)
     for step in range(1, args.steps + 1):
-        model.train()
-        crops = [scenes.crop(rng) for _ in range(args.batch_size)]
-        batch = [torch.from_numpy(np.stack(part)).to(device) for part in zip(*crops, strict=True)]
+        batch = [torch.from_numpy(part).to(device) for part in upcoming.result()]
+        if step < args.steps:
+            upcoming = ahead.submit(crops)
         total, parts = loss(model(batch[0]), *batch[1:])
         optimizer.zero_grad()
         total.backward()
@@ -342,7 +371,7 @@ def train(args) -> None:
     print(f"wrote {args.out}")
     if args.val:
         val = sorted(p for p in args.val.iterdir() if (p / "labels.json").exists())
-        results = detect(model, Scenes(val), device)
+        results = detect(model, scenes_of(val), device)
         threshold = pick_threshold(results, args.target_unmatched)
         checkpoint = torch.load(args.out, weights_only=False)
         checkpoint["threshold"] = threshold

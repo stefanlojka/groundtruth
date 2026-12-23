@@ -1,0 +1,446 @@
+"""Train a ship detector for Sentinel-2 images on the ships' own position reports.
+
+As for radar (scripts/sentinel1_detector.py), no one labels the images: the ships reporting
+by AIS are the labels, each at the bright spot where its reports put it. Many other things on
+the sea are bright too, so every other bright area is sorted by rule:
+
+- no ship, for the network to learn to leave out: clouds, surf and sandbars (large, or part of
+  something large), foam and waves (many close together), and spots that are bright in the same
+  place on other days, such as turbines and buoys;
+- counted little, as it may be a boat without AIS: a small spot on its own.
+
+A reporting ship that doesn't show, or is under a cloud, is left out of the training. The
+cloud map that comes with the images takes many bright ships for small clouds, so its small
+patches count as clear.
+
+    S2="uv run --group sentinel1 python scripts/sentinel2_detector.py"
+    $S2 prepare data/sentinel2/train/* data/sentinel2/val/*
+    $S2 train --train data/sentinel2/train --val data/sentinel2/val
+    $S2 evaluate data/sentinel2/test --tune data/sentinel2/train
+
+Scenes are folders made by sentinel2_ais.py's `scene` and sentinel1_ais.py's `ais` commands.
+`evaluate` counts as for radar: reporting ships on the clear open sea found within 200 m, and
+detections without a reporting ship per 1,000 km2. The baseline takes every connected area
+brighter than the sea by a threshold as one ship, unless it is too large or too crowded;
+these two limits are chosen on the scenes of ``--tune``. Networks and baseline are compared at
+the same number of detections without a reporting ship.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "python"))
+from sentinel1_ais import COAST_M, TOLERANCE_M, close_pairs, open_sea  # noqa: E402
+from sentinel1_detector import (  # noqa: E402
+    CROP,
+    Scenes,
+    _near,
+    at_threshold,
+    detect,
+    length_error,
+    train,
+)
+from sentinel2_ais import (  # noqa: E402
+    BANDS,
+    BLOCK,
+    PIXEL_M,
+    bright_spots,
+    brightness,
+    read_scene,
+    sea_level,
+)
+
+MODEL = ROOT / "models" / "sentinel2" / "ships.pt"
+SCALE = 100.0  # digital numbers; the sea's own noise is some 30
+CLOUD_PX = 400  # a smaller patch of the cloud map may be a ship: 400 pixels are 0.04 km2
+FLOOR = 10.0  # standard deviations above the sea: the faintest spot looked at
+SHIP_M = 100.0  # a ship's spot is at most this far from where its reports put it
+BOAT_PX = 150  # a spot larger than this, wake included, is no boat without AIS
+CROWD_PX = 50  # spots this close together are waves or foam,
+CROWD = 5  # if there are this many others
+FIXED_PX = 3  # a fixed object's spot lies in the same place each day
+FIXED_SHARE = 1 / 3
+LEVELS = np.round(10 * 1.2 ** np.arange(21), 1)  # the baseline's thresholds, 10 to 383
+LARGEST = (None, 400, 150)  # pixels; the limits the baseline can choose from
+CROWDS = (None, 5, 2)
+DOUBT = 0.25  # the weight in training of a small spot on its own, which may be a boat
+SPREAD = 1 / 3  # how uncertain a ship's middle is, as a share of its length
+
+
+# --- the sea and the network's input ------------------------------------------------------
+
+
+def clear_sky(clear: np.ndarray) -> np.ndarray:
+    """The cloud map's clear pixels, and its patches of at most ``CLOUD_PX`` of anything
+    else: a bright ship with its wake is often taken for a cloud."""
+    from scipy import ndimage
+
+    patches, _ = ndimage.label(clear == 0, np.ones((3, 3)))
+    size = np.bincount(patches.ravel())
+    size[0] = 0
+    return size[patches] <= CLOUD_PX
+
+
+def scale(image: np.ndarray, sea: np.ndarray) -> np.ndarray:
+    """The network's input ``(4, H, W)`` float16: how far each band is above the sea around it,
+    linear near the sea's level and logarithmic far from it, so that both a faint boat and a
+    white hull fit. The sea's level changes between days and, by a step, between tiles."""
+    out = np.empty(image.shape, np.float16)
+    for k, band in enumerate(image):
+        level, _ = sea_level(band, sea)
+        middle = float(np.median(band[sea])) if sea.any() else 0.0
+        level = np.where(np.isfinite(level), level, middle)
+        difference = band.astype(np.float32) - _smooth(level, band.shape)
+        out[k] = np.where(band > 0, np.arcsinh(difference / SCALE), -5.0)
+    return out
+
+
+def _smooth(blocks: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """A value per block, interpolated between the blocks' middles."""
+    rows, cols = ((np.arange(n) + 0.5) / BLOCK - 0.5 for n in shape)
+    r0, c0 = (
+        np.clip(np.floor(v).astype(int), 0, n - 2)
+        for v, n in zip((rows, cols), blocks.shape, strict=True)
+    )
+    fr = np.clip(rows - r0, 0, 1)[:, None].astype(np.float32)
+    fc = np.clip(cols - c0, 0, 1)[None, :].astype(np.float32)
+    blocks = blocks.astype(np.float32)
+    down = blocks[r0] * (1 - fr) + blocks[r0 + 1] * fr
+    return down[:, c0] * (1 - fc) + down[:, c0 + 1] * fc
+
+
+def load(folder: Path):
+    """A scene's bands, its open sea, which of it is clear, the reporting ships and their
+    places ``(N, 2)``, row and column."""
+    import rasterio
+
+    _, _, ships, places = read_scene(folder)
+    read = lambda name: rasterio.open(folder / name).read()  # noqa: E731
+    image = read("image.tif")
+    water = open_sea(read("water.tif")[0], COAST_M) & (image > 0).all(0)
+    return image, water, water & clear_sky(read("clear.tif")[0]), ships, places
+
+
+def _at(mask: np.ndarray, places: np.ndarray) -> np.ndarray:
+    """The mask's value at each place, False outside it."""
+    r, c = np.floor(places).astype(int).reshape(-1, 2).T
+    inside = (r >= 0) & (r < mask.shape[0]) & (c >= 0) & (c < mask.shape[1])
+    out = np.zeros(len(r), bool)
+    out[inside] = mask[r[inside], c[inside]]
+    return out
+
+
+# --- labels --------------------------------------------------------------------------------
+
+
+def spot(sigmas: np.ndarray, place: np.ndarray, share: float) -> np.ndarray:
+    """The pixels ``(N, 2)`` joined to the one at ``place`` that are at least ``share`` as
+    bright, within 40 pixels."""
+    from scipy import ndimage
+
+    r, c = int(place[0]), int(place[1])
+    r0, c0 = max(r - 40, 0), max(c - 40, 0)
+    window = sigmas[r0 : r + 41, c0 : c + 41]
+    areas, _ = ndimage.label(window >= share * sigmas[r, c], np.ones((3, 3)))
+    return np.argwhere(areas == areas[r - r0, c - c0]) + np.array([r0, c0])
+
+
+def label(sigmas: np.ndarray, spots: np.ndarray, places: np.ndarray, elsewhere: list) -> dict:
+    """Which of the bright ``spots`` are ships, and which may be: ``ships`` ``(N, 3)``, the
+    middle of each ship and the index of its place in ``places``; ``ignore`` ``(M, 2)``, the
+    small spots on their own; ``clutter`` ``(K, 2)``, all others. ``elsewhere`` has, for each
+    other day, its spots and the sea it shows."""
+    from scipy.spatial import cKDTree
+
+    if not len(spots):
+        empty = np.zeros((0, 2))
+        return {"ships": np.zeros((0, 3)), "ignore": empty, "clutter": empty}
+    tree = cKDTree(spots)
+    others = np.array([len(n) - 1 for n in tree.query_ball_point(spots, CROWD_PX)])
+    strength = sigmas[tuple(np.floor(spots).astype(int).T)]
+    # In foam, the spot nearest a ship's place may be a wave: there it has to be brighter.
+    candidate = np.flatnonzero((others < CROWD) | (strength >= 5 * FLOOR))
+    pairs = close_pairs(spots[candidate], places, SHIP_M)
+    ships = []
+    taken = np.zeros(len(spots), bool)
+    for d, s in pairs:
+        pixels = spot(sigmas, spots[candidate[d]], 0.5)
+        on_it = np.hypot(*(pixels + 0.5 - places[s]).T).min() <= 2
+        # Reports are good to a pixel or two, and a wake moves the spot's middle.
+        ships.append([*(places[s] if on_it else pixels.mean(0) + 0.5), s])
+        taken[candidate[d]] = True
+    lone = others < CROWD
+    seen, looked = np.zeros(len(spots)), np.zeros(len(spots))
+    for day_spots, day_sea in elsewhere:
+        looked += _at(day_sea, spots)
+        seen += _near(spots, day_spots, FIXED_PX) & _at(day_sea, spots)
+    fixed = (seen >= 1) & (seen >= looked * FIXED_SHARE)
+    small = np.zeros(len(spots), bool)
+    for i in np.flatnonzero(lone & ~fixed & ~taken):
+        small[i] = len(spot(sigmas, spots[i], 0.2)) <= BOAT_PX
+    near_ship = _near(spots, np.array(ships)[:, :2] if ships else np.zeros((0, 2)), 20)
+    maybe = small & ~near_ship
+    return {
+        "ships": np.array(ships).reshape(-1, 3),
+        "ignore": spots[maybe],
+        "clutter": spots[~maybe & ~taken],
+    }
+
+
+def day_spots(folder: Path) -> tuple[np.ndarray, np.ndarray, tuple[int, int]]:
+    """A day's bright spots that aren't in a crowd, and its clear open sea, as packed bits
+    and their shape: what ``prepare`` needs of a window's other days."""
+    from scipy.spatial import cKDTree
+
+    image, _, sea, _, _ = load(folder)
+    spots, _ = bright_spots(image[3], sea, FLOOR)
+    if len(spots):
+        near = cKDTree(spots).query_ball_point(spots, CROWD_PX)
+        spots = spots[[len(n) <= CROWD for n in near]]
+    return spots, np.packbits(sea, axis=1), sea.shape
+
+
+def prepare(folder: Path, others: list[tuple] = ()) -> str:
+    """Write a scene's input (input.npy), its clear open sea (sea.npy), the sea to learn from
+    (learn.npy) and its labels (labels.json); ``others`` are the ``day_spots`` of the same
+    window's other days."""
+    image, water, sea, ships, places = load(folder)
+    sigmas = brightness(image[3], sea)
+    spots, _ = bright_spots(image[3], sea, FLOOR)
+    elsewhere = []
+    for other_spots, packed, shape in others:
+        if shape == sea.shape:
+            elsewhere.append((other_spots, np.unpackbits(packed, axis=1, count=shape[1]) > 0))
+    found = label(sigmas, spots, places, elsewhere)
+    lengths = np.array([s["length"] or np.nan for s in ships], float)
+    lengths[~(lengths > 0)] = np.nan
+    on_sea = _at(sea, places)
+    seen = np.zeros(len(places), bool)
+    seen[found["ships"][:, 2].astype(int)] = True
+    unseen = places[~seen & _at(water, places)]
+    np.save(folder / "input.npy", scale(image, sea))
+    np.save(folder / "sea.npy", sea.astype(np.uint8))
+    np.save(folder / "learn.npy", water.astype(np.uint8))  # clouds too: they are no ships
+    labels = {
+        "scene": folder.name,
+        "open_sea_km2": round(float(sea.sum()) * PIXEL_M**2 / 1e6, 1),
+        "ships": [[r, c, lengths[int(s)], "spot"] for r, c, s in found["ships"].tolist()],
+        "ignore": found["ignore"].tolist(),
+        "unseen": unseen.tolist(),
+        "clutter": found["clutter"].tolist(),
+        "ais": np.column_stack([places, lengths])[on_sea].tolist(),
+    }
+    (folder / "labels.json").write_text(json.dumps(labels))
+    return (
+        f"{folder.name}: {int(on_sea.sum())} ships reporting on the clear open sea, "
+        f"{len(labels['ships'])} labeled; of the other bright spots, {len(found['clutter'])} are "
+        f"no ship and {len(found['ignore'])} may be; {len(unseen)} ships not seen"
+    )
+
+
+def _window(folder: Path) -> str:
+    return json.loads((folder / "scene.json").read_text())["window"]
+
+
+# --- training -----------------------------------------------------------------------------
+
+
+class Images(Scenes):
+    """Prepared Sentinel-2 scenes. Half the crops are around a ship, a quarter around a bright
+    spot that is no ship, and a quarter anywhere on the sea; the last two from each scene as
+    often, as the days with clutter are not the ones with ships."""
+
+    spread = SPREAD
+    doubt = DOUBT
+
+    def __init__(self, folders: list[Path]):
+        super().__init__(folders)
+        for item, folder in zip(self.items, folders, strict=True):
+            labels = json.loads((folder / "labels.json").read_text())
+            item["clutter"] = np.array(labels["clutter"], np.float64).reshape(-1, 2)
+            unseen = np.array(labels["unseen"], np.float64).reshape(-1, 2)
+            item["doubt"] = np.repeat([self.doubt, 0.0], [len(item["ignore"]), len(unseen)])
+            item["ignore"] = np.concatenate([item["ignore"], unseen])
+            item["learn"] = np.load(folder / "learn.npy", mmap_mode="r")
+        self.ships = np.array([len(s["ships"]) for s in self.items], float)
+
+    def place(self, rng: np.random.Generator) -> tuple[dict, int, int]:
+        kind = rng.random()
+        if kind < 0.5 and self.ships.sum():
+            scene = self.items[rng.choice(len(self.items), p=self.ships / self.ships.sum())]
+            points = scene["ships"]
+        else:
+            scene = self.items[rng.integers(len(self.items))]
+            points = scene["clutter"] if kind < 0.75 else []
+        height, width = scene["sea"].shape
+        if len(points):
+            row, col = points[rng.integers(len(points))]
+            top = int(row) - CROP // 2 + int(rng.integers(-96, 97))
+            left = int(col) - CROP // 2 + int(rng.integers(-96, 97))
+        else:
+            for _ in range(20):
+                top, left = int(rng.integers(0, height - CROP)), int(rng.integers(0, width - CROP))
+                if scene["learn"][top + CROP // 2, left + CROP // 2]:
+                    break
+        return scene | {"sea": scene["learn"]}, top, left
+
+    def vary(self, image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        """Sun and haze change how bright things are, and each band a little by itself."""
+        return super().vary(image * np.float32(rng.uniform(0.8, 1.2)), rng)
+
+
+# --- the baseline and the comparison ------------------------------------------------------
+
+
+def bright_areas(sigmas: np.ndarray, level: float) -> tuple[np.ndarray, np.ndarray]:
+    """The connected areas at least ``level`` above the sea: their middles ``(N, 2)`` and
+    sizes in pixels."""
+    from scipy import ndimage
+
+    areas, n = ndimage.label(sigmas >= level, np.ones((3, 3)))
+    r, c = np.nonzero(areas)
+    which = areas[r, c]
+    size = np.bincount(which, minlength=n + 1)[1:]
+    middles = [np.bincount(which, v + 0.5, n + 1)[1:] / size for v in (r, c)]
+    return np.stack(middles, 1), size
+
+
+def baseline_curve(folder: Path) -> list[list[tuple[int, int]]]:
+    """For each choice of limits, and each of ``LEVELS``: ships found, and areas without one."""
+    from scipy.spatial import cKDTree
+
+    image, _, sea, _, _ = load(folder)
+    sigmas = brightness(image[3], sea)
+    ais = np.array(json.loads((folder / "labels.json").read_text())["ais"]).reshape(-1, 3)
+    out = [[] for _ in range(len(LARGEST) * len(CROWDS))]
+    for level in LEVELS:
+        middles, size = bright_areas(sigmas, level)
+        others = np.zeros(len(middles))
+        if len(middles):
+            near = cKDTree(middles).query_ball_point(middles, CROWD_PX, return_length=True)
+            others = near - 1
+        for k, (largest, crowd) in enumerate((a, b) for a in LARGEST for b in CROWDS):
+            keep = np.ones(len(middles), bool)
+            if largest:
+                keep &= size <= largest
+            if crowd:
+                keep &= others < crowd
+            found = len(close_pairs(middles[keep], ais[:, :2], TOLERANCE_M))
+            out[k].append((found, int(keep.sum()) - found))
+    return out
+
+
+def found_at(curve: np.ndarray, unmatched: float) -> float:
+    """Ships a curve of (found, unmatched) finds with ``unmatched`` detections without a
+    ship, interpolated between its thresholds."""
+    curve = curve[np.lexsort((curve[:, 0], curve[:, 1]))]
+    best = np.maximum.accumulate(curve[:, 0])
+    return float(np.interp(unmatched, curve[:, 1], best))
+
+
+def evaluate(args) -> None:
+    import torch
+
+    from groundtruth.radar import RadarDetector
+    from groundtruth.train import pick_device
+
+    folders = sorted(p for p in args.scenes.iterdir() if (p / "labels.json").exists())
+    tune = sorted(p for p in args.tune.iterdir() if (p / "labels.json").exists())
+    with ProcessPoolExecutor(args.workers) as pool:
+        curves = np.array(list(pool.map(baseline_curve, tune + folders)), float)
+    km2 = lambda paths: sum(  # noqa: E731
+        json.loads((p / "labels.json").read_text())["open_sea_km2"] for p in paths
+    )
+    tuned = curves[: len(tune)].sum(0)
+    allowed = args.target_unmatched * km2(tune) / 1000
+    choice = int(np.argmax([found_at(c, allowed) for c in tuned]))
+    limits = [(a, b) for a in LARGEST for b in CROWDS][choice]
+    by_scene = curves[len(tune) :, choice]
+    curve, sea = by_scene.sum(0), km2(folders)
+    scenes = Images(folders)
+    ships = sum(len(s["ais"]) for s in scenes.items)
+    print(f"{len(folders)} scenes, {sea:.0f} km2 of clear open sea, {ships} reporting ships")
+    print(f"baseline, tuned on {len(tune)} scenes: largest {limits[0]} px, crowd {limits[1]}")
+    for level, (found, unmatched) in zip(LEVELS, curve, strict=True):
+        print(f"  {level:6.1f}: {found:3.0f} found, {1000 * unmatched / sea:6.1f} per 1,000 km2")
+    device = pick_device(args.device)
+    for path in args.model:
+        checkpoint = torch.load(path, map_location=device, weights_only=False)
+        model = RadarDetector(bands=len(BANDS)).to(device)
+        model.load_state_dict(checkpoint["model"])
+        results = detect(model, scenes, device)
+        m = at_threshold(results, checkpoint["threshold"])
+        same = found_at(curve, m["unmatched"])
+        print(f"{path.stem}, threshold {checkpoint['threshold']:.2f} from the validation scenes:")
+        print(
+            f"  found {m['found']} of {ships}, {m['unmatched']} unmatched, "
+            f"{m['unmatched_per_1000_km2']:.1f} per 1,000 km2; the baseline finds {same:.0f} "
+            f"with as many unmatched"
+        )
+        print(f"  by length {m['by_length']}")
+        print(f"  length {length_error(m['lengths'], m['estimates'])}")
+        net = np.array(
+            [[at_threshold(results, t)[k] for k in ("found", "unmatched")] for t in args.levels],
+            float,
+        )
+        for rate in (10, 20, 40, 80, 160):
+            n = rate * sea / 1000
+            print(f"  at {rate:3d}: {found_at(net, n):5.0f}, baseline {found_at(curve, n):5.0f}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    prep = commands.add_parser("prepare", help="labels and inputs of scene folders")
+    prep.add_argument("scenes", type=Path, nargs="+")
+    prep.add_argument("--workers", type=int, default=3)
+    run = commands.add_parser("train", help="train the network")
+    run.add_argument("--train", type=Path, required=True, help="folder of prepared scenes")
+    run.add_argument("--val", type=Path, help="folder of prepared scenes to set the threshold")
+    run.add_argument("--out", type=Path, default=MODEL)
+    run.add_argument("--steps", type=int, default=3000)
+    run.add_argument("--batch-size", type=int, default=32)
+    run.add_argument("--lr", type=float, default=2e-3)
+    run.add_argument("--seed", type=int, default=0)
+    run.add_argument("--device", default="auto")
+    test = commands.add_parser("evaluate", help="measure networks and the baseline")
+    test.add_argument("scenes", type=Path)
+    test.add_argument("--tune", type=Path, required=True, help="scenes to set the baseline on")
+    test.add_argument("--model", type=Path, nargs="+", default=[MODEL])
+    test.add_argument("--device", default="auto")
+    test.add_argument("--workers", type=int, default=3)
+    for command in (run, test):
+        command.add_argument(
+            "--target-unmatched",
+            type=float,
+            default=40.0,
+            help="detections without a reporting ship per 1,000 km2 to allow",
+        )
+    args = parser.parse_args(argv)
+    if args.command == "prepare":
+        folders = [f for f in args.scenes if (f / "ais.csv").exists()]
+        # Other days are looked up within the same split only.
+        same = lambda a, b: a != b and a.parent == b.parent and _window(a) == _window(b)  # noqa: E731
+        with ProcessPoolExecutor(args.workers) as pool:
+            days = dict(zip(folders, pool.map(day_spots, folders), strict=True))
+            others = [[days[o] for o in folders if same(o, f)] for f in folders]
+            for line in pool.map(prepare, folders, others):
+                print(line, flush=True)
+    elif args.command == "train":
+        train(args, scenes_of=Images, bands=len(BANDS))
+    else:
+        args.levels = np.round(np.arange(0.05, 0.96, 0.025), 3)
+        evaluate(args)
+
+
+if __name__ == "__main__":
+    main()
