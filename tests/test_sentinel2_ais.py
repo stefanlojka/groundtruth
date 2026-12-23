@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("rasterio")
 pytest.importorskip("scipy")
 
-from sentinel2_ais import baseline, bright_spots, look, standout, tile_time
+from sentinel2_ais import baseline, bright_spots, covered, look, pick_pass, standout, tile_time
 
 SEA = 1100
 
@@ -107,3 +107,35 @@ def test_a_tiles_own_time_is_read_from_its_metadata(tmp_path):
     when, x, y = tile_time(item, "")
     assert when.isoformat() == "2026-07-15T10:44:57.437407+00:00"
     assert (x, y) == (600_000, 6_400_020)
+
+
+def _item(orbit, tile, processed, west, east, south=55.0, north=56.0):
+    ring = [[west, south], [east, south], [east, north], [west, north], [west, south]]
+    return {
+        "id": f"S2C_MSIL2A_20260306T103021_{orbit}_{tile}_{processed}",
+        "geometry": {"type": "Polygon", "coordinates": [ring]},
+    }
+
+
+def test_the_window_is_covered_by_outlines_not_tiles():
+    window = [10.0, 55.2, 11.0, 55.8]
+    assert covered([_item("R065", "T32VNH", "1", 9.0, 10.5)], window) == pytest.approx(
+        0.5, abs=0.04
+    )
+    halves = [_item("R065", "T32VNH", "1", 9.0, 10.5), _item("R065", "T32VPH", "1", 10.5, 12.0)]
+    assert covered(halves, window) == 1.0
+    assert covered([_item("R065", "T32VNH", "1", 12.0, 13.0)], window) == 0.0
+
+
+def test_one_pass_is_picked_and_not_mixed_with_another():
+    window = [10.0, 55.2, 11.0, 55.8]
+    items = [
+        _item("R065", "T32VPH", "20260306T140000", 10.6, 12.0),  # covers the east only
+        _item("R108", "T32VPH", "20260306T150000", 9.0, 12.0),  # the same tile, all of it
+        _item("R108", "T32VPH", "20260306T120000", 9.0, 12.0),  # an older processing
+    ]
+    tiles, share = pick_pass(items, window)
+    assert share == 1.0
+    assert [t["id"].split("_")[3:] for t in tiles.values()] == [
+        ["R108", "T32VPH", "20260306T150000"]
+    ]

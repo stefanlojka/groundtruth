@@ -76,6 +76,43 @@ def tile_time(item: dict, token: str):
     return _time(when), float(x), float(y)
 
 
+def covered(items: list[dict], bbox: list[float], steps: int = 30) -> float:
+    """The share of ``bbox`` (degrees) inside the outlines of ``items``, from a grid of
+    points: catalog cloud cover and coverage are a whole tile's, not the window's."""
+    lon, lat = np.meshgrid(*(np.linspace(bbox[i], bbox[i + 2], steps) for i in (0, 1)))
+    hit = np.zeros(lon.shape, bool)
+    for item in items:
+        shape = item["geometry"]
+        polygons = [shape["coordinates"]] if shape["type"] == "Polygon" else shape["coordinates"]
+        for polygon in polygons:
+            x, y = np.asarray(polygon[0], np.float64).T
+            # A point is inside if a ray from it eastward crosses the outline an odd number
+            # of times.
+            for x0, y0, x1, y1 in zip(x[:-1], y[:-1], x[1:], y[1:], strict=True):
+                if y0 != y1:
+                    crosses = ((y0 > lat) != (y1 > lat)) & (
+                        lon < x0 + (lat - y0) * (x1 - x0) / (y1 - y0)
+                    )
+                    hit ^= crosses
+    return float(hit.mean())
+
+
+def pick_pass(items: list[dict], bbox: list[float]) -> tuple[dict, float]:
+    """The tiles ``{name: item}`` of the day's pass that covers most of ``bbox``, the newest
+    processing of each, and how much of it they cover. A day can have two passes, on
+    neighboring orbits, that each show only part of a window, at times minutes apart: mixing
+    them would put ships in the wrong place."""
+    passes: dict[str, dict] = {}
+    for item in sorted(items, key=lambda f: f["id"]):
+        _, _, _, orbit, tile, _ = item["id"].split("_")
+        passes.setdefault(orbit, {})[tile] = item
+    if not passes:
+        return {}, 0.0
+    shares = {orbit: covered(list(tiles.values()), bbox) for orbit, tiles in passes.items()}
+    best = max(passes, key=lambda orbit: (shares[orbit], orbit))
+    return passes[best], shares[best]
+
+
 def fetch_scene(day: str, bbox: list[float], out_root: Path, name: str = "") -> Path:
     """Write the day's image of ``bbox`` (degrees), a cloud mask and a water mask into
     ``out_root``/<day>, or <day>_<name> for a named window; returns that folder."""
@@ -85,9 +122,7 @@ def fetch_scene(day: str, bbox: list[float], out_root: Path, name: str = "") -> 
 
     query = {"collections": ["sentinel-2-l2a"], "bbox": bbox, "limit": 100}
     query["datetime"] = f"{day}T00:00:00Z/{day}T23:59:59Z"
-    tiles = {}
-    for item in sorted(_get_json(f"{STAC}/search", query)["features"], key=lambda f: f["id"]):
-        tiles[item["id"].split("_")[4]] = item  # the newest processing of each tile
+    tiles, share = pick_pass(_get_json(f"{STAC}/search", query)["features"], bbox)
     if not tiles:
         sys.exit(f"no Sentinel-2 image of {bbox} on {day}")
 
@@ -147,6 +182,7 @@ def fetch_scene(day: str, bbox: list[float], out_root: Path, name: str = "") -> 
             f.write(mask, 1)
     info = {
         "items": sorted(t["id"] for t in tiles.values()),
+        "covered": round(share, 3),
         "window": name,
         "start": first.isoformat(),
         "end": last.isoformat(),
