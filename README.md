@@ -565,9 +565,11 @@ and a ship can lack AIS for ordinary reasons, such as poor reception.
 **On xView3.** The network was also measured on the 50 validation scenes of xView3, from
 seas around the world, scored by xView3's detection rule on its 15,790 high- and
 medium-confidence labels, in 1.38 million km² of water (where xView3's depth map is below
-0 m). Nothing was trained or tuned on xView3. The rule, set beforehand after looking at one
-scene: the network is better only if all three training runs, at the thresholds set on the
-Danish windows, score a higher F1 than CFAR at its best threshold on these scenes.
+0 m). Nothing was trained or tuned on xView3. The rule, set after looking at one scene and
+before the rest: the network is better only if all three training runs score a higher F1
+than CFAR at its best threshold on these scenes. It didn't say at which threshold the runs
+count. The stricter reading, chosen after seeing the results, is the one set on the Danish
+windows.
 
 | | Found | False | F1 |
 | ------------------------------------------------ | ----- | ------ | ----- |
@@ -577,12 +579,12 @@ Danish windows, score a higher F1 than CFAR at its best threshold on these scene
 | CFAR at its best threshold here, 18 dB | 5,173 | 3,769 | 0.418 |
 | three runs at their best thresholds here, 0.55 to 0.6 | 6,844 to 7,084 | 6,581 to 7,191 | 0.462 to 0.473 |
 
-So the rule is not met. At the thresholds both came with, the network beats CFAR in 47 or
+So, read that way, the rule is not met. At the thresholds both came with, the network beats CFAR in 47 or
 48 of the 50 scenes, but the threshold set on Danish windows lets through too many false
 detections here, and CFAR tuned on these scenes does better. Tuned on them too, all three
-runs beat it, though that choice was made after seeing the results. About 60% of the
-network's false detections are in 12 large open-ocean scenes with few labels; whether they
-are clutter or vessels without a label hasn't been checked.
+runs beat it, but with thresholds picked on the scenes they are scored on. 12 of the 50
+scenes hold about 60% of the network's false detections; whether these are clutter or
+vessels without a label hasn't been checked.
 
 Found, at the thresholds both came with:
 
