@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import json
+import struct
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -172,6 +174,51 @@ def test_ais_reports_are_kept_by_time_place_and_kind(tmp_path):
         "7.0",
     )
     assert [r["mmsi"] for r in csv.DictReader((evening / "ais.csv").open())] == ["6"]
+
+
+def test_us_reports_are_read_like_danish_ones(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+
+    folder = tmp_path / "scene"
+    folder.mkdir()
+    (folder / "scene.json").write_text(json.dumps(INFO))
+    at = lambda hour, minute, second=0: datetime(2026, 12, 13, hour, minute, second)  # noqa: E731
+    rows = [
+        # time, class, lat, lon, sog, heading, name, type, length
+        (at(1, 0), "A", 56.0, 11.0, 1.0, 90, "NIGHT", 70, 100.0),
+        (at(5, 10), "A", 56.0, 11.0, 1.0, 90, "EARLY", 70, 100.0),
+        (at(5, 30), "A", 56.0, 11.01, 10.5, 88, "ONE", 70, 120.0),
+        (at(5, 30), "B", 58.0, 11.0, 1.0, 90, "ELSEWHERE", 70, 100.0),
+        (at(5, 30), None, 56.0, 11.0, 1.0, 90, "STATION", 70, 100.0),
+        (at(5, 47, 10), "B", 56.0, 11.0, None, None, None, None, None),
+    ]
+    when, kind, lat, lon, sog, heading, name, code, length = map(list, zip(*rows, strict=True))
+    table = pa.table(
+        {
+            "mmsi": pa.array(range(1, 7), pa.int32()),
+            "base_date_time": pa.array(when, pa.timestamp("ms")),
+            "sog": pa.array(sog, pa.float32()),
+            "cog": pa.array(sog, pa.float32()),
+            "heading": pa.array(heading, pa.int32()),
+            "vessel_name": name,
+            "vessel_type": pa.array(code, pa.int32()),
+            "length": pa.array(length, pa.float32()),
+            "transceiver": kind,
+            "geometry": [struct.pack("<bIdd", 1, 1, x, y) for x, y in zip(lon, lat, strict=True)],
+        }
+    )
+    archive = tmp_path / "ais-2026-12-13.parquet"
+    pq.write_table(table, archive, row_group_size=2)  # the first group is from other hours
+    extract_ais(archive, [folder])
+    first, last = csv.DictReader((folder / "ais.csv").open())
+    assert (first["mmsi"], first["lat"], first["lon"]) == ("3", "56.0", "11.01")
+    assert (first["time"], first["sog"]) == ("2026-12-13T05:30:00+00:00", "10.5")
+    assert (first["name"], first["type"], first["length"]) == ("ONE", "Cargo", "120.0")
+    assert (last["mmsi"], last["sog"], last["type"], last["name"]) == ("6", "nan", "Undefined", "")
+    # Without its antenna's place, a ship is where its reports put it.
+    ships = {ship["mmsi"]: ship for ship in ships_at_pass(folder)}
+    assert ships["3"]["length"] == 120.0
 
 
 def test_the_open_sea_leaves_a_strip_along_the_coast():

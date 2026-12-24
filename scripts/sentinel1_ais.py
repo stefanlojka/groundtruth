@@ -17,7 +17,8 @@ with no ship nearby, which are false alarms or ships not reporting (the interest
 Microsoft's Planetary Computer, without an account, and the WorldCover land-cover map's
 water class for the same window as the water mask; only the window is downloaded. `ais`
 keeps the reports from 15 minutes either side of each scene's pass, reading the day's file
-once. `compare` runs the CFAR detector of scripts/xview3.py, writes the result as GeoJSON
+once; it also takes the daily files of US waters (https://marinecadastre.gov/ais, GeoParquet).
+`compare` runs the CFAR detector of scripts/xview3.py, writes the result as GeoJSON
 beside each scene, and sums up several scenes.
 
 A ship's AIS position is that of its GPS antenna, which AIS also places relative to the
@@ -37,6 +38,7 @@ import argparse
 import csv
 import io
 import json
+import struct
 import sys
 import urllib.request
 import zipfile
@@ -197,6 +199,78 @@ AIS_COLUMNS = ["time", "mmsi", "lat", "lon", "sog", "cog", "heading", "length", 
 AIS_COLUMNS += ["to_bow", "to_stern", "to_port", "to_starboard"]
 
 
+def _danish_reports(archive: Path, windows: list[tuple]):
+    """The ships' reports in a daily file of the Danish Maritime Authority, each as its time
+    and a row of ``AIS_COLUMNS``."""
+    with zipfile.ZipFile(archive) as z:
+        (member,) = [n for n in z.namelist() if n.endswith(".csv")]
+        reader = csv.reader(io.TextIOWrapper(z.open(member), encoding="utf-8", errors="replace"))
+        header = [h.lstrip("# ").strip() for h in next(reader)]
+        col = {name: header.index(name) for name in header}
+        for row in reader:
+            when = datetime.strptime(row[col["Timestamp"]], "%d/%m/%Y %H:%M:%S")
+            when = when.replace(tzinfo=UTC)
+            if not any(first <= when <= last for first, last, _, _ in windows):
+                continue
+            if row[col["Type of mobile"]] not in ("Class A", "Class B"):
+                continue
+            values = [when.isoformat(), row[col["MMSI"]]]
+            values += [_number(row[col[c]]) for c in ("Latitude", "Longitude")]
+            values += [_number(row[col[c]]) for c in ("SOG", "COG", "Heading", "Length")]
+            values += [row[col["Ship type"]], row[col["Name"]]]
+            values += [_number(row[col[c]]) if c in col else float("nan") for c in "ABCD"]
+            yield when, values
+
+
+def _ship_type(code: float) -> str:
+    """The kind of ship an AIS ship type number stands for, as the Danish files name it."""
+    if not np.isfinite(code):
+        return "Undefined"
+    special = {30: "Fishing", 31: "Towing", 32: "Towing", 36: "Sailing", 37: "Pleasure"}
+    tens = {4: "HSC", 5: "Service", 6: "Passenger", 7: "Cargo", 8: "Tanker"}
+    return special.get(int(code), tens.get(int(code) // 10, "Other"))
+
+
+def _us_reports(archive: Path, windows: list[tuple]):
+    """The same from a daily file of the United States' MarineCadastre, which has a ship's
+    length but not where its antenna is. Parts of the file from other hours aren't read."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    file = pq.ParquetFile(archive)
+    column = file.schema_arrow.names.index("base_date_time")
+    numbers = ["sog", "cog", "heading", "length", "vessel_type"]
+    # The file's times are UTC without saying so.
+    spans = [tuple(t.replace(tzinfo=None) for t in window[:2]) for window in windows]
+    for i in range(file.num_row_groups):
+        times = file.metadata.row_group(i).column(column).statistics
+        known = times is not None and times.has_min_max
+        if known and all(times.min > last or times.max < first for first, last in spans):
+            continue
+        when = file.read_row_group(i, columns=["base_date_time"])["base_date_time"]
+        near = [pc.and_(pc.greater_equal(when, a), pc.less_equal(when, b)) for a, b in spans]
+        keep = near[0]
+        for other in near[1:]:
+            keep = pc.or_(keep, other)
+        if not pc.any(keep).as_py():
+            continue
+        names = ["base_date_time", "mmsi", *numbers, "vessel_name", "transceiver", "geometry"]
+        rows = file.read_row_group(i, columns=names).filter(keep).to_pylist()
+        for row in rows:
+            if row["transceiver"] not in ("A", "B") or row["geometry"] is None:
+                continue
+            order, kind, lon, lat = struct.unpack("<bIdd", row["geometry"])
+            if (order, kind) != (1, 1):
+                raise ValueError(f"{archive.name}: a position isn't a little-endian WKB point")
+            at = row["base_date_time"].replace(tzinfo=UTC)
+            sog, cog, heading, length, code = (
+                float("nan") if row[n] is None else float(row[n]) for n in numbers
+            )
+            values = [at.isoformat(), str(row["mmsi"]), lat, lon, sog, cog, heading, length]
+            values += [_ship_type(code), row["vessel_name"] or "", *[float("nan")] * 4]
+            yield at, values
+
+
 def extract_ais(archive: Path, folders: list[Path]) -> None:
     """Each scene's AIS reports, from 15 minutes before to 15 minutes after its pass and
     within its box, as ais.csv in its folder, in one pass over the day's archive. Only
@@ -212,30 +286,17 @@ def extract_ais(archive: Path, folders: list[Path]) -> None:
     kept = [0] * len(windows)
     for out in writers:
         out.writerow(AIS_COLUMNS)
-    with zipfile.ZipFile(archive) as z:
-        (member,) = [n for n in z.namelist() if n.endswith(".csv")]
-        reader = csv.reader(io.TextIOWrapper(z.open(member), encoding="utf-8", errors="replace"))
-        header = [h.lstrip("# ").strip() for h in next(reader)]
-        col = {name: header.index(name) for name in header}
-        for row in reader:
-            when = datetime.strptime(row[col["Timestamp"]], "%d/%m/%Y %H:%M:%S")
-            when = when.replace(tzinfo=UTC)
-            near = [k for k, (first, last, _, _) in enumerate(windows) if first <= when <= last]
-            if not near or row[col["Type of mobile"]] not in ("Class A", "Class B"):
-                continue
-            lat, lon = _number(row[col["Latitude"]]), _number(row[col["Longitude"]])
-            values = [when.isoformat(), row[col["MMSI"]], lat, lon]
-            values += [_number(row[col[c]]) for c in ("SOG", "COG", "Heading", "Length")]
-            values += [row[col["Ship type"]], row[col["Name"]]]
-            values += [_number(row[col[c]]) if c in col else float("nan") for c in "ABCD"]
-            for k in near:
-                west, south, east, north = windows[k][2]
-                if (
-                    south - margin <= lat <= north + margin
-                    and west - margin <= lon <= east + margin
-                ):
-                    writers[k].writerow(values)
-                    kept[k] += 1
+    reports = _us_reports if archive.suffix == ".parquet" else _danish_reports
+    for when, values in reports(archive, windows):
+        lat, lon = values[2:4]
+        for k, (first, last, (west, south, east, north), _) in enumerate(windows):
+            if (
+                first <= when <= last
+                and south - margin <= lat <= north + margin
+                and west - margin <= lon <= east + margin
+            ):
+                writers[k].writerow(values)
+                kept[k] += 1
     for f, n, w in zip(files, kept, windows, strict=True):
         f.close()
         print(f"{w[3].name}: {n} reports kept")
@@ -569,7 +630,7 @@ def main(argv: list[str] | None = None) -> None:
     scene.add_argument("--name", default="", help="name of the window, for its folder")
     scene.add_argument("--out", type=Path, default=ROOT / "data" / "sentinel1")
     ais = commands.add_parser("ais", help="keep the AIS reports around the scenes' passes")
-    ais.add_argument("archive", type=Path, help="a daily aisdk-YYYY-MM-DD.zip")
+    ais.add_argument("archive", type=Path, help="aisdk-YYYY-MM-DD.zip or ais-YYYY-MM-DD.parquet")
     ais.add_argument("scenes", type=Path, nargs="+", help="scene folders of that day")
     run = commands.add_parser("compare", help="run CFAR and compare it with AIS")
     run.add_argument("scenes", type=Path, nargs="+")

@@ -29,8 +29,9 @@ dev = [
 rareplanes = [
     "rasterio>=1.4",
 ]
-# Sentinel-1 radar scenes of xView3, and their scoring (scripts/xview3.py).
+# Satellite scenes, their scoring, and ship position reports (scripts/xview3.py, sentinel*.py).
 sentinel1 = [
+    "pyarrow>=21",
     "rasterio>=1.4",
     "scipy>=1.13",
 ]
