@@ -129,6 +129,7 @@ def test_ships_with_few_reports_are_placed_if_it_is_known_where_they_were(tmp_pa
     (tmp_path / "scene.json").write_text(json.dumps(INFO))
     # The pass reaches 56.0 N at 05:32:10. All reports before and after are over 10 minutes apart.
     rest = [11.0, 10, 0, 100, "Cargo", ""]
+    still = [11.0, 0.1, 0, 100, "Cargo", ""]
     _ais(
         tmp_path,
         [
@@ -136,18 +137,27 @@ def test_ships_with_few_reports_are_placed_if_it_is_known_where_they_were(tmp_pa
             ["2026-12-13T05:20:10+00:00", "1", 55.99, *rest],
             ["2026-12-13T05:33:10+00:00", "1", 56.0, *rest],
             # Neither is near, but it lay in the same place before and after.
-            ["2026-12-13T05:27:10+00:00", "2", 56.0, *rest],
-            ["2026-12-13T05:40:10+00:00", "2", 56.0002, *rest],
+            ["2026-12-13T04:27:10+00:00", "2", 56.0, *still],
+            ["2026-12-13T05:40:10+00:00", "2", 56.001, *still],
+            # It lay still too, but its later report is only 60 s away: placed by that one.
+            ["2026-12-13T05:20:10+00:00", "6", 56.0, *still],
+            ["2026-12-13T05:33:10+00:00", "6", 56.001, *still],
             # It moved 1.1 km in between: left out.
-            ["2026-12-13T05:27:10+00:00", "3", 56.0, *rest],
-            ["2026-12-13T05:40:10+00:00", "3", 56.01, *rest],
+            ["2026-12-13T05:27:10+00:00", "3", 56.0, *still],
+            ["2026-12-13T05:40:10+00:00", "3", 56.01, *still],
+            # In the same place, but under way or at an unknown speed: left out.
+            ["2026-12-13T05:27:10+00:00", "4", 56.0, *still],
+            ["2026-12-13T05:40:10+00:00", "4", 56.0, *rest],
+            ["2026-12-13T05:27:10+00:00", "5", 56.0, *still],
+            ["2026-12-13T05:40:10+00:00", "5", 56.0, 11.0, "nan", *still[2:]],
         ],
     )
     ships = {s["mmsi"]: s["lat"] for s in ships_at_pass(tmp_path)}
-    assert set(ships) == {"1", "2"}
+    assert set(ships) == {"1", "2", "6"}
+    assert ships["6"] == pytest.approx(56.001 - 0.1 * 1852 / 3600 * 60 / 111_320, abs=1e-6)
     north_m = -10 * 1852 / 3600 * 60
     assert ships["1"] == pytest.approx(56.0 + north_m / 111_320, abs=1e-5)
-    assert 56.0 < ships["2"] < 56.0002
+    assert 56.0008 < ships["2"] < 56.001  # nearer the report that is nearer in time
 
 
 def test_a_ship_is_placed_at_its_centre_not_its_antenna(tmp_path):
@@ -205,9 +215,14 @@ def test_ais_reports_are_kept_by_time_place_and_kind(tmp_path):
     lines = [
         "13/12/2026 05:30:00,Class A,1,56.0,11.0,,,10.1,90.0,88,,,ONE,Cargo,,,120,,,,,,100,20,5,7",
         "13/12/2026 05:30:00,Base Station,2,56.0,11.0" + "," * 21,  # not a ship
-        "13/12/2026 05:10:00,Class A,3,56.0,11.0,,,1,1" + "," * 17,  # too early
+        "13/12/2026 03:30:00,Class A,3,56.0,11.0,,,1,1" + "," * 17,  # too early
+        # Between 15 minutes and 2 hours away, a ship's nearest report on each side is kept.
+        "13/12/2026 05:00:00,Class A,7,56.01,11.0,,,0,1" + "," * 17,
+        "13/12/2026 05:10:00,Class A,7,56.02,11.0,,,0,1" + "," * 17,
         "13/12/2026 05:40:00,Class B,4,58.0,11.0,,,1,1" + "," * 17,  # elsewhere
         "13/12/2026 05:47:10,Class B,5,56.0,11.0,,,1,1,,,,FIVE" + "," * 13,  # 14:50 after
+        "13/12/2026 07:10:00,Class A,7,56.03,11.0,,,0,1" + "," * 17,
+        "13/12/2026 07:20:00,Class A,7,56.04,11.0,,,0,1" + "," * 17,
         "13/12/2026 17:01:00,Class A,6,56.0,11.0,,,1,1" + "," * 17,  # the evening pass
     ]
     archive = tmp_path / "aisdk-2026-12-13.zip"
@@ -215,7 +230,8 @@ def test_ais_reports_are_kept_by_time_place_and_kind(tmp_path):
         z.writestr("aisdk-2026-12-13.csv", header + "\n".join(lines) + "\n")
     extract_ais(archive, [morning, evening])
     rows = list(csv.DictReader((morning / "ais.csv").open()))
-    assert [r["mmsi"] for r in rows] == ["1", "5"]
+    assert [r["mmsi"] for r in rows] == ["1", "5", "7", "7"]
+    assert sorted(r["lat"] for r in rows[2:]) == ["56.02", "56.03"]
     assert (rows[0]["sog"], rows[0]["length"], rows[0]["name"]) == ("10.1", "120.0", "ONE")
     assert (rows[0]["heading"], rows[0]["to_bow"], rows[0]["to_starboard"]) == (
         "88.0",
@@ -236,7 +252,7 @@ def test_us_reports_are_read_like_danish_ones(tmp_path):
     rows = [
         # time, class, lat, lon, sog, heading, name, type, length
         (at(1, 0), "A", 56.0, 11.0, 1.0, 90, "NIGHT", 70, 100.0),
-        (at(5, 10), "A", 56.0, 11.0, 1.0, 90, "EARLY", 70, 100.0),
+        (at(3, 10), "A", 56.0, 11.0, 1.0, 90, "EARLY", 70, 100.0),
         (at(5, 30), "A", 56.0, 11.01, 10.5, 88, "ONE", 70, 120.0),
         (at(5, 30), "B", 58.0, 11.0, 1.0, 90, "ELSEWHERE", 70, 100.0),
         (at(5, 30), None, 56.0, 11.0, 1.0, 90, "STATION", 70, 100.0),
@@ -281,7 +297,7 @@ def test_reports_of_port_areas_are_read_like_danish_ones(tmp_path):
     rows = [
         # ship, time, lat, lon, sog, cog, heading
         (1, at(5, 30), 56.0, 11.01, 10.5, 90.0, 88),
-        (1, at(7, 0), 56.0, 11.0, 1.0, 90.0, 90),
+        (1, at(8, 0), 56.0, 11.0, 1.0, 90.0, 90),
         (2, at(5, 29), 58.0, 11.0, 1.0, 90.0, 90),  # elsewhere
         (3, at(5, 33), 56.0, 11.0, None, None, None),
         (0, at(5, 33), 56.0, 11.0, 1.0, 90.0, 90),  # no ship's number
@@ -317,10 +333,10 @@ def test_piraeus_reports_are_read_like_danish_ones(tmp_path):
     folder = tmp_path / "scene"
     folder.mkdir()
     (folder / "scene.json").write_text(json.dumps(INFO))
-    at = lambda minute: datetime(2026, 12, 13, 5, minute, tzinfo=UTC).timestamp() * 1000  # noqa: E731
+    at = lambda minute, hour=5: datetime(2026, 12, 13, hour, minute, tzinfo=UTC).timestamp() * 1000  # noqa: E731
     lines = [
         "timestamp,vessel_id,lon,lat,heading,speed,course",
-        f"{at(59):.0f},late,11.0,56.0,90,1.0,90.0",  # the file isn't in order of time
+        f"{at(59, 7):.0f},late,11.0,56.0,90,1.0,90.0",  # the file isn't in order of time
         f"{at(30):.0f},one,11.01,56.0,88,10.5,90.0",
         f"{at(30):.0f},elsewhere,11.0,58.0,88,1.0,90.0",
         f"{at(33):.0f},two,11.0,56.0,,0.0,",

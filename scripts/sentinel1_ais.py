@@ -56,8 +56,10 @@ TOKENS = "https://planetarycomputer.microsoft.com/api/sas/v1/token"
 WATER_CLASS = 80  # WorldCover land-cover map: permanent water bodies
 MAX_GAP_S = 600.0  # a ship is placed between two reports at most this far apart
 MAX_AGE_S = 180.0  # or from one report at most this far from the pass
-STILL_M = 50.0  # or where it lay, if its reports before and after are at most this far apart
+STILL_M = 200.0  # or where it lay, if its reports before and after are at most this far apart
+STILL_KNOTS = 1.0  # and both slower than this
 AIS_WINDOW = timedelta(minutes=15)
+STILL_WINDOW = timedelta(hours=2)  # reports this far from the pass show where a ship lay
 TOLERANCE_M = 200.0
 # Sentinel-1's orbit and its interferometric wide swath (IW) mode.
 INCLINATION_DEG = 98.18
@@ -345,17 +347,19 @@ def _port_reports(archive: Path, windows: list[tuple]):
 
 def extract_ais(archive: Path, folders: list[Path]) -> None:
     """Each scene's AIS reports, from 15 minutes before to 15 minutes after its pass and
-    within its box, as ais.csv in its folder, in one pass over the day's archive. Only
-    ships (AIS class A and B) are kept."""
+    within its box, as ais.csv in its folder, in one pass over the day's archive. Of each
+    ship's reports up to 2 hours before and after, the nearest on either side are kept too.
+    Only ships (AIS class A and B) are kept."""
     windows = []
     for folder in folders:
         info = json.loads((folder / "scene.json").read_text())
         start, end = (_time(info[k]) for k in ("start", "end"))
-        windows.append((start - AIS_WINDOW, end + AIS_WINDOW, info["bbox"], folder))
+        windows.append((start - STILL_WINDOW, end + STILL_WINDOW, info["bbox"], folder))
     margin = 0.05
     files = [(w[3] / "ais.csv").open("w", newline="") for w in windows]
     writers = [csv.writer(f) for f in files]
     kept = [0] * len(windows)
+    nearest: list[dict] = [{} for _ in windows]  # beyond AIS_WINDOW, by ship and side
     for out in writers:
         out.writerow(AIS_COLUMNS)
     reports = _us_reports if archive.suffix == ".parquet" else _danish_reports
@@ -371,8 +375,18 @@ def extract_ais(archive: Path, folders: list[Path]) -> None:
                 and south - margin <= lat <= north + margin
                 and west - margin <= lon <= east + margin
             ):
-                writers[k].writerow(values)
-                kept[k] += 1
+                early = first + STILL_WINDOW - AIS_WINDOW - when
+                late = when - (last - STILL_WINDOW + AIS_WINDOW)
+                away = max(early, late)
+                if away <= timedelta(0):
+                    writers[k].writerow(values)
+                    kept[k] += 1
+                    continue
+                side = values[1], early > late
+                if side not in nearest[k] or away < nearest[k][side][0]:
+                    nearest[k][side] = away, values
+    for out, more in zip(writers, nearest, strict=True):
+        out.writerows(values for _, values in more.values())
     for f, n, w in zip(files, kept, windows, strict=True):
         f.close()
         print(f"{w[3].name}: {n} reports kept")
@@ -382,7 +396,7 @@ def ships_at_pass(folder: Path) -> list[dict]:
     """Each ship's position when the satellite passed over it, interpolated between its
     reports before and after, if they are at most 10 minutes apart. Otherwise a ship is placed
     by the speed and course of its nearest report, if that is at most 3 minutes away, or where
-    it lay, if it was in the same place before and after. Others are left out."""
+    it lay, if it lay in the same place before and after. Others are left out."""
     info = json.loads((folder / "scene.json").read_text())
     start = datetime.fromisoformat(info["start"].replace("Z", "+00:00"))
     tracks: dict[str, list[dict]] = {}
@@ -404,7 +418,8 @@ def ships_at_pass(folder: Path) -> list[dict]:
         if between and times[j] - times[i] > MAX_GAP_S:
             east = (lons[j] - lons[i]) * np.cos(np.radians(lats[i]))
             moved = np.hypot(lats[j] - lats[i], east) * 111_320
-            between = abs(dt) > MAX_AGE_S and moved <= STILL_M
+            slow = all(float(reports[n]["sog"]) < STILL_KNOTS for n in (i, j))
+            between = abs(dt) > MAX_AGE_S and moved <= STILL_M and slow
         if between:
             share = 0.0 if times[j] == times[i] else (t - times[i]) / (times[j] - times[i])
             lat = lats[i] + share * (lats[j] - lats[i])
