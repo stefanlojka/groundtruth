@@ -271,6 +271,28 @@ def _us_reports(archive: Path, windows: list[tuple]):
             yield at, values
 
 
+def _piraeus_reports(archive: Path, windows: list[tuple]):
+    """The same from a year of the Piraeus AIS dataset, a file per month, not in order of time.
+    It names ships by a made-up number and holds neither their length nor their type."""
+    unknown = float("nan")
+    months = {f"{t:%b%Y}".lower() for window in windows for t in window[:2]}
+    spans = [tuple(t.timestamp() * 1000 for t in window[:2]) for window in windows]
+    with zipfile.ZipFile(archive) as z:
+        names = [n for n in z.namelist() if n.removesuffix(".csv")[-7:] in months]
+        for name in names:
+            with io.TextIOWrapper(z.open(name), encoding="utf-8", newline="") as file:
+                for row in csv.DictReader(file):
+                    at = float(row.get("t") or row["timestamp"])  # named so in 2019, 2017-18
+                    if not any(first <= at <= last for first, last in spans):
+                        continue
+                    when = datetime.fromtimestamp(at / 1000, UTC)
+                    values = [when.isoformat(), row["vessel_id"]]
+                    values += [
+                        _number(row[k]) for k in ("lat", "lon", "speed", "course", "heading")
+                    ]
+                    yield when, [*values, unknown, "Undefined", "", *[unknown] * 4]
+
+
 def extract_ais(archive: Path, folders: list[Path]) -> None:
     """Each scene's AIS reports, from 15 minutes before to 15 minutes after its pass and
     within its box, as ais.csv in its folder, in one pass over the day's archive. Only
@@ -287,6 +309,8 @@ def extract_ais(archive: Path, folders: list[Path]) -> None:
     for out in writers:
         out.writerow(AIS_COLUMNS)
     reports = _us_reports if archive.suffix == ".parquet" else _danish_reports
+    if archive.name.startswith("unipi_ais_dynamic"):
+        reports = _piraeus_reports
     for when, values in reports(archive, windows):
         lat, lon = values[2:4]
         for k, (first, last, (west, south, east, north), _) in enumerate(windows):

@@ -6,7 +6,7 @@ import csv
 import json
 import struct
 import zipfile
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -219,6 +219,31 @@ def test_us_reports_are_read_like_danish_ones(tmp_path):
     # Without its antenna's place, a ship is where its reports put it.
     ships = {ship["mmsi"]: ship for ship in ships_at_pass(folder)}
     assert ships["3"]["length"] == 120.0
+
+
+def test_piraeus_reports_are_read_like_danish_ones(tmp_path):
+    folder = tmp_path / "scene"
+    folder.mkdir()
+    (folder / "scene.json").write_text(json.dumps(INFO))
+    at = lambda minute: datetime(2026, 12, 13, 5, minute, tzinfo=UTC).timestamp() * 1000  # noqa: E731
+    lines = [
+        "timestamp,vessel_id,lon,lat,heading,speed,course",
+        f"{at(59):.0f},late,11.0,56.0,90,1.0,90.0",  # the file isn't in order of time
+        f"{at(30):.0f},one,11.01,56.0,88,10.5,90.0",
+        f"{at(30):.0f},elsewhere,11.0,58.0,88,1.0,90.0",
+        f"{at(33):.0f},two,11.0,56.0,,0.0,",
+    ]
+    archive = tmp_path / "unipi_ais_dynamic_2026.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("README.md", "")
+        z.writestr("unipi_ais_dynamic_nov2026.csv", "not read")
+        z.writestr("unipi_ais_dynamic_dec2026.csv", "\n".join(lines) + "\n")
+    extract_ais(archive, [folder])
+    first, last = csv.DictReader((folder / "ais.csv").open())
+    assert (first["time"], first["mmsi"]) == ("2026-12-13T05:30:00+00:00", "one")
+    assert (first["lat"], first["lon"], first["sog"]) == ("56.0", "11.01", "10.5")
+    assert (first["cog"], first["heading"], first["length"]) == ("90.0", "88.0", "nan")
+    assert (last["mmsi"], last["heading"], last["type"]) == ("two", "nan", "Undefined")
 
 
 def test_the_open_sea_leaves_a_strip_along_the_coast():
