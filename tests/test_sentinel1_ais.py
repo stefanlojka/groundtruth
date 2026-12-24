@@ -27,7 +27,31 @@ from sentinel1_ais import (  # noqa: E402
     satellite_heading,
     ships_at_pass,
     summary,
+    water_mask,
 )
+
+
+def test_sea_beyond_the_land_cover_map_is_water(tmp_path, monkeypatch):
+    # The map's tile ends in the middle: water, then land, then nothing, off the coast.
+    from rasterio.transform import from_origin
+
+    grid = from_origin(600_000, 6_200_000, 10, 10)
+    cover = np.zeros((1, 6, 8), np.uint8)
+    cover[0, :, :3], cover[0, :, 3:5] = 80, 30
+    path = tmp_path / "map.tif"
+    kind = {"driver": "GTiff", "width": 8, "height": 6, "count": 1, "dtype": "uint8"}
+    with rasterio.open(path, "w", crs="EPSG:32632", transform=grid, nodata=0, **kind) as out:
+        out.write(cover)
+    tile = {"id": "map_2021_N54E009", "assets": {"map": {"href": str(path)}}}
+    monkeypatch.setattr("sentinel1_ais._get_json", lambda *args: {"features": [tile]})
+    monkeypatch.setattr("sentinel1_ais._signed", lambda href, collection: href)
+    water, tiles = water_mask([10, 55, 11, 56], (6, 12), grid, "EPSG:32632")
+    assert water[0].tolist() == [1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1]
+    assert tiles == ["map_2021_N54E009"]
+
+
+def test_all_of_a_window_without_land_is_open_sea():
+    assert open_sea(np.ones((40, 40), np.uint8), 200.0).all()
 
 
 def test_a_ship_keeps_the_detection_beside_it():

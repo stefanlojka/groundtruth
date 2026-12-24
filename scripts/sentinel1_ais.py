@@ -90,12 +90,13 @@ def _signed(href: str, collection: str) -> str:
 
 
 def water_mask(bbox: list[float], shape, transform, crs) -> tuple[np.ndarray, list[str]]:
-    """1 on the WorldCover land-cover map's water and 0 elsewhere, on the given grid, and the
-    IDs of the map tiles read."""
+    """1 on the WorldCover land-cover map's water and 0 on its land, on the given grid, and the
+    IDs of the map tiles read. The map holds all land but ends some way off the coast: where
+    it has nothing is open sea."""
     import rasterio
     from rasterio.warp import Resampling, reproject
 
-    water = np.zeros(shape, np.uint8)
+    water = np.ones(shape, np.uint8)
     found = _get_json(f"{STAC}/search", {"collections": ["esa-worldcover"], "bbox": bbox})
     # IDs end in the tile's name and sort by year: keep the newest map of each tile.
     tiles = sorted(found["features"], key=lambda t: t["id"])
@@ -110,7 +111,7 @@ def water_mask(bbox: list[float], shape, transform, crs) -> tuple[np.ndarray, li
                 dst_crs=crs,
                 resampling=Resampling.nearest,
             )
-        water |= landcover == WATER_CLASS
+        water[(landcover != 0) & (landcover != WATER_CLASS)] = 0
     return water, sorted(t["id"] for t in newest.values())
 
 
@@ -532,6 +533,8 @@ def open_sea(water: np.ndarray, coast_m: float) -> np.ndarray:
     """Water at least ``coast_m`` from land; land beyond the array's edge is not known."""
     from scipy import ndimage
 
+    if np.all(water):  # with no land, the distance to it is not defined
+        return np.ones(np.shape(water), bool)
     return ndimage.distance_transform_edt(water > 0) * 10.0 >= coast_m
 
 
