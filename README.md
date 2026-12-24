@@ -333,7 +333,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 191 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 192 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 60 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -648,7 +648,9 @@ $S1 export                         # models/radar/ships.onnx for `groundtruth ra
 
 A detector trained on AIS reports alone, with no one labeling an image, finds 91% of the
 reporting ships on days it wasn't trained on, in the waters it was trained in. In US waters,
-which it had never seen, it finds 72 to 76%, with twice as many unmatched detections.
+which it had never seen, it finds 72 to 76%, with twice as many unmatched detections. Near
+Piraeus, at its own threshold, it does no better than a simple brightness baseline, in a test
+weakened by missing reports.
 `groundtruth optical` runs it.
 
 **A first look** showed that the reports can label the images. `scripts/sentinel2_ais.py`
@@ -767,7 +769,8 @@ evaluated once, and none was left out:
   1,000 km² in one window off Miami to 123 in one off New York.
 - **Most misses score too low rather than not at all.** For 127 of the 164 ships run 3 misses,
   it has a detection within 200 m that scores below its threshold, some of them by chance.
-  That suggests training images from more seas would help, which hasn't been tried.
+  That suggested training images from more seas would help; a [first
+  try](#training-on-two-seas-tested-in-a-third) didn't show it.
 - **Fixed objects explain few of the unmatched detections:** 46 of run 3's lie in the same
   place on both days. What the others are hasn't been checked.
 - **The ships' places are less exact for long ships.** The US records give a ship's length but
@@ -781,6 +784,55 @@ uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais \
     data/ais/ais-2024-10-19.parquet data/sentinel2/us/2024-10-19_galveston
 $S2D prepare data/sentinel2/us/*
 $S2D evaluate data/sentinel2/us --tune data/sentinel2/train
+```
+
+### Training on two seas, tested in a third
+
+Would training on US images as well help in a sea used for neither? Three new networks were
+trained with the same settings and seeds on the 23 Danish windows and 8 of the US ones (Los
+Angeles, Galveston, Chesapeake Bay and Juan de Fuca), with thresholds set on 4 Danish windows
+and the 4 of New York and Miami. The test is a window south of Piraeus, Greece, on 12 days of
+2018 and 2019, with 282 reporting ships on 13,733 km² of clear open sea. The rules were fixed
+before any detector ran there, and it was evaluated once:
+
+| Of 282 ships | Found | Unmatched per 1,000 km² | Danish-only network, as many unmatched | Baseline, as many unmatched |
+| ----- | --------- | ----- | --------- | --------- |
+| run 1 | 232 (82%) | 107.8 | 225 (80%) | 227 (80%) |
+| run 2 | 225 (80%) | 108.2 | 229 (81%) | 227 (80%) |
+| run 3 | 235 (83%) | 108.9 | 227 (80%) | 227 (80%) |
+
+- **The US images didn't help by the rule,** which asked each run for 5 points more than the
+  Danish-only network of the same seed. The differences are −1 to +3 points. With 40 unmatched
+  per 1,000 km² the new networks find fewer ships, 113 to 130 against 150 to 159. So the model
+  kept is still the one trained on Danish images.
+- **No network beats the baseline by the rule** at its own threshold, old or new. On three winter days dark
+  water is cut off at the lowest value, which upsets the baseline; without them it finds 190 of
+  231 ships, and the new networks 182 to 188.
+  Where few unmatched detections are allowed, networks do lead: at 20 per 1,000 km² on all 12
+  days, the Danish-only ones find 115 to 130 ships, the new ones 70 to 89 and the baseline 50.
+- **The threshold doesn't hold:** 108 to 109 unmatched per 1,000 km², where 20 to 60 were asked.
+- **But many ships there are missing from the reports,** which weakens this test. Of 415
+  detections run 3 takes for ships of 100 m or more, 101 have no report within 200 m in the 15
+  minutes before and after, and 70 only reports too far apart in time to place the ship. In the
+  Danish test windows it is 2 of 137. Of 48 unmatched detections looked at by eye, drawn at
+  random from those not in the same place on other days, many are plainly large ships. So the unmatched count there is no measure of false alarms, and
+  a detector is charged for finding such ships. This was seen after the test, and changes none
+  of the figures above.
+- **Little is lost in Danish waters.** On the 13 test windows, used before, the new networks find
+  337 to 343 of 384 ships, and the Danish-only ones 337 to 345 with as many unmatched.
+
+The reports are the [Piraeus AIS dataset](https://doi.org/10.5281/zenodo.6323416) (CC BY 4.0) by
+Tritsarolis, Kontoulis and Theodoridis (Data in Brief 40, 2022, 107782), from one receiver, with
+no ship lengths and many days without reports.
+
+```sh
+# data/ais/unipi_ais_dynamic_2018.zip, a year of reports; 2019-..._piraeus works the same way
+$S2 scene 2018-06-05 --bbox 23.35 37.65 23.85 37.95 --name piraeus --out data/sentinel2/piraeus
+uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais \
+    data/ais/unipi_ais_dynamic_2018.zip data/sentinel2/piraeus/2018-*
+$S2D prepare data/sentinel2/piraeus/*
+$S2D evaluate data/sentinel2/piraeus --tune data/sentinel2/mixed/train \
+    --model models/sentinel2/mixed_s0.pt --against models/sentinel2/final_s0.pt
 ```
 
 ## License

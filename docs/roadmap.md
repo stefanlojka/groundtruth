@@ -49,8 +49,12 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   waters. On 12 windows from US coasts, with nothing retrained, the runs found 72 to 76% of 602
   reporting ships with 54 to 58 unmatched detections per 1,000 km², and the baseline 65% with
   as many: still better, but the lead shrinks from 19 to 24 points to 7 to 10, and the
-  threshold lets through twice as many. Next: training on images from more seas, with the US
-  records as labels, and a test in waters used for neither.
+  threshold lets through twice as many. Training on US images as well didn't help by the rule
+  set beforehand in a third sea, near Piraeus: with as many unmatched detections, the new
+  networks found −1 to +3 points more of 282 ships than the old, and at its own threshold no
+  network beat the baseline by the rule. The test is weak, as many large ships there have no
+  usable reports. Next: a check that a sea's reports are complete enough before it is used to
+  test, then a sea that passes it.
 
 Success criteria: the Sentinel-1 detector's recall and precision on xView3 published; the
 Sentinel-2 detector measured the same way as the Sentinel-1 one, on days never used in
