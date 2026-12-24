@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "groundtruth"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "image",
  "ort",
@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "groundtruth-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
