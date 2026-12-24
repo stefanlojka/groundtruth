@@ -245,7 +245,9 @@ def prepare(folder: Path, others: list[tuple] = ()) -> str:
     seen = np.zeros(len(places), bool)
     seen[found["ships"][:, 2].astype(int)] = True
     unseen = places[~seen & _at(water, places)]
-    np.save(folder / "input.npy", scale(image, sea))
+    # Stored column by column, with a pixel's bands together: training reads small crops from
+    # disk, and row by row for each band would make it read some four times as much for each.
+    np.save(folder / "input.npy", np.asfortranarray(scale(image, sea)))
     np.save(folder / "sea.npy", sea.astype(np.uint8))
     np.save(folder / "learn.npy", water.astype(np.uint8))  # clouds too: they are no ships
     labels = {
@@ -391,14 +393,22 @@ def evaluate(args) -> None:
     for level, (found, unmatched) in zip(LEVELS, curve, strict=True):
         print(f"  {level:6.1f}: {found:3.0f} found, {1000 * unmatched / sea:6.1f} per 1,000 km2")
     device = pick_device(args.device)
-    for path in args.model:
+
+    def run(path: Path) -> tuple[float, list[dict], np.ndarray]:
         checkpoint = torch.load(path, map_location=device, weights_only=False)
         model = RadarDetector(bands=len(BANDS)).to(device)
         model.load_state_dict(checkpoint["model"])
         results = detect(model, scenes, device)
-        m = at_threshold(results, checkpoint["threshold"])
+        counts = [at_threshold(results, t) for t in args.levels]
+        net = np.array([[c["found"], c["unmatched"]] for c in counts], float)
+        return checkpoint["threshold"], results, net
+
+    others = args.against or [None] * len(args.model)
+    for path, other in zip(args.model, others, strict=True):
+        threshold, results, net = run(path)
+        m = at_threshold(results, threshold)
         same = found_at(curve, m["unmatched"])
-        print(f"{path.stem}, threshold {checkpoint['threshold']:.2f} from the validation scenes:")
+        print(f"{path.stem}, threshold {threshold:.2f} from the validation scenes:")
         print(
             f"  found {m['found']} of {ships}, {m['unmatched']} unmatched, "
             f"{m['unmatched_per_1000_km2']:.1f} per 1,000 km2; the baseline finds {same:.0f} "
@@ -410,16 +420,16 @@ def evaluate(args) -> None:
         level = int(np.argmin(np.abs(curve[:, 1] - m["unmatched"])))
         print(f"  by scene, ships found and unmatched (baseline at {LEVELS[level]:.1f}):")
         for r, simple in zip(results, by_scene[:, level], strict=True):
-            one = at_threshold([r], checkpoint["threshold"])
+            one = at_threshold([r], threshold)
             print(
                 f"    {r['name']:26} {one['found']:3} of {len(r['ais']):3}, {one['unmatched']:4} "
                 f"unmatched, {one['unmatched_per_1000_km2']:6.1f} per 1,000 km2; "
                 f"baseline {simple[0]:3.0f}, {simple[1]:4.0f} unmatched"
             )
-        net = np.array(
-            [[at_threshold(results, t)[k] for k in ("found", "unmatched")] for t in args.levels],
-            float,
-        )
+        if other:
+            before = run(other)[2]
+            same = found_at(before, m["unmatched"])
+            print(f"  {other.stem} finds {same:.0f} with as many unmatched")
         for rate in (10, 20, 40, 80, 160):
             n = rate * sea / 1000
             print(f"  at {rate:3d}: {found_at(net, n):5.0f}, baseline {found_at(curve, n):5.0f}")
@@ -444,6 +454,9 @@ def main(argv: list[str] | None = None) -> None:
     test.add_argument("scenes", type=Path)
     test.add_argument("--tune", type=Path, required=True, help="scenes to set the baseline on")
     test.add_argument("--model", type=Path, nargs="+", default=[MODEL])
+    test.add_argument(
+        "--against", type=Path, nargs="+", help="for each --model, a network to compare it with"
+    )
     test.add_argument("--device", default="auto")
     test.add_argument("--workers", type=int, default=3)
     out = commands.add_parser("export", help="write the network for `groundtruth optical`")
