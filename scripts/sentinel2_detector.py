@@ -405,10 +405,10 @@ def reports(folders: list[Path], workers: int) -> bool:
         print(f"  {folder.name:26} {near.sum():3} of {len(near):3} large ship shapes have a report")
     share = reporting / max(total, 1)
     good = total >= ENOUGH and share >= COMPLETE
-    verdict = "complete enough" if good else "not complete enough"
+    verdict = f"{'' if good else 'not '}complete enough for a test (at least {COMPLETE:.0%})"
     if total < ENOUGH:
-        verdict = f"too few to tell, under {ENOUGH}"
-    print(f"{reporting} of {total} ({share:.0%}): {verdict} for a test (at least {COMPLETE:.0%})")
+        verdict = f"too few to tell (at least {ENOUGH})"
+    print(f"{reporting} of {total} ({share:.0%}): {verdict}")
     return good
 
 
