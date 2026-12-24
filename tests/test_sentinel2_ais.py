@@ -124,6 +124,9 @@ def test_the_window_is_covered_by_outlines_not_tiles():
     )
     halves = [_item("R065", "T32VNH", "1", 9.0, 10.5), _item("R065", "T32VPH", "1", 10.5, 12.0)]
     assert covered(halves, window) == 1.0
+    # Tiles overlap: what two of them show counts once, not not at all.
+    both = [_item("R065", "T32VNH", "1", 9.0, 10.8), _item("R065", "T32VPH", "1", 10.2, 12.0)]
+    assert covered(both, window) == 1.0
     assert covered([_item("R065", "T32VNH", "1", 12.0, 13.0)], window) == 0.0
 
 

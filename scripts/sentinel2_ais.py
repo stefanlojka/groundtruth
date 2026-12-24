@@ -85,6 +85,7 @@ def covered(items: list[dict], bbox: list[float], steps: int = 30) -> float:
         polygons = [shape["coordinates"]] if shape["type"] == "Polygon" else shape["coordinates"]
         for polygon in polygons:
             x, y = np.asarray(polygon[0], np.float64).T
+            inside = np.zeros(lon.shape, bool)
             # A point is inside if a ray from it eastward crosses the outline an odd number
             # of times.
             for x0, y0, x1, y1 in zip(x[:-1], y[:-1], x[1:], y[1:], strict=True):
@@ -92,7 +93,8 @@ def covered(items: list[dict], bbox: list[float], steps: int = 30) -> float:
                     crosses = ((y0 > lat) != (y1 > lat)) & (
                         lon < x0 + (lat - y0) * (x1 - x0) / (y1 - y0)
                     )
-                    hit ^= crosses
+                    inside ^= crosses
+            hit |= inside  # tiles overlap
     return float(hit.mean())
 
 
