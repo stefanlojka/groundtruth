@@ -13,6 +13,8 @@ from sentinel2_detector import (
     clear_sky,
     found_at,
     label,
+    large_shapes,
+    reports,
     scale,
 )
 
@@ -88,3 +90,54 @@ def test_curves_are_compared_at_as_many_unmatched():
     curve = np.array([[10, 100], [8, 50], [2, 0]], float)
     assert found_at(curve, 75) == 9
     assert found_at(curve, 1000) == 10  # no more than the curve reaches
+
+
+def _ship(sigmas, row, col, length=16, width=3, bright=200):
+    sigmas[row : row + width, col : col + length] = bright
+
+
+def test_only_a_large_ship_alone_on_the_sea_is_a_large_ship_shape():
+    sigmas = _sea()
+    _ship(sigmas, 100, 100)  # 160 x 30 m
+    _ship(sigmas, 100, 300, length=5)  # a boat
+    _ship(sigmas, 200, 100)
+    sigmas[201, 116:135] = 40  # a fast boat's wake goes on behind it
+    _ship(sigmas, 300, 100, length=40, width=12)  # a cloud
+    _ship(sigmas, 300, 300)
+    sigmas[320:324, 290:330] = 30  # foam nearby
+    assert large_shapes(sigmas).round().tolist() == [[102, 108, 160]]
+
+
+@pytest.mark.parametrize(
+    ("ships", "with_report", "good", "verdict"),
+    [(40, 40, True, "complete enough"), (40, 30, False, "not complete"), (9, 9, False, "too few")],
+)
+def test_reports_are_complete_if_most_large_ships_have_one(
+    monkeypatch, capsys, ships, with_report, good, verdict
+):
+    import sentinel2_detector as detector
+
+    class Here:  # maps in this process, where the stand-in below is known
+        def __init__(self, workers): ...
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_): ...
+
+        map = staticmethod(map)
+
+    def shapes_of(folder):
+        day = int(folder.name[8:10])
+        moving = np.column_stack(
+            [np.arange(ships) * 50 + day * 10, np.full(ships, 9), [160] * ships]
+        )
+        away = np.where(np.arange(ships) < with_report, 50.0, 900.0)
+        rock = [[5000, 5000, 150]]  # there on both days, and never reports
+        return np.vstack([moving, rock]), np.append(away, 9000.0)
+
+    monkeypatch.setattr(detector, "ProcessPoolExecutor", Here)
+    monkeypatch.setattr(detector, "shapes_of", shapes_of)
+    monkeypatch.setattr(detector, "_window", lambda folder: "bay")
+    assert reports([Path("2020-01-01_bay"), Path("2020-01-02_bay")], 1) is good
+    out = capsys.readouterr().out
+    assert f"{2 * with_report} of {2 * ships} " in out and verdict in out

@@ -17,7 +17,12 @@ patches count as clear.
     $S2 prepare data/sentinel2/train/* data/sentinel2/val/*
     $S2 train --train data/sentinel2/train --val data/sentinel2/val
     $S2 evaluate data/sentinel2/test --tune data/sentinel2/train
+    $S2 reports data/sentinel2/test/*
     $S2 export                       # models/sentinel2/ships.onnx for `groundtruth optical`
+
+Before testing in a new sea, `reports` checks that its position reports are complete: it finds
+the large ships that show in the images by their shape alone, with no network, and counts how
+many have a report. A network can't be blamed for finding ships that the reports leave out.
 
 Scenes are folders made by sentinel2_ais.py's `scene` and sentinel1_ais.py's `ais` commands.
 `evaluate` counts as for radar: reporting ships on the clear open sea found within 200 m, and
@@ -86,6 +91,13 @@ LEVELS = np.round(10 * 1.2 ** np.arange(21), 1)  # the baseline's thresholds, 10
 LARGEST = (None, 400, 150)  # pixels; the limits the baseline can choose from
 CROWDS = (None, 5, 2)
 DOUBT = 0.25  # the weight in training of a small spot on its own, which may be a boat
+HULL_M = (100.0, 420.0)  # how long and
+BEAM_M = (15.0, 60.0)  # how wide a shape is that `reports` takes for a large ship;
+OFF_AXIS_M = 30.0  # none of it is farther from its axis,
+WAKE_M = 60.0  # its wake is no longer, as a fast boat's wake looks like a hull,
+HULL_SIGMAS = 60.0  # and it is at least this bright
+COMPLETE = 0.85  # a sea's reports will do for a test if this share of the shapes has one,
+ENOUGH = 30  # of at least this many
 SPREAD = 1 / 3  # how uncertain a ship's middle is, as a share of its length
 
 
@@ -318,6 +330,88 @@ class Images(Scenes):
         return super().vary(image * np.float32(rng.uniform(0.8, 1.2)), rng)
 
 
+# --- are a sea's reports complete? --------------------------------------------------------
+
+
+def large_shapes(sigmas: np.ndarray) -> np.ndarray:
+    """The long, narrow, bright shapes without a long wake that lie alone on the sea, ``(N, 3)``:
+    the row and column of the middle, and the length in meters. The shape is what is at least
+    half as bright as its brightest part; the wake is how much farther along its axis the area
+    20 standard deviations above the sea goes."""
+    from scipy import ndimage
+
+    around = np.ones((3, 3))
+    areas, _ = ndimage.label(sigmas >= 2 * FLOOR, around)
+    out = []
+    for i, box in enumerate(ndimage.find_objects(areas), 1):
+        if max(s.stop - s.start for s in box) * PIXEL_M < 0.7 * HULL_M[0]:
+            continue
+        inside = np.where(areas[box] == i, sigmas[box], 0)
+        peak = np.percentile(inside[inside > 0], 90)
+        parts, _ = ndimage.label(inside >= peak / 2, around)
+        pixels = np.argwhere(parts == np.bincount(parts.ravel())[1:].argmax() + 1)
+        middle = pixels.mean(0)
+        axes = np.linalg.svd(pixels - middle, full_matrices=False)[2]
+        if len(axes) < 2:
+            continue
+        along, across = (pixels - middle) @ axes.T[:, 0], (pixels - middle) @ axes.T[:, 1]
+        length = (np.ptp(along) + 1) * PIXEL_M
+        width = len(pixels) * PIXEL_M**2 / length
+        off = np.abs(across).max() * PIXEL_M
+        if not (HULL_M[0] <= length <= HULL_M[1] and BEAM_M[0] <= width <= BEAM_M[1]):
+            continue
+        if length < 3 * width or off > OFF_AXIS_M or peak < HULL_SIGMAS:
+            continue
+        whole = (np.argwhere(inside > 0) - middle) @ axes.T[:, 0]
+        if max(along.min() - whole.min(), whole.max() - along.max()) * PIXEL_M > WAKE_M:
+            continue
+        row, col = middle + [s.start for s in box]
+        near = tuple(slice(max(int(v) - 40, 0), int(v) + 41) for v in (row, col))
+        known = np.isfinite(sigmas[near])
+        rest = known & ~ndimage.binary_dilation(areas[near] == i, iterations=3)
+        # Clouds, surf and foam are seldom alone; land or cloud nearby hides whether they are.
+        if known.sum() < 0.9 * 81**2 or (sigmas[near][rest] >= FLOOR).mean() > 0.005:
+            continue
+        out.append((row + 0.5, col + 0.5, length))
+    return np.array(out).reshape(-1, 3)
+
+
+def shapes_of(folder: Path) -> tuple[np.ndarray, np.ndarray]:
+    """A scene's ``large_shapes``, and how far in meters each is from the nearest ship placed
+    by its reports."""
+    image, _, sea, _, places = load(folder)
+    shapes = large_shapes(brightness(image[3], sea))
+    if not len(places):
+        return shapes, np.full(len(shapes), np.inf)
+    away = np.hypot(*(shapes[:, None, :2] - places[None]).transpose(2, 0, 1))
+    return shapes, away.min(1) * PIXEL_M
+
+
+def reports(folders: list[Path], workers: int) -> bool:
+    """Print how many of the large ships that show in the scenes have a report within
+    ``TOLERANCE_M``, by scene, and whether that is enough to test a detector there. Shapes in
+    the same place on another day of the window are left out."""
+    with ProcessPoolExecutor(workers) as pool:
+        found = list(pool.map(shapes_of, folders))
+    windows = [_window(f) for f in folders]
+    total = reporting = 0
+    for i, (folder, (shapes, away)) in enumerate(zip(folders, found, strict=True)):
+        fixed = np.zeros(len(shapes), bool)
+        for j, (other, _) in enumerate(found):
+            if i != j and windows[i] == windows[j] and folder.name != folders[j].name:
+                fixed |= _near(shapes[:, :2], other[:, :2], FIXED_PX)
+        near = away[~fixed] <= TOLERANCE_M
+        total, reporting = total + len(near), reporting + int(near.sum())
+        print(f"  {folder.name:26} {near.sum():3} of {len(near):3} large ship shapes have a report")
+    share = reporting / max(total, 1)
+    good = total >= ENOUGH and share >= COMPLETE
+    verdict = "complete enough" if good else "not complete enough"
+    if total < ENOUGH:
+        verdict = f"too few to tell, under {ENOUGH}"
+    print(f"{reporting} of {total} ({share:.0%}): {verdict} for a test (at least {COMPLETE:.0%})")
+    return good
+
+
 # --- the baseline and the comparison ------------------------------------------------------
 
 
@@ -459,6 +553,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     test.add_argument("--device", default="auto")
     test.add_argument("--workers", type=int, default=3)
+    check = commands.add_parser("reports", help="check that a sea's position reports are complete")
+    check.add_argument("scenes", type=Path, nargs="+", help="scene folders with their reports")
+    check.add_argument("--workers", type=int, default=3)
     out = commands.add_parser("export", help="write the network for `groundtruth optical`")
     out.add_argument("--model", type=Path, default=MODEL)
     out.add_argument("--out", type=Path, default=MODEL.with_suffix(".onnx"))
@@ -481,6 +578,8 @@ def main(argv: list[str] | None = None) -> None:
                 print(line, flush=True)
     elif args.command == "train":
         train(args, scenes_of=Images, bands=len(BANDS))
+    elif args.command == "reports":
+        reports(args.scenes, args.workers)
     elif args.command == "export":
         export(args.model, args.out, ABOUT)
     else:

@@ -333,7 +333,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 192 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 196 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 60 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -833,6 +833,33 @@ uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais \
 $S2D prepare data/sentinel2/piraeus/*
 $S2D evaluate data/sentinel2/piraeus --tune data/sentinel2/mixed/train \
     --model models/sentinel2/mixed_s0.pt --against models/sentinel2/final_s0.pt
+```
+
+### Are a sea's reports complete?
+
+The Piraeus test showed that a sea has to be checked before it is used. `reports` does that
+without any network, which could favor seas where it does well: it takes long, narrow, bright
+shapes of 100 m or more that lie alone on the clear open sea, without a long wake and not in the
+same place on another day, and counts how many have a reporting ship within 200 m. At least 85%
+must, of at least 30 shapes:
+
+| Windows | Large ship shapes with a report | |
+| ------- | --------- | --- |
+| Danish, training and validation (limits set here) | 144 of 150 (96%) | complete enough |
+| Danish, test | 56 of 57 (98%) | complete enough |
+| US | 135 of 150 (90%) | complete enough |
+| Piraeus | 127 of 194 (65%) | not complete enough |
+
+- **It speaks for large ships only.** Smaller boats often needn't report, so detections without
+  a report still aren't all false.
+- **A sea can pass while a part of it doesn't.** Off New York it is 6 of 12, too few to tell.
+- **A first version failed the US windows,** at 82%: nearly all its shapes without a report there
+  were small, fast boats with long wakes. The limit on wakes was added because of that. Its
+  value was set on the Danish windows, and the 85% was fixed before any other sea was measured,
+  but US and Piraeus are no fresh test of the check.
+
+```sh
+$S2D reports data/sentinel2/piraeus/*   # needs each scene's image and reports, not `prepare`
 ```
 
 ## License
