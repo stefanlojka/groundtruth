@@ -54,8 +54,9 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   networks found −1 to +3 points more of 282 ships than the old, and at its own threshold no
   network beat the baseline by the rule. The test is weak, as many large ships there have no
   usable reports. `reports` now checks, without a network, how many large ships in the images
-  have a report: 96 to 98% in Danish waters, 90% in the US windows and 65% near Piraeus, where
-  it asks for 85%. Next: a third sea that passes it.
+  have a report: 97 to 98% in Danish waters, 90% in the US windows and 81% near Piraeus, where
+  it asks for 85%. None of six more seas in a free dataset of port areas passed it; Rotterdam
+  came closest, at 78% on new days. A test in a third sea waits for more complete reports.
 
 Success criteria: the Sentinel-1 detector's recall and precision on xView3 published; the
 Sentinel-2 detector measured the same way as the Sentinel-1 one, on days never used in

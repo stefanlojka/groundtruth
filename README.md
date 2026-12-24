@@ -738,9 +738,8 @@ What to know about these numbers:
   those in other seas below. The land-cover map ends some way offshore, and what lies beyond
   counted as land: 17 to 28% of three of the five Danish areas and up to 42% of the US ones, none
   near Piraeus. Ships and areas were counted on the same sea, so the rates hold for the rest.
-  Windows read now include it, and place a few more ships that report seldom (none more
-  on the Danish test windows, 4 more than the 602 in the US, 31 more than the 282 near Piraeus), so
-  figures come out slightly differently when measured again.
+  Windows read now include it, and place more of the ships that report seldom, so figures come
+  out differently when measured again, most of all near Piraeus.
 
 ```sh
 S2D="uv run --group sentinel1 python scripts/sentinel2_detector.py"
@@ -855,19 +854,33 @@ must, of at least 30 shapes:
 | Danish, training and validation (limits set here) | 145 of 150 (97%) | complete enough |
 | Danish, test | 56 of 57 (98%) | complete enough |
 | US | 135 of 150 (90%) | complete enough |
-| Piraeus | 138 of 194 (71%) | not complete enough |
+| Piraeus | 157 of 194 (81%) | not complete enough |
+| Rotterdam, 10 August and 1 September 2025 | 38 of 49 (78%) | not complete enough |
 
 - **It speaks for large ships only.** Smaller boats often needn't report, so detections without
   a report still aren't all false.
 - **A sea can pass while a part of it doesn't.** Off New York it is 6 of 12, too few to tell.
-- **Ships with few reports are placed more often since this was first measured.** A ship whose
-  reports before and after the pass were over 10 minutes apart used to be left out, even with a
-  report at the very moment or the same place in both. Without that, it was 144 of 150 in Denmark
-  and 127 of 194 near Piraeus; the other two rows and every verdict are the same.
+- **Ships at anchor are placed by reports up to 2 hours before and after the pass,** if both put
+  them in the same place, within 200 m and slower than 1 knot. With known reports hidden for 15 to
+  60 minutes on each side, at most 0.1% of the ships off Rotterdam were placed over 200 m off, and
+  at most 2.8% near Gibraltar. When first measured, ships whose reports were over 10 minutes apart
+  were left out, and it was 127 of 194 near Piraeus. The Danish and US rows use only 15 minutes on
+  each side, as no more of those reports were kept.
 - **A first version failed the US windows,** at 82%: nearly all its shapes without a report there
   were small, fast boats with long wakes. The limit on wakes was added because of that. Its
   value was set on the Danish windows, and the 85% was fixed before any other sea was measured,
   but US and Piraeus are no fresh test of the check.
+
+**No third sea passed.** The [dataset of 11 port areas](https://doi.org/10.5281/zenodo.25011020)
+(CC BY 4.0) by Hadjipieris, Dimitriou and Rotsides holds ship reports from receivers on shore.
+Six of its seas were checked on clear days in June and September 2025, and no detector was run on
+any. Two days each off Limassol (13 of 18) and near Gibraltar (12 of 21) were too few for a
+verdict, but 85% was already out of reach at 30 shapes. Cape Town (5 of 6), Gdansk (4 of 5) and the
+Solent (8 of 9) had too few large ships. Off Rotterdam, reports are plentiful but come and go for
+ships at anchor, which prompted the rule for them. With it, the four days in June it was chosen on
+reach 63 of 69 (91%). So it was tested on new days, with rules fixed before any was read, and
+failed: at least nine of the eleven shapes without a report are plainly ships. A third day, 25
+August, was left out for clouds over 11% of its sea; with it, it would be 64 of 77 (83%).
 
 ```sh
 $S2D reports data/sentinel2/piraeus/*   # needs each scene's image and reports, not `prepare`
