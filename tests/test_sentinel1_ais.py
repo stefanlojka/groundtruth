@@ -221,6 +221,49 @@ def test_us_reports_are_read_like_danish_ones(tmp_path):
     assert ships["3"]["length"] == 120.0
 
 
+def test_reports_of_port_areas_are_read_like_danish_ones(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+
+    folder = tmp_path / "scene"
+    folder.mkdir()
+    (folder / "scene.json").write_text(json.dumps(INFO))
+    at = lambda hour, minute: datetime(2026, 12, 13, hour, minute, tzinfo=UTC)  # noqa: E731
+    rows = [
+        # ship, time, lat, lon, sog, cog, heading
+        (1, at(5, 30), 56.0, 11.01, 10.5, 90.0, 88),
+        (1, at(7, 0), 56.0, 11.0, 1.0, 90.0, 90),
+        (2, at(5, 29), 58.0, 11.0, 1.0, 90.0, 90),  # elsewhere
+        (3, at(5, 33), 56.0, 11.0, None, None, None),
+        (0, at(5, 33), 56.0, 11.0, 1.0, 90.0, 90),  # no ship's number
+    ]
+    names = ["mmsi", "ts", "lat", "lon", "sog", "cog", "heading"]
+    table = pa.table(dict(zip(names, map(list, zip(*rows, strict=True)), strict=True)))
+    archive = tmp_path / "aisstream_positions_2026-12.parquet"
+    pq.write_table(table, archive, row_group_size=2)
+    static = {
+        "mmsi": [1, 1, 1, 3],
+        "ship_type": [None, 70, None, None],
+        "dim_a": [None, 90, None, 0],
+        "dim_b": [None, 30, None, 0],
+        "dim_c": [None, 5, None, 0],
+        "dim_d": [None, 15, None, 0],
+        "ship_name": ["ONE ", "ONE ", "ONE ", None],
+    }
+    pq.write_table(pa.table(static), tmp_path / "aisstream_static_2026-12.parquet")
+    extract_ais(archive, [folder])
+    first, last = csv.DictReader((folder / "ais.csv").open())
+    assert (first["time"], first["mmsi"]) == ("2026-12-13T05:30:00+00:00", "1")
+    assert (first["name"], first["type"], first["length"]) == ("ONE", "Cargo", "120.0")
+    assert [first[f"to_{side}"] for side in ("bow", "stern", "port", "starboard")] == [
+        "90.0",
+        "30.0",
+        "5.0",
+        "15.0",
+    ]
+    assert (last["mmsi"], last["sog"], last["length"], last["to_bow"]) == ("3", "nan", "nan", "nan")
+
+
 def test_piraeus_reports_are_read_like_danish_ones(tmp_path):
     folder = tmp_path / "scene"
     folder.mkdir()

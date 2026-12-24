@@ -293,6 +293,52 @@ def _piraeus_reports(archive: Path, windows: list[tuple]):
                     yield when, [*values, unknown, "Undefined", "", *[unknown] * 4]
 
 
+def _port_reports(archive: Path, windows: list[tuple]):
+    """The same from a month of the dataset of 11 port areas, aisstream_positions_*.parquet,
+    in order of ship, not of time. The ships' sizes and types come from the month's
+    aisstream_static_*.parquet next to it. Its time is when a report was received."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    sizes = ["dim_a", "dim_b", "dim_c", "dim_d"]  # to bow, stern, port and starboard
+    ships: dict[int, dict] = {}
+    static = pq.ParquetFile(archive.with_name(archive.name.replace("positions", "static")))
+    for i in range(static.num_row_groups):
+        rows = static.read_row_group(i, columns=["mmsi", "ship_type", *sizes, "ship_name"])
+        # A ship's name, type and size can come in different reports; the last known count.
+        last = rows.group_by("mmsi", use_threads=False).aggregate(
+            [(name, "last") for name in ("ship_type", *sizes, "ship_name")]
+        )
+        for row in last.to_pylist():
+            known = {k.removesuffix("_last"): v for k, v in row.items() if v is not None}
+            ships.setdefault(row["mmsi"], {}).update(known)
+    file = pq.ParquetFile(archive)
+    names = ["mmsi", "lat", "lon", "sog", "cog", "heading"]
+    for i in range(file.num_row_groups):
+        when = file.read_row_group(i, columns=["ts"])["ts"]
+        keep = pa.chunked_array([pa.array(np.zeros(len(when), bool))])
+        for first, last, *_ in windows:
+            keep = pc.or_(keep, pc.and_(pc.greater_equal(when, first), pc.less_equal(when, last)))
+        if not pc.any(keep).as_py():
+            continue
+        for row in file.read_row_group(i, columns=["ts", *names]).filter(keep).to_pylist():
+            if not row["mmsi"] or row["lat"] is None or row["lon"] is None:
+                continue
+            at, ship = row["ts"], ships.get(row["mmsi"], {})
+            values = [float("nan") if row[n] is None else float(row[n]) for n in names[1:]]
+            bow, stern, port, starboard = (float(ship.get(n) or 0) for n in sizes)
+            length = bow + stern or float("nan")
+            if not (bow and stern and port and starboard):  # the antenna's place isn't known
+                bow = stern = port = starboard = float("nan")
+            kind = _ship_type(float(ship.get("ship_type") or "nan"))
+            text = [length, kind, (ship.get("ship_name") or "").strip()]
+            yield (
+                at,
+                [at.isoformat(), str(row["mmsi"]), *values, *text, bow, stern, port, starboard],
+            )
+
+
 def extract_ais(archive: Path, folders: list[Path]) -> None:
     """Each scene's AIS reports, from 15 minutes before to 15 minutes after its pass and
     within its box, as ais.csv in its folder, in one pass over the day's archive. Only
@@ -311,6 +357,8 @@ def extract_ais(archive: Path, folders: list[Path]) -> None:
     reports = _us_reports if archive.suffix == ".parquet" else _danish_reports
     if archive.name.startswith("unipi_ais_dynamic"):
         reports = _piraeus_reports
+    elif archive.name.startswith("aisstream_positions"):
+        reports = _port_reports
     for when, values in reports(archive, windows):
         lat, lon = values[2:4]
         for k, (first, last, (west, south, east, north), _) in enumerate(windows):
