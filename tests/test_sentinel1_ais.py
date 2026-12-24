@@ -125,6 +125,31 @@ def test_ships_are_placed_where_they_were_when_the_satellite_passed(tmp_path):
     assert _east_m(ships["2"]["lon"]) == pytest.approx(10 * 1852 / 3600 * 60, rel=0.01)
 
 
+def test_ships_with_few_reports_are_placed_if_it_is_known_where_they_were(tmp_path):
+    (tmp_path / "scene.json").write_text(json.dumps(INFO))
+    # The pass reaches 56.0 N at 05:32:10. All reports before and after are over 10 minutes apart.
+    rest = [11.0, 10, 0, 100, "Cargo", ""]
+    _ais(
+        tmp_path,
+        [
+            # The later report is 60 s away: placed by its speed and course, not the older one.
+            ["2026-12-13T05:20:10+00:00", "1", 55.99, *rest],
+            ["2026-12-13T05:33:10+00:00", "1", 56.0, *rest],
+            # Neither is near, but it lay in the same place before and after.
+            ["2026-12-13T05:27:10+00:00", "2", 56.0, *rest],
+            ["2026-12-13T05:40:10+00:00", "2", 56.0002, *rest],
+            # It moved 1.1 km in between: left out.
+            ["2026-12-13T05:27:10+00:00", "3", 56.0, *rest],
+            ["2026-12-13T05:40:10+00:00", "3", 56.01, *rest],
+        ],
+    )
+    ships = {s["mmsi"]: s["lat"] for s in ships_at_pass(tmp_path)}
+    assert set(ships) == {"1", "2"}
+    north_m = -10 * 1852 / 3600 * 60
+    assert ships["1"] == pytest.approx(56.0 + north_m / 111_320, abs=1e-5)
+    assert 56.0 < ships["2"] < 56.0002
+
+
 def test_a_ship_is_placed_at_its_centre_not_its_antenna(tmp_path):
     # Heading east, with the antenna 90 m from the bow, 10 m from the stern, 16 m from
     # starboard and 4 m from port: the centre is 40 m ahead and 6 m to starboard (south).

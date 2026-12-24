@@ -54,6 +54,9 @@ from xview3 import scan_scene  # noqa: E402
 STAC = "https://planetarycomputer.microsoft.com/api/stac/v1"
 TOKENS = "https://planetarycomputer.microsoft.com/api/sas/v1/token"
 WATER_CLASS = 80  # WorldCover land-cover map: permanent water bodies
+MAX_GAP_S = 600.0  # a ship is placed between two reports at most this far apart
+MAX_AGE_S = 180.0  # or from one report at most this far from the pass
+STILL_M = 50.0  # or where it lay, if its reports before and after are at most this far apart
 AIS_WINDOW = timedelta(minutes=15)
 TOLERANCE_M = 200.0
 # Sentinel-1's orbit and its interferometric wide swath (IW) mode.
@@ -377,8 +380,9 @@ def extract_ais(archive: Path, folders: list[Path]) -> None:
 
 def ships_at_pass(folder: Path) -> list[dict]:
     """Each ship's position when the satellite passed over it, interpolated between its
-    reports before and after; ships with reports on one side only are placed by speed and
-    course, if the report is at most 3 minutes old."""
+    reports before and after, if they are at most 10 minutes apart. Otherwise a ship is placed
+    by the speed and course of its nearest report, if that is at most 3 minutes away, or where
+    it lay, if it was in the same place before and after. Others are left out."""
     info = json.loads((folder / "scene.json").read_text())
     start = datetime.fromisoformat(info["start"].replace("Z", "+00:00"))
     tracks: dict[str, list[dict]] = {}
@@ -393,19 +397,20 @@ def ships_at_pass(folder: Path) -> list[dict]:
         lons = np.array([float(r["lon"]) for r in reports])
         times = np.array([r["t"] for r in reports])
         t = float(pass_time(info, np.array([np.median(lats)]))[0])
-        before, after = times <= t, times >= t
-        if before.any() and after.any():
-            i, j = np.flatnonzero(before)[-1], np.flatnonzero(after)[0]
+        i, j = np.searchsorted(times, t, "right") - 1, np.searchsorted(times, t, "left")
+        k = int(np.argmin(np.abs(times - t)))
+        dt = t - times[k]
+        between = i >= 0 and j < len(times)
+        if between and times[j] - times[i] > MAX_GAP_S:
+            east = (lons[j] - lons[i]) * np.cos(np.radians(lats[i]))
+            moved = np.hypot(lats[j] - lats[i], east) * 111_320
+            between = abs(dt) > MAX_AGE_S and moved <= STILL_M
+        if between:
             share = 0.0 if times[j] == times[i] else (t - times[i]) / (times[j] - times[i])
             lat = lats[i] + share * (lats[j] - lats[i])
             lon = lons[i] + share * (lons[j] - lons[i])
-            gap = times[j] - times[i]
-            if gap > 600:
-                continue
         else:
-            k = np.flatnonzero(before)[-1] if before.any() else np.flatnonzero(after)[0]
-            dt = t - times[k]
-            if abs(dt) > 180:
+            if abs(dt) > MAX_AGE_S:
                 continue
             sog, cog = float(reports[k]["sog"]), float(reports[k]["cog"])
             lat, lon = lats[k], lons[k]

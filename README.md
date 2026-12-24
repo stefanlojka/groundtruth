@@ -333,7 +333,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 200 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 201 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 60 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -738,7 +738,9 @@ What to know about these numbers:
   those in other seas below. The land-cover map ends some way offshore, and what lies beyond
   counted as land: 17 to 28% of three of the five Danish areas and up to 42% of the US ones, none
   near Piraeus. Ships and areas were counted on the same sea, so the rates hold for the rest.
-  Windows read now include it.
+  Windows read now include it, and place a few more ships that report seldom (none more
+  on the Danish test windows, 4 more than the 602 in the US, 31 more than the 282 near Piraeus), so
+  figures come out slightly differently when measured again.
 
 ```sh
 S2D="uv run --group sentinel1 python scripts/sentinel2_detector.py"
@@ -850,14 +852,18 @@ must, of at least 30 shapes:
 
 | Windows | Large ship shapes with a report | |
 | ------- | --------- | --- |
-| Danish, training and validation (limits set here) | 144 of 150 (96%) | complete enough |
+| Danish, training and validation (limits set here) | 145 of 150 (97%) | complete enough |
 | Danish, test | 56 of 57 (98%) | complete enough |
 | US | 135 of 150 (90%) | complete enough |
-| Piraeus | 127 of 194 (65%) | not complete enough |
+| Piraeus | 138 of 194 (71%) | not complete enough |
 
 - **It speaks for large ships only.** Smaller boats often needn't report, so detections without
   a report still aren't all false.
 - **A sea can pass while a part of it doesn't.** Off New York it is 6 of 12, too few to tell.
+- **Ships with few reports are placed more often since this was first measured.** A ship whose
+  reports before and after the pass were over 10 minutes apart used to be left out, even with a
+  report at the very moment or the same place in both. Without that, it was 144 of 150 in Denmark
+  and 127 of 194 near Piraeus; the other two rows and every verdict are the same.
 - **A first version failed the US windows,** at 82%: nearly all its shapes without a report there
   were small, fast boats with long wakes. The limit on wakes was added because of that. Its
   value was set on the Danish windows, and the 85% was fixed before any other sea was measured,
