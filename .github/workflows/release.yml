@@ -43,6 +43,8 @@ jobs:
           grep -E '^bright +12 +8 +8 +1\.000' scan.txt
           "$bin" radar -m "$fixtures/radar.onnx" "$fixtures/radar_scene" | tee radar.txt
           grep '^radar brightness: 1 found' radar.txt
+          "$bin" optical -m "$fixtures/optical.onnx" "$fixtures/optical_scene" | tee optical.txt
+          grep '^optical brightness: 1 found' optical.txt
       - name: Package
         run: |
           version=$(cargo metadata --no-deps --format-version 1 \
@@ -86,9 +88,10 @@ jobs:
           merge-multiple: true
       - name: Fetch the trained models from the web demo
         run: |
-          mkdir -p models/radar
+          mkdir -p models/radar models/sentinel2
           for file in planes.onnx planes.json ships.onnx ships.json \
-                      radar/ships.onnx radar/ships.json; do
+                      radar/ships.onnx radar/ships.json \
+                      sentinel2/ships.onnx sentinel2/ships.json; do
             curl -sSfL -o "models/$file" \
               "https://huggingface.co/spaces/stefanlojka/groundtruth/resolve/main/models/$file"
           done
@@ -102,6 +105,10 @@ jobs:
           "$bin" radar -m models/radar/ships.onnx \
             crates/groundtruth/tests/fixtures/radar_scene | tee radar.txt
           grep '^radar ships: 1 found' radar.txt
+          "$bin" info models/sentinel2/ships.onnx
+          "$bin" optical -m models/sentinel2/ships.onnx \
+            crates/groundtruth/tests/fixtures/optical_scene | tee optical.txt
+          grep '^optical ships: 1 found' optical.txt
           zip -qr "dist/groundtruth-models-$GITHUB_REF_NAME.zip" models/*  # unpacks to models/
       - name: Create a draft release
         env:

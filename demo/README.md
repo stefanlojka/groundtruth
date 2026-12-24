@@ -70,3 +70,11 @@ Beach scene none.
 use: it is here for the [command-line
 tool](https://github.com/stefanlojka/groundtruth#command-line). It is trained on modified
 Copernicus Sentinel data (2026) and other sources, credited in `models/radar/ships.json`.
+
+`models/sentinel2/` holds one for Sentinel-2 optical images, also for the command-line tool only.
+It learned from ships' position reports in Danish waters. On days it wasn't trained on, it finds
+91% of the reporting ships there and 73% in US waters, with about twice as many other
+detections. Near Piraeus it was no better than looking for bright spots, in a test weakened by
+missing reports. It works only by day, under a clear sky and at least 200 m from land. The [project's
+page](https://github.com/stefanlojka/groundtruth#ships-in-sentinel-2-images) has the full
+results, and `models/sentinel2/ships.json` the credits.

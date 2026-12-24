@@ -90,6 +90,19 @@ def cached_scores(model: Model, model_path: Path, scene_path: Path, stride: int,
     return path
 
 
+def copy_command_line_models(models_dir: Path, out: Path) -> None:
+    """The page doesn't use the radar and Sentinel-2 models, but releases take their models
+    from the Space."""
+    for sensor, script in (("radar", "sentinel1"), ("sentinel2", "sentinel2")):
+        paths = [models_dir / sensor / f"ships{suffix}" for suffix in (".onnx", ".json")]
+        if all(p.is_file() for p in paths):
+            (out / sensor).mkdir()
+            for path in paths:
+                shutil.copy2(path, out / sensor / path.name)
+        else:
+            print(f"no {sensor} model (scripts/{script}_detector.py export): left out")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", type=Path, default=ROOT / "dist" / "space")
@@ -119,14 +132,7 @@ def main() -> None:
             shutil.copy2(args.models_dir / f"{task}{suffix}", out / "models" / f"{task}{suffix}")
         models[task] = Model(out / "models" / f"{task}.onnx")  # fails early if broken
 
-    # The page doesn't use the radar model, but releases take their models from the Space.
-    radar = [args.models_dir / "radar" / f"ships{suffix}" for suffix in (".onnx", ".json")]
-    if all(p.is_file() for p in radar):
-        (out / "models" / "radar").mkdir()
-        for path in radar:
-            shutil.copy2(path, out / "models" / "radar" / path.name)
-    else:
-        print("no radar model (scripts/sentinel1_detector.py export): left out")
+    copy_command_line_models(args.models_dir, out / "models")
 
     tiles = {task: load_tiles(task, args.data_dir) for task in TASKS}
     index = []

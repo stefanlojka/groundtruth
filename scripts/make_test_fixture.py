@@ -16,9 +16,10 @@ and 100 m long. Pixels without data (NaN) score 0.
 the sea's level in near infrared and 1 at 5, in the network's units.
 
 ``radar_scene/`` is a scene for either radar model: 128 x 128 pixels of 10 m of noisy sea in
-UTM zone 32N, with one ship, brightest amidships, in the middle.
+UTM zone 32N, with one ship, brightest amidships, in the middle. ``optical_scene/`` is the same
+for either Sentinel-2 model.
 
-    uv run python scripts/make_test_fixture.py
+    uv run --group sentinel1 python scripts/make_test_fixture.py
 """
 
 import json
@@ -88,13 +89,17 @@ def build_ship_model(name: str, bands: int, band: int, dark: float, bright: floa
     return model
 
 
+def ship_shape(side: int) -> np.ndarray:
+    """A ship heading north-east in the middle of a square scene, 1 amidships, 0 far from it."""
+    rows, cols = np.mgrid[:side, :side]
+    along, across = (cols - rows) / 2**0.5, (cols + rows - side) / 2**0.5
+    return np.exp(-((along / 5) ** 2) - (across / 1.5) ** 2)
+
+
 def write_radar_scene(folder: Path) -> None:
     side = 128
     rng = np.random.default_rng(0)
-    rows, cols = np.mgrid[:side, :side]
-    # A ship heading north-east, below the 0 dB at which every cell of radar.onnx scores 1.
-    along, across = (cols - rows) / 2**0.5, (cols + rows - side) / 2**0.5
-    ship = 18 * np.exp(-((along / 5) ** 2) - (across / 1.5) ** 2)
+    ship = 18 * ship_shape(side)  # below the 0 dB at which every cell of radar.onnx scores 1
     folder.mkdir(exist_ok=True)
     geotags = {
         33550: (10.0, 10.0, 0.0),  # pixel size
@@ -114,6 +119,25 @@ def write_radar_scene(folder: Path) -> None:
         path = folder / f"{name}.tif"
         image.save(path, tiffinfo=info, compression="tiff_adobe_deflate")
     (folder / "scene.json").write_text(json.dumps({"start": "2026-12-11T05:32:00Z"}) + "\n")
+
+
+def write_optical_scene(folder: Path) -> None:
+    import rasterio
+    from rasterio.transform import from_origin
+
+    side = 128
+    rng = np.random.default_rng(0)
+    # The sea's level and noise in B02, B03, B04 and B08, in steps of 5 to keep the file small.
+    sea = np.array([1300, 1250, 1150, 1100])[:, None, None]
+    image = sea + rng.normal(0, 15, (4, side, side)) + 3000 * ship_shape(side)
+    folder.mkdir(exist_ok=True)
+    grid = {"driver": "GTiff", "width": side, "height": side, "crs": "EPSG:32632"}
+    grid |= {"transform": from_origin(600_000, 6_200_000, 10, 10), "compress": "deflate"}
+    with rasterio.open(folder / "image.tif", "w", count=4, dtype="uint16", **grid) as out:
+        out.write((image / 5).round().astype(np.uint16) * 5)
+    for name in ("clear", "water"):
+        with rasterio.open(folder / f"{name}.tif", "w", count=1, dtype="uint8", **grid) as out:
+            out.write(np.ones((1, side, side), np.uint8))
 
 
 def main() -> None:
@@ -156,7 +180,8 @@ def main() -> None:
     }
     (OUT_DIR / "optical.json").write_text(json.dumps(optical, indent=2) + "\n")
     write_radar_scene(OUT_DIR / "radar_scene")
-    print(f"wrote the brightness, radar and optical models and a radar scene in {OUT_DIR}")
+    write_optical_scene(OUT_DIR / "optical_scene")
+    print(f"wrote the brightness, radar and optical models and two scenes in {OUT_DIR}")
 
 
 if __name__ == "__main__":

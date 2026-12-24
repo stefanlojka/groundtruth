@@ -249,8 +249,8 @@ optical ships: 53 found in 13.0s
 `--history`, and `verify` can't repeat these reports either. A scene of about 6,000 × 7,000
 pixels takes under 30 seconds on an M1 Pro's CPU and 1.5 GB of memory. On four such scenes it
 found the same ships as the Python code the network was measured with, scores within 0.0005,
-but for one that scored 0.3001 at a threshold of 0.3. No release includes the model yet; the
-commands [below](#ships-in-sentinel-2-images) train and export one.
+but for one that scored 0.3001 at a threshold of 0.3. Releases include the trained model from
+version 0.4.0; the commands [below](#ships-in-sentinel-2-images) train and export one.
 
 ### Web demo
 
@@ -333,7 +333,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 201 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 202 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 60 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -907,9 +907,11 @@ free for any lawful use, in the terrain-corrected form that Microsoft's Planetar
 licenses under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); on position
 reports published by the Danish Maritime Authority; and on the water of the
 [WorldCover](https://doi.org/10.5281/zenodo.7254221) land-cover map, also CC BY 4.0. The
-model holds none of the ships' reports or identities. Its description file carries the
-credits these sources ask for, and `groundtruth info` prints them: pass them on with the
-model.
+Sentinel-2 ship detector is trained on Copernicus Sentinel images of the same year and the same
+two other sources. The models hold none of the ships' reports or identities. Their description
+files carry the credits these sources ask for, and `groundtruth info` prints them: pass them on
+with the models. The Authority names no license for its ship reports; see
+[DISCLAIMER.md](DISCLAIMER.md#imagery-and-data).
 
 The no military use condition covers the code only: the datasets, the models trained on them
 and the images derived from them come under the datasets' terms.

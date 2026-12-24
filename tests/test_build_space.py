@@ -1,9 +1,10 @@
-"""The Space builder's georeferencing of example scenes from the dataset tiles cut from them."""
+"""The Space builder's georeferencing of example scenes from the dataset tiles cut from them,
+and the models it copies for the command-line tool."""
 
 import numpy as np
 import pytest
 
-from build_space import MIN_TILES, georeference
+from build_space import MIN_TILES, copy_command_line_models, georeference
 from groundtruth.data import DATASETS, TileSet
 
 # lon = lon0 + a col + b row, lat = lat0 + d col + e row: 3 m pixels near San Francisco, turned
@@ -44,3 +45,16 @@ def test_tiles_that_disagree_by_more_than_a_pixel_are_refused():
     tiles.coordinates[0, 0] += 10 * TRUE[1]  # one tile placed 10 pixels to the east
     with pytest.raises(ValueError, match="disagree by up to"):
         georeference(scene, tiles)
+
+
+def test_a_command_line_model_is_copied_only_with_its_description(tmp_path, capsys):
+    models, out = tmp_path / "models", tmp_path / "out"
+    out.mkdir()
+    for name in ("radar/ships.onnx", "sentinel2/ships.onnx", "sentinel2/ships.json"):
+        (models / name).parent.mkdir(parents=True, exist_ok=True)
+        (models / name).write_text(name)
+    (models / "sentinel2" / "ships.pt").write_text("not published")
+    copy_command_line_models(models, out)
+    copied = {str(p.relative_to(out)): p.read_text() for p in out.rglob("*") if p.is_file()}
+    assert copied == {n: n for n in ("sentinel2/ships.onnx", "sentinel2/ships.json")}
+    assert "no radar model" in capsys.readouterr().out
