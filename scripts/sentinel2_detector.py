@@ -406,6 +406,16 @@ def evaluate(args) -> None:
         )
         print(f"  by length {m['by_length']}")
         print(f"  length {length_error(m['lengths'], m['estimates'])}")
+        # The baseline's level with as many unmatched over all scenes, here scene by scene.
+        level = int(np.argmin(np.abs(curve[:, 1] - m["unmatched"])))
+        print(f"  by scene, ships found and unmatched (baseline at {LEVELS[level]:.1f}):")
+        for r, simple in zip(results, by_scene[:, level], strict=True):
+            one = at_threshold([r], checkpoint["threshold"])
+            print(
+                f"    {r['name']:26} {one['found']:3} of {len(r['ais']):3}, {one['unmatched']:4} "
+                f"unmatched, {one['unmatched_per_1000_km2']:6.1f} per 1,000 km2; "
+                f"baseline {simple[0]:3.0f}, {simple[1]:4.0f} unmatched"
+            )
         net = np.array(
             [[at_threshold(results, t)[k] for k in ("found", "unmatched")] for t in args.levels],
             float,

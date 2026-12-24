@@ -647,7 +647,9 @@ $S1 export                         # models/radar/ships.onnx for `groundtruth ra
 ## Ships in Sentinel-2 images
 
 A detector trained on AIS reports alone, with no one labeling an image, finds 91% of the
-reporting ships on days it wasn't trained on. `groundtruth optical` runs it.
+reporting ships on days it wasn't trained on, in the waters it was trained in. In US waters,
+which it had never seen, it finds 72 to 76%, with twice as many unmatched detections.
+`groundtruth optical` runs it.
 
 **A first look** showed that the reports can label the images. `scripts/sentinel2_ais.py`
 reads a window of a Sentinel-2 image from the Planetary Computer, with its clouds and water,
@@ -723,7 +725,7 @@ What to know about these numbers:
   which had been left out of the training.
 - **The days are new, the places are not.** All windows lie in the same Danish waters. 270 of
   the 384 are of ships whose reports are in none of the training windows; the runs find 94
-  to 95% of those, and 82 to 84% of the others. Other seas haven't been tried.
+  to 95% of those, and 82 to 84% of the others. In [other seas](#in-other-seas) it does worse.
 - **Unmatched doesn't mean false.** 82 to 86% of the unmatched detections are small spots on
   their own, such as boats without AIS or waves. Which they are hasn't been checked.
 - **Some days are much harder.** Unmatched detections range from 3 per 1,000 km² in one window
@@ -737,6 +739,48 @@ $S2D prepare data/sentinel2/train/* data/sentinel2/val/* data/sentinel2/test/*
 $S2D train --train data/sentinel2/train --val data/sentinel2/val   # 40 min on an M1 Pro
 $S2D evaluate data/sentinel2/test --tune data/sentinel2/train
 $S2D export                        # models/sentinel2/ships.onnx for `groundtruth optical`
+```
+
+### In other seas
+
+The same three networks, with nothing retrained and their thresholds unchanged, were tested on
+12 windows from US coasts in 2024: two days each off Los Angeles, Galveston, Miami, New York and
+the mouth of the Chesapeake Bay, and in the Strait of Juan de Fuca. The ships are those in the
+public AIS records of [MarineCadastre](https://marinecadastre.gov/ais): 602 on 35,907 km² of
+clear open sea. The rule was the same, the baseline kept the limits tuned in Denmark, and
+windows, days and rule were fixed before any image or ship report was read. The windows were
+evaluated once, and none was left out:
+
+| Of 602 ships | Found | under 30 m | 100 m or more | Unmatched per 1,000 km² | Baseline, as many unmatched |
+| ----- | --------- | ---------- | ---------- | ---- | --------- |
+| run 1 | 434 (72%) | 170 of 259 | 197 of 232 | 54.5 | 389 (65%) |
+| run 2 | 455 (76%) | 171 of 259 | 210 of 232 | 57.9 | 394 (65%) |
+| run 3 | 438 (73%) | 168 of 259 | 198 of 232 | 56.5 | 392 (65%) |
+
+- **The rule is met, narrowly:** by 7 to 10 points, against 19 to 24 in Denmark. The detector
+  still beats brightness alone, but much of its lead doesn't travel.
+- **The threshold doesn't hold.** It lets through 54 to 58 unmatched detections per 1,000 km²,
+  against 22 to 28 in Denmark. At 40 per 1,000 km² the runs find 401 to 416 ships and the
+  baseline 354; at 20, 300 to 315 and 286.
+- **Places differ widely.** Run 3, the model kept, finds 101 of 117 ships off Los Angeles, but
+  36 of 71 off New York and 10 of 27 off Miami. Its unmatched detections range from 8 per
+  1,000 km² in one window off Miami to 123 in one off New York.
+- **Most misses score too low rather than not at all.** For 127 of the 164 ships run 3 misses,
+  it has a detection within 200 m that scores below its threshold, some of them by chance.
+  That suggests training images from more seas would help, which hasn't been tried.
+- **Fixed objects explain few of the unmatched detections:** 46 of run 3's lie in the same
+  place on both days. What the others are hasn't been checked.
+- **The ships' places are less exact for long ships.** The US records give a ship's length but
+  not where its antenna is, so a ship isn't moved to its center. This holds for network and
+  baseline alike. 38 larger ships under way lay a median 7 m from their predicted place.
+
+```sh
+# A day's reports, about 300 MB, from https://marinecadastre.gov/ais (GeoParquet)
+$S2 scene 2024-10-19 --bbox -95.0 28.85 -94.1 29.45 --name galveston --out data/sentinel2/us
+uv run --group sentinel1 python -I scripts/sentinel1_ais.py ais \
+    data/ais/ais-2024-10-19.parquet data/sentinel2/us/2024-10-19_galveston
+$S2D prepare data/sentinel2/us/*
+$S2D evaluate data/sentinel2/us --tune data/sentinel2/train
 ```
 
 ## License
