@@ -6,7 +6,16 @@ import pytest
 pytest.importorskip("rasterio")
 pytest.importorskip("scipy")
 
-from sentinel2_ais import baseline, bright_spots, covered, look, pick_pass, standout, tile_time
+from sentinel2_ais import (
+    baseline,
+    bright_spots,
+    covered,
+    look,
+    northing,
+    pick_pass,
+    standout,
+    tile_time,
+)
 
 SEA = 1100
 
@@ -107,6 +116,16 @@ def test_a_tiles_own_time_is_read_from_its_metadata(tmp_path):
     when, x, y = tile_time(item, "")
     assert when.isoformat() == "2026-07-15T10:44:57.437407+00:00"
     assert (x, y) == (600_000, 6_400_020)
+
+
+def test_a_southern_tile_lies_where_it_does_on_the_northern_grid():
+    from rasterio.warp import transform as warp
+
+    for tile, south, place in (("T34HBH", True, (18.4, -33.8)), ("T32VNH", False, (9.0, 56.0))):
+        zone = int(tile[1:3])
+        _, (own,) = warp("EPSG:4326", f"EPSG:{(32700 if south else 32600) + zone}", *zip(place))
+        _, (north,) = warp("EPSG:4326", f"EPSG:{32600 + zone}", *zip(place))
+        assert northing(tile, own) == pytest.approx(north, abs=0.01)
 
 
 def _item(orbit, tile, processed, west, east, south=55.0, north=56.0):

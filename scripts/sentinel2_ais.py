@@ -75,6 +75,12 @@ def tile_time(item: dict, token: str):
     return _time(when), float(x), float(y)
 
 
+def northing(tile_name: str, y: float) -> float:
+    """A tile's northing on its zone's northern grid, which windows are on: tiles south of the
+    equator, with a latitude band before N in their name, count from 10,000 km further south."""
+    return y if tile_name[3] >= "N" else y - 10_000_000.0
+
+
 def covered(items: list[dict], bbox: list[float], steps: int = 30) -> float:
     """The share of ``bbox`` (degrees) inside the outlines of ``items``, from a grid of
     points: catalog cloud cover and coverage are a whole tile's, not the window's."""
@@ -165,7 +171,11 @@ def fetch_scene(day: str, bbox: list[float], out_root: Path, name: str = "") -> 
     # window's northern and southern edge.
     token = _get_json(f"{TOKENS}/sentinel-2-l2a")["token"]
     middle = west + shape[1] * PIXEL_M / 2, north - shape[0] * PIXEL_M / 2
-    times = [tile_time(t, token) for name, t in tiles.items() if int(name[1:3]) == zone]
+    times = []
+    for tile_name, tile in tiles.items():
+        if int(tile_name[1:3]) == zone:
+            when, x, y = tile_time(tile, token)
+            times.append((when, x, northing(tile_name, y)))
     when, _, y = min(
         times, key=lambda t: np.hypot(t[1] + TILE_M / 2 - middle[0], t[2] - TILE_M / 2 - middle[1])
     )
