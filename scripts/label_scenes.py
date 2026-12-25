@@ -93,6 +93,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _from_here(self) -> bool:
+        """Whether the request names this server as its host, and comes from its own page.
+
+        Listening on 127.0.0.1 doesn't keep other websites out: a page elsewhere can point
+        its own name at 127.0.0.1 and then read and write here as that name (DNS rebinding).
+        Such a request carries the page's name as Host, not this computer's. A refused
+        request is answered with 403."""
+        port = self.server.server_address[1]
+        names = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") in names and origin in {None, *(f"http://{n}" for n in names)}:
+            return True
+        self._json({"error": "this page only answers requests to 127.0.0.1 or localhost"}, 403)
+        return False
+
     def _json(self, value, status: int = 200) -> None:
         self._send(status, json.dumps(value).encode(), "application/json")
 
@@ -104,6 +119,8 @@ class Handler(BaseHTTPRequestHandler):
         return int(match[1]), self.files[int(match[1])]
 
     def do_GET(self):
+        if not self._from_here():
+            return
         if self.path == "/":
             self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         elif self.path == "/api/scenes":
@@ -116,6 +133,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(json.loads(path.read_text()) | {"index": index})
 
     def do_PUT(self):
+        if not self._from_here():
+            return
         if self.path.endswith(".png"):
             self._json({"error": "images are read-only"}, 405)
             return

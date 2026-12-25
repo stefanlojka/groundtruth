@@ -50,9 +50,9 @@ def url(scenes):
     server.server_close()
 
 
-def _call(url: str, method="GET", body=None) -> tuple[int, object]:
+def _call(url: str, method="GET", body=None, headers=None) -> tuple[int, object]:
     data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(url, data, method=method)
+    request = urllib.request.Request(url, data, method=method, headers=headers or {})
     try:
         with urllib.request.urlopen(request) as response:
             return response.status, json.loads(response.read())
@@ -112,6 +112,32 @@ def test_bad_labels_are_refused_and_change_nothing(url, scenes, planes):
 @pytest.mark.parametrize("path", ["/api/scenes/2", "/api/scenes/../x", "/api/scenes/-1"])
 def test_only_the_listed_scenes_are_served(url, path):
     assert _call(f"{url}{path}")[0] == 404
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"Host": "evil.example:8765"}, {"Host": "evil.example"}, {"Origin": "http://evil.example"}],
+    ids=["another host", "another host, no port", "another origin"],
+)
+def test_requests_from_another_site_are_refused(url, scenes, headers):
+    """A page elsewhere whose name is pointed at 127.0.0.1 (DNS rebinding) sends its own name
+    as Host, and a page elsewhere that posts here sends its own as Origin."""
+    before = scenes[0].read_text()
+    for path in ("/", "/api/scenes", "/api/scenes/0", "/api/scenes/0.png"):
+        request = urllib.request.Request(url + path, headers=headers)
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(request)
+        assert refused.value.code == 403, path
+    assert _call(f"{url}/api/scenes/0", "PUT", {"planes": []}, headers)[0] == 403
+    assert scenes[0].read_text() == before
+
+
+def test_the_page_works_under_both_names_of_this_computer(url):
+    port = url.rsplit(":", 1)[1]
+    for name in ("127.0.0.1", "localhost"):
+        headers = {"Host": f"{name}:{port}", "Origin": f"http://{name}:{port}"}
+        assert _call(f"{url}/api/scenes", headers=headers)[0] == 200
+        assert _call(f"{url}/api/scenes/0", "PUT", {"planes": []}, headers)[0] == 200
 
 
 def test_images_cannot_be_written(url):
