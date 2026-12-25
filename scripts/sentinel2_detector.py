@@ -66,6 +66,7 @@ from sentinel2_ais import (  # noqa: E402
     read_scene,
     sea_level,
 )
+from xview3 import stored_threshold  # noqa: E402
 
 MODEL = ROOT / "models" / "sentinel2" / "ships.pt"
 ABOUT = {
@@ -495,7 +496,7 @@ def evaluate(args) -> None:
         results = detect(model, scenes, device)
         counts = [at_threshold(results, t) for t in args.levels]
         net = np.array([[c["found"], c["unmatched"]] for c in counts], float)
-        return checkpoint["threshold"], results, net
+        return stored_threshold(checkpoint, path), results, net
 
     others = args.against or [None] * len(args.model)
     for path, other in zip(args.model, others, strict=True):

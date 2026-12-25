@@ -43,7 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "python"))
 from sentinel1_ais import COAST_M, TOLERANCE_M, close_pairs, compare, open_sea  # noqa: E402
-from xview3 import contrast_map, read_band, scan_scene  # noqa: E402
+from xview3 import contrast_map, read_band, scan_scene, stored_threshold  # noqa: E402
 
 FIXED_M = 100.0  # a detection this close to a fixed object is that object
 FIXED_DB = 6  # a spot this far above the sea, in VV and VH on average, is bright
@@ -713,6 +713,7 @@ def export(checkpoint_path: Path, onnx_path: Path, about: dict = ABOUT) -> None:
     in_db = about["input"]["unit"] == "dB"
     name, bands = about["input"]["name"], len(about["input"]["channels"])
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    threshold = stored_threshold(checkpoint, checkpoint_path)  # before anything is written
     detector = RadarDetector(bands=bands)
     detector.load_state_dict(checkpoint["model"])
     model = ExportModel(detector, scaled=not in_db).eval()
@@ -760,7 +761,7 @@ def export(checkpoint_path: Path, onnx_path: Path, about: dict = ABOUT) -> None:
         "kind": about["kind"],
         "task": about["task"],
         "label": "ship",
-        "threshold": round(float(checkpoint["threshold"]), 4),
+        "threshold": round(threshold, 4),
         "pixel_size_m": 10.0,
         "tile_size": 1024,
         "margin": 64,

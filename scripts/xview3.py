@@ -91,6 +91,14 @@ def read_labels(path: Path) -> dict[str, Labels]:
     }
 
 
+def stored_threshold(checkpoint: dict, path: Path) -> float:
+    """The threshold a trained detector was saved with. Training sets one only when it is
+    given validation scenes, so a network trained without them can't be used as it is."""
+    if "threshold" not in checkpoint:
+        sys.exit(f"{path} has no threshold: train it with --val, which sets one")
+    return float(checkpoint["threshold"])
+
+
 @dataclass
 class Score:
     found: int
@@ -383,7 +391,7 @@ def detect(args) -> None:
         checkpoint = torch.load(path, map_location=device, weights_only=False)
         models[path.stem] = RadarDetector().to(device).eval()
         models[path.stem].load_state_dict(checkpoint["model"])
-        thresholds[path.stem] = float(checkpoint["threshold"])
+        thresholds[path.stem] = stored_threshold(checkpoint, path)
     args.out.mkdir(parents=True, exist_ok=True)
     for folder in sorted(p for p in args.scenes.iterdir() if (p / "VV_dB.tif").exists()):
         found = scan_all(folder, models, device)

@@ -234,6 +234,18 @@ def test_what_radar_sees_in_one_place_day_after_day_is_no_ship(tmp_path):
     assert len(labels["fixed"]) == 6 and len(labels["ships"]) == 2
 
 
+def test_export_refuses_a_network_without_a_threshold_and_changes_nothing(tmp_path, capsys):
+    pytest.importorskip("onnxruntime")
+    torch.save({"model": RadarDetector().state_dict()}, tmp_path / "ships.pt")  # as without --val
+    (tmp_path / "ships.onnx").write_bytes(b"earlier weights")
+    (tmp_path / "ships.json").write_text("earlier description")
+    with pytest.raises(SystemExit, match=r"has no threshold.*--val"):
+        sentinel1_detector.export(tmp_path / "ships.pt", tmp_path / "ships.onnx")
+    assert (tmp_path / "ships.onnx").read_bytes() == b"earlier weights"
+    assert (tmp_path / "ships.json").read_text() == "earlier description"
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["ships.json", "ships.onnx", "ships.pt"]
+
+
 def test_the_exported_network_takes_backscatter_in_db(tmp_path):
     ort = pytest.importorskip("onnxruntime")
     torch.manual_seed(0)
