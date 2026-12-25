@@ -623,7 +623,30 @@ Found, at the thresholds both came with:
 | within 2 km of the shore | 37% | 31% |
 
 The network finds fewer near the shore than CFAR, and doesn't tell vessels from other
-objects at sea, such as fixed ones. xView3 is under CC BY-NC-SA 4.0 (Paolo et al.,
+objects at sea, such as fixed ones.
+
+Why fewer near the shore? The saved detections and the labels give four reasons for the
+4,364 labels within 2 km of it; the images are deleted, so none could be looked at:
+
+- **Crowding.** Half of these labels have another within 200 m, and a quarter three or
+  more; farther out, 19% have one. A detection counts for one label, and neither detector
+  separates objects that close: of the crowded labels the network finds 9 to 19%, CFAR 16 to
+  29%. Of those with no other within 200 m, it finds 48% and CFAR 53%.
+- **Lower scores beside land.** Where a label stands alone and CFAR shows a spot of 10 to
+  12 dB, the network has a detection within 200 m for 35 to 41% of those under 250 m from the
+  shore, and for 85 to 89% beyond 2 km, over the three training runs; brighter and fainter
+  spots show the same. A likely cause, not tested: training gives no weight to the 200 m
+  along the coast, so the network never learned what a ship beside land looks like.
+- **Weak detections.** For 17% the network has only a detection under its threshold, of 0.05
+  to 0.2. That is the most a lower threshold near land could add, at a cost in false
+  detections that the saved detections can't show.
+- **Nothing there.** For 28%, neither CFAR at 8 dB nor the network at 0.05 has anything
+  within 200 m.
+
+So a lower threshold near land would help little. Finding more takes training on the coastal
+strip, and telling close objects apart.
+
+xView3 is under CC BY-NC-SA 4.0 (Paolo et al.,
 "xView3-SAR: Detecting Dark Fishing Activity Using Synthetic Aperture Radar Imagery",
 NeurIPS 2022); only scores from it are published here, and none of it is in the repository
 or the models. `detect` saves what CFAR, at several thresholds, and the models find in each
