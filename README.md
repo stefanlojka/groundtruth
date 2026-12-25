@@ -634,8 +634,13 @@ Why fewer near the shore? The saved detections and the labels give four reasons 
 - **Lower scores beside land.** Where a label stands alone and CFAR shows a spot of 10 to
   12 dB, the network has a detection within 200 m for 35 to 41% of those under 250 m from the
   shore, and for 85 to 89% beyond 2 km, over the three training runs; brighter and fainter
-  spots show the same. A likely cause, not tested: training gives no weight to the 200 m
-  along the coast, so the network never learned what a ship beside land looks like.
+  spots show the same. From 250 m to 2 km it is mostly other objects that score lower:
+  vessels of 12 dB or more are found as often as farther out, 88 to 91% against 87 to 93%.
+  That fits the training, where bright spots at fixed places count as sea. Under 250 m the
+  likely cause is that training gives no weight to the 200 m along the coast, so the
+  network never learned what a ship beside land looks like. The Danish windows show it too:
+  between 50 and 200 m from land the three runs find 3 to 5 of 21 reporting ships, against
+  93% on the open sea.
 - **Weak detections.** For 17% the network has only a detection under its threshold, of 0.05
   to 0.2. That is the most a lower threshold near land could add, at a cost in false
   detections that the saved detections can't show.
@@ -644,6 +649,16 @@ Why fewer near the shore? The saved detections and the labels give four reasons 
 
 So a lower threshold near land would help little. Finding more takes training on the coastal
 strip, and telling close objects apart.
+
+A first trial of such training used the same recipe with 50 m in place of 200 m, in three
+runs, judged by rules set beforehand. On the open sea of the 16 Danish test windows it does
+no harm: with as many unmatched detections it finds 334 to 338 of the 359 ships, against 333
+to 335. Between 50 and 200 m from land it finds 10 to 12 of the 21 reporting ships at its own
+thresholds. With at most 100 unmatched detections there it finds 9 to 12, against 3 to 5
+before and CFAR's 8. Twenty-one ships are an indication, not a measurement, and the strip
+adds only 24 ships to the 553 the network learns from. Whether it helps on xView3, which has
+1,121 labels under 250 m from the shore, isn't measured yet, so the shipped network is
+unchanged.
 
 xView3 is under CC BY-NC-SA 4.0 (Paolo et al.,
 "xView3-SAR: Detecting Dark Fishing Activity Using Synthetic Aperture Radar Imagery",
