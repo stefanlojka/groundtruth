@@ -266,6 +266,27 @@ def test_a_scan_can_be_cancelled_and_another_started(page, site):
     playwright.expect(page.locator("#summary")).to_contain_text("upload.png:")
 
 
+def test_the_scan_button_stays_off_while_a_scan_runs(page, site):
+    """Changing the stride or the task re-estimates the scan, which must not offer a second
+    scan on the worker that is still busy with the first."""
+    page.locator("#file").set_input_files(site / "big.png")
+    page.locator("#stride").fill("1")
+    page.locator("#scan").click()
+    page.locator("#stride").fill("2")
+    page.locator('input[name="task"][value="ships"]').check()
+
+    # Read both at once, so the scan can't end between the two.
+    running, off = page.evaluate(
+        "() => [!document.getElementById('cancel').hidden,"
+        " document.getElementById('scan').disabled]"
+    )
+    assert running, "the scan ended before the check: use a larger image"
+    assert off
+    page.locator("#cancel").click()
+    playwright.expect(page.locator("#status")).to_have_text("Scan cancelled.")
+    playwright.expect(page.locator("#scan")).to_be_enabled()
+
+
 def test_on_a_wide_screen_the_result_is_beside_the_controls_and_nothing_scrolls(page, site):
     scroll = "window.scrollY"
     # Playwright scrolls a button into view to click it, so compare with just after.

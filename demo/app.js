@@ -22,8 +22,10 @@ const MAX_WINDOWS = { GPU: 100000, CPU: 20000 };
 const $ = (id) => document.getElementById(id);
 // `threshold` is kept apart from its slider, which would round the model's to 0.001.
 // `device` is where scans are expected to run, "GPU" or "CPU"; the worker reports where they did.
+// `scanning` is true while an upload is being scanned: the worker takes one scan at a time.
 const state = {
   meta: {}, result: null, threshold: 0.5, device: "CPU", upload: null, worker: null, cancelScan: null,
+  scanning: false,
 };
 
 async function fetchOk(url) {
@@ -217,7 +219,7 @@ function updateEstimate() {
   if (count === 0) text += ` The ${currentTask()} model needs at least ${size}x${size} px.`;
   else if (count > MAX_WINDOWS[state.device]) text += ` At most ${MAX_WINDOWS[state.device].toLocaleString("en")} can be scanned here: crop the image or raise the stride.`;
   $("estimate").textContent = text;
-  $("scan").disabled = count === 0 || count > MAX_WINDOWS[state.device];
+  $("scan").disabled = state.scanning || count === 0 || count > MAX_WINDOWS[state.device];
 }
 
 async function isTiff(file) {
@@ -312,12 +314,14 @@ async function chooseFile(file) {
 }
 
 async function scanUpload() {
+  if (state.scanning) return;
   const upload = state.upload;
   const task = currentTask();
   const size = state.meta[task].tile_size;
   const stride = Number($("stride").value);
   const xs = axisOrigins(upload.width, size, stride);
   const ys = axisOrigins(upload.height, size, stride);
+  state.scanning = true; // from here on, `finally` clears it whatever happens
   $("scan").disabled = true;
   $("cancel").hidden = false;
   try {
@@ -364,6 +368,7 @@ async function scanUpload() {
   } finally {
     $("progress").hidden = true;
     $("cancel").hidden = true;
+    state.scanning = false;
     updateEstimate();
   }
 }
