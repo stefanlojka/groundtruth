@@ -57,6 +57,15 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   have a report: 97 to 98% in Danish waters, 90% in the US windows and 81% near Piraeus, where
   it asks for 85%. None of six more seas in a free dataset of port areas passed it; Rotterdam
   came closest, at 78% on new days. A test in a third sea waits for more complete reports.
+  Five ways of adapting the threshold to each image were tried on the Danish and US windows,
+  each judged on places left out while setting it, and none passed the rule set beforehand.
+  Four made it stricter in images or places with much clutter: that brought the two seas
+  closer together, but found fewer ships than one fixed threshold with as many unmatched
+  detections. The fifth, a new score that also uses length, brightness and clutter, found more
+  but drove the seas further apart, and mostly by preferring large ships, which must report.
+  The number of unmatched detections differs more between days than between the two seas (14
+  and 100 per 1,000 km² on two days in Chesapeake Bay), and some are plainly boats without
+  AIS, so settling this takes labels that don't rest on reports alone.
 
 Success criteria: the Sentinel-1 detector's recall and precision on xView3 published; the
 Sentinel-2 detector measured the same way as the Sentinel-1 one, on days never used in
