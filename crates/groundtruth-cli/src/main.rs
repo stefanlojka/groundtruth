@@ -790,7 +790,9 @@ fn verify(
 
     let device = Device::from(DeviceArg::from_name(&provenance.device)?);
     let image = load_image(scene_path)?;
-    let mut found = BTreeMap::new();
+    // Every score found for a window: two models with the same label can find the same one,
+    // and a report doesn't say which model a detection came from.
+    let mut found: BTreeMap<_, Vec<f32>> = BTreeMap::new();
     for (path, record) in model_paths.iter().zip(&provenance.models) {
         let options = ScanOptions {
             stride: Some(record.stride),
@@ -800,14 +802,22 @@ fn verify(
         };
         let mut classifier = load_model(path, device)?;
         for d in classifier.scan(&image, &options)? {
-            found.insert((d.label, d.x, d.y, d.size), d.score);
+            found.entry((d.label, d.x, d.y, d.size)).or_default().push(d.score);
         }
     }
     let mut matched = 0;
     let mut largest_difference = 0.0_f32;
     let mut problems = Vec::new();
     for r in &recorded {
-        match found.remove(&(r.label.clone(), r.x, r.y, r.size)) {
+        // Of the scores found for this window and not yet paired, the closest.
+        let scores = found.get_mut(&(r.label.clone(), r.x, r.y, r.size));
+        let closest = scores.and_then(|scores| {
+            let nearest = (0..scores.len()).min_by(|&a, &b| {
+                (scores[a] - r.score).abs().total_cmp(&(scores[b] - r.score).abs())
+            })?;
+            Some(scores.swap_remove(nearest))
+        });
+        match closest {
             Some(score) if (score - r.score).abs() <= score_tolerance => {
                 matched += 1;
                 largest_difference = largest_difference.max((score - r.score).abs());
@@ -819,8 +829,10 @@ fn verify(
             None => problems.push(format!("{} at ({}, {}) is not found again", r.label, r.x, r.y)),
         }
     }
-    for (label, x, y, _) in found.keys() {
-        problems.push(format!("{label} at ({x}, {y}) is found, but not in the report"));
+    for ((label, x, y, _), scores) in &found {
+        for _ in scores {
+            problems.push(format!("{label} at ({x}, {y}) is found, but not in the report"));
+        }
     }
     for problem in &problems {
         outln!("  {problem}")?;

@@ -354,6 +354,49 @@ fn verify_repeats_a_scan_from_its_report() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Two models with the same label can find the same window; `verify` must find both again,
+/// and still notice when one of the two scores was changed.
+#[test]
+fn verify_accepts_two_models_that_find_the_same_window() {
+    let dir = temp_dir("verify-two-models");
+    let scene_path = dir.join("scene.tif");
+    write_geotiff(&scene_path, &scene_with_square(), false, 3.0);
+    let out = bin()
+        .args(["scan", "-m"])
+        .arg(fixture("brightness.onnx"))
+        .arg("-m")
+        .arg(fixture("brightness.onnx"))
+        .arg(&scene_path)
+        .args(["--stride", "2", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["detections"].as_array().unwrap().len(), 2);
+    assert_eq!(report["detections"][0]["x"], report["detections"][1]["x"]);
+
+    let verify = |report: &Value, name: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, report.to_string()).unwrap();
+        let out = bin().arg("verify").arg(&path).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text)
+    };
+    let (ok, text) = verify(&report, "found.json");
+    assert!(ok, "{text}");
+    assert!(text.contains("detections: 2 of 2 found again") && text.contains("verified"), "{text}");
+
+    let mut edited = report.clone();
+    edited["detections"][1]["score"] = 0.5.into();
+    let (ok, text) = verify(&edited, "edited.json");
+    assert!(!ok);
+    assert!(text.contains("detections: 1 of 2 found again"), "{text}");
+    assert!(text.contains(", not 0.500000"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A radar scene folder of 160 x 160 pixels of 10 m in UTM zone 32N: sea at -25 dB, land in
 /// the 20 western columns, one spot at 0 dB per `ships` (column, row), and one on land.
 fn write_radar_scene(folder: &std::path::Path, start: &str, ships: &[(usize, usize)]) {
