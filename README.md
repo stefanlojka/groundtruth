@@ -230,6 +230,9 @@ left out. A scene of 6,000 × 7,000 pixels takes about 20 seconds on an M1 Pro a
 memory. `verify` can't repeat these reports yet. Releases include the trained radar model
 from version 0.3.0; the commands [below](#ships-in-radar-scenes) train and export one.
 
+The model's threshold of 0.2 was set in Danish waters. Elsewhere, `--threshold 0.55`
+[leaves far fewer false detections](#a-threshold-for-other-seas), but also finds fewer ships.
+
 `optical` finds ships in a Sentinel-2 image with the [Sentinel-2 ship
 detector](#ships-in-sentinel-2-images), under a clear sky and at least 200 m from land. The
 scene is a folder with `image.tif`, the bands B02, B03, B04 and B08 as 16-bit numbers,
@@ -642,6 +645,29 @@ $S1 evaluate data/sentinel1/test --calibrate data/sentinel1/train \
     --history data/sentinel1/*/*   # only days before each scene's are used
 $S1 export                         # models/radar/ships.onnx for `groundtruth radar`
 ```
+
+### A threshold for other seas
+
+The model's threshold of 0.2 was set in Danish waters. In other seas it lets
+through many false detections, and a higher one serves better:
+
+| Threshold | xView3, 50 scenes: found of 15,790 | false | F1 | Danish waters, 16 windows: found of 359 | unmatched |
+| ---- | ----- | ------ | ----- | --- | --- |
+| 0.2 | 9,308 | 30,555 | 0.335 | 335 | 442 |
+| 0.55 | 7,084 | 7,191 | 0.471 | 316 | 119 |
+
+The 0.55 was picked on these xView3 scenes. Set instead on scenes at least 200 km from the
+ones it is judged on, one fixed threshold (0.49 to 0.60) scores an F1 of 0.444 to 0.456 over
+the three training runs.
+
+Can the threshold adapt by itself? Four ways of scoring a detection lower where many weak
+ones lie around it were tried on xView3, each set on other sea areas than it was judged on.
+All beat one fixed threshold, the best with an F1 of 0.585 to 0.609 over the three runs; it
+also uses the estimated length. The 50 scenes hold only eight separate areas, and it found
+less within 2 km of the shore. A check in Danish waters, by a rule set beforehand, then
+failed: with as many unmatched detections it found 330 or 331 of the 359 reporting ships
+instead of 333 to 335, where a loss of one point was allowed and two of the three runs lost
+more, and at the cutoff set on xView3 it found 304 to 322. So the default stays as it is.
 
 ## Ships in Sentinel-2 images
 

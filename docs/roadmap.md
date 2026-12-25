@@ -31,8 +31,13 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   threshold set on Danish waters, it beat CFAR in 47 of them (F1 0.335 against 0.216), but
   not CFAR tuned on those scenes (0.418): the threshold lets through too many false
   detections there, and within 2 km of the shore it finds fewer of the labeled objects than
-  CFAR. Tuned the same way, it scores 0.46 to 0.47 over three runs. Next: a threshold that
-  holds across seas, and fewer misses near the shore.
+  CFAR. Tuned the same way, it scores 0.46 to 0.47 over three runs. Scores that adapt to
+  the clutter around a detection did much better there, on sea areas left out while setting
+  them (F1 0.59 to 0.61 for the best, against 0.44 to 0.46 for one fixed threshold), but
+  failed a check in Danish waters: at the cutoff from xView3 the best found 4 to 8 points
+  fewer of the reporting ships. So the default stays, and the README advises a fixed
+  threshold of 0.55 for other seas. An adaptive one waits for a third sea to judge it by.
+  Next: fewer misses near the shore.
 - **Ships in Sentinel-2 images,** free worldwide at 10 m every few days. The same position
   reports can label them, with no hand labels, after correcting for the ships' movement
   between a report and the image. Optical images show ships only by day and through clear
