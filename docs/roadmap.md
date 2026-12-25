@@ -18,7 +18,7 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   reporting by AIS on the open sea, correcting for the shift of moving ships along the
   satellite's track. A network trained on AIS reports alone, with no hand labels
   (`scripts/sentinel1_detector.py`), found 247 of them at about the same rate of unmatched
-  detections, and on six more scenes as many ships as the baseline with a quarter fewer;
+  detections, and on six more scenes one ship more than the baseline with a quarter fewer;
   it estimated ship lengths with a median error of about 10%, against 14 to 16% for the
   baseline. Three training runs agree closely. A look at 309 unmatched detections of an
   earlier version found 3 likely ships without AIS; most were fixed objects or second
