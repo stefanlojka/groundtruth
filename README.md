@@ -472,9 +472,8 @@ least 236 of 545. The scene of 13 December, used to tune the detector, is not am
 
 Detections and ships are paired so that as many as possible lie within 200 m. Until
 21 December 2026 the pairing was xView3's, which makes the total distance of all pairs
-least and can leave a ship unpaired although its detection is beside it. The table above and
-the next one are corrected. The later tables on the ten and six windows are not, as they need
-images that were deleted: they may miss a few found ships.
+least and can leave a ship unpaired although its detection is beside it. Every table on
+these windows now uses the new pairing.
 
 ```sh
 uv run --group sentinel1 python scripts/sentinel1_ais.py scene \
@@ -500,8 +499,8 @@ guided its design, and on six from three more days, which didn't:
 | | Found | under 30 m | Unmatched per 1,000 km² | Ship length: score, median error |
 | ---------------------- | ---------------- | -------- | ---- | --------- |
 | **ten windows** | | | | |
-| CFAR, 10 dB | 235 of 267 (88%) | 21 of 38 | 9.7 | 0.73, 16% |
-| network | 247 of 267 (93%) | 32 of 38 | 10.7 | 0.85, 10% |
+| CFAR, 10 dB | 235 of 267 (88%) | 21 of 38 | 9.7 | 0.74, 15% |
+| network | 247 of 267 (93%) | 32 of 38 | 10.7 | 0.86, 10% |
 | **six new windows** | | | | |
 | CFAR, 10 dB | 87 of 92 (95%) | 13 of 16 | 13.3 | 0.71, 14% |
 | network | 88 of 92 (96%) | 14 of 16 | 9.7 | 0.84, 9% |
@@ -514,13 +513,13 @@ with 10.5 to 10.9 and 9.7 to 11.0 unmatched detections per 1,000 km².
 Here CFAR keeps only detections on the open sea of the whole window, as the network does,
 and found one ship fewer than above. Its lengths are the size of its bright spot, calibrated
 on the training windows; the length scores are xView3's (1 is exact), on the ships of known
-length both found: 231 and 84, still paired the older way.
+length both found: 231 and 85.
 
 An earlier version, trained on each ship's brightest pixel, often marked both ends of a
 large ship: on the ten windows, 99 of its detections were second ones within 200 m of a
 reporting ship, now 24. Where few unmatched detections are allowed, the new version finds
-more ships: 223 to 233 over the three runs against 208, at 100 of them. At 300, it finds 4
-to 7 fewer. The network hasn't learned to leave out fixed objects: it has 91 unmatched
+more ships: 229 to 236 over the three runs against 211, at 100 of them. At 300, it finds 4
+to 6 fewer. The network hasn't learned to leave out fixed objects: it has 91 unmatched
 detections at them on the ten windows, against CFAR's 97 and the earlier version's 72,
 probably because a buoy or a turbine looks much like a ship in a single image.
 
@@ -531,21 +530,21 @@ least two earlier days show it:
 | | Found | Unmatched per 1,000 km² |
 | ---------------------- | ----------------------- | ----------- |
 | **ten windows** | | |
-| CFAR, 10 dB | 233 → 225 of 267 | 9.7 → 6.3 |
-| network | 247 → 244 of 267 | 10.7 → 6.9 |
+| CFAR, 10 dB | 235 → 233 of 267 | 9.7 → 6.0 |
+| network | 247 → 245 of 267 | 10.7 → 6.9 |
 | **six new windows** | | |
 | CFAR, 10 dB | 87 → 86 of 92 | 13.3 → 10.0 |
-| network | 87 → 87 of 92 | 9.7 → 7.6 |
+| network | 88 → 88 of 92 | 9.7 → 7.5 |
 
 A higher threshold also leaves out detections, so the fair question is how many ships are
 found at the same number of unmatched ones. Over the three training runs:
 
 | | Unmatched allowed | Found, higher threshold | Found, earlier images |
 | --------------- | --- | ---------- | ---------- |
-| ten windows | 100 | 222 to 233 | 232 to 239 |
-| | 200 | 238 to 241 | 241 to 244 |
-| | 300 | 243 to 246 | 247 to 249 |
-| six new windows | 50 | 82 to 86 | 85 to 86 |
+| ten windows | 100 | 229 to 236 | 239 to 241 |
+| | 200 | 242 to 244 | 243 to 245 |
+| | 300 | 245 to 247 | 248 to 249 |
+| six new windows | 50 | 82 to 86 | 85 to 87 |
 | | 100 | 87 to 88 | 88 |
 
 So the gain is small, and largest when few unmatched detections are allowed. These windows
