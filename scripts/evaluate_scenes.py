@@ -128,7 +128,9 @@ def main(argv: list[str] | None = None) -> None:
         trained_at = {s.location for s in scenes if s.split != "test"}
     else:
         scenes = load_scenes(args.scenes, args.split)
-        trained_at = {s.location for s in load_scenes(args.scenes, "train")}
+        # A set of scenes may be test only, as EarthView's is before any are trained on.
+        has_train = any((args.scenes / "train").glob("*.json"))
+        trained_at = {s.location for s in load_scenes(args.scenes, "train")} if has_train else set()
     results: dict[str, SceneResult] = {}
     saved = {}
     started = time.perf_counter()

@@ -77,6 +77,62 @@ at the same number of other detections, while its AP on the RarePlanes test scen
 from 0.98 to 0.97. Neither count of other detections is a count of mistakes: only some planes
 in PlanesNet's scenes are labeled, and many of the others the detector marks are planes.
 
+### Eight airports in EarthView images
+
+The detector's first test away from RarePlanes: one scene each of eight airports that are
+not in RarePlanes, 5 × 5 km of Satellogic's [EarthView](https://registry.opendata.aws/satellogic-earthview/)
+images from July to December 2022, shrunk from 1 m to 3 m. The detector has seen no
+EarthView image, and its threshold is the one picked on RarePlanes.
+
+| Airport       | Planes | Found | Recall | Other detections | Precision |
+| ------------- | ------ | ----- | ------ | ---------------- | --------- |
+| Denver        | 118    | 107   | 0.91   | 2                | 0.98      |
+| Johannesburg  | 117    | 111   | 0.95   | 0                | 1.00      |
+| Tokyo Haneda  | 106    | 103   | 0.97   | 1                | 0.99      |
+| Dubai         | 97     | 84    | 0.87   | 0                | 1.00      |
+| São Paulo     | 67     | 66    | 0.99   | 0                | 1.00      |
+| Lisbon        | 60     | 59    | 0.98   | 1                | 0.98      |
+| Vancouver     | 40     | 34    | 0.85   | 2                | 0.94      |
+| Auckland      | 20     | 19    | 0.95   | 0                | 1.00      |
+| **All eight** | 625    | 583   | 0.93   | 6                | 0.99      |
+
+Average precision over all eight is 0.99. By size, taken from each box's longer side, the
+detector finds 135 of 156 planes under 35 m (0.87), 259 of 266 from 35 to 50 m (0.97) and
+189 of 203 of 50 m and more (0.93).
+
+- **The largest planes.** 11 of Dubai's 13 misses have boxes of 68 to 76 m, of 54 that
+  large there. Each gets a detection, but with a score of 0.22 to 0.50, under the threshold
+  of 0.52.
+- **Small jets parked wing to wing.** 8 of Denver's 11 misses are regional jets of about
+  26 m at one concourse.
+- **Planes in motion.** The satellite takes its colors one after another, so a plane taking
+  off or landing shows as three colored copies. Four such planes are missed, others found.
+- **Shadow and snow.** Vancouver's scene has snow and long shadows, and its six misses
+  stand in a building's shadow or on snow.
+
+Every labeled plane gets a detection at some score above 0.05: the misses are a matter of
+the threshold, or of one detection standing for two neighbors. The six other detections are
+trucks and a dark spot at Denver, jet bridges at Haneda and Vancouver, a plane's shadow at
+Vancouver and a structure at Lisbon.
+
+**How the scenes were labeled.** The planes were boxed by eye on the 1 m pictures before the
+detector ran on any of these scenes, and the boxes were then reviewed in the labeling page.
+A plane counts from about 26 m, since sizes read from a picture are good to a few meters;
+120 smaller or unclear objects (business jets, light planes, helicopters, wrecks) are marked
+as neither expected nor counted against a detection.
+
+The labels had gaps. In the first run the detector found 579 of 621 planes with 12 other
+detections (recall 0.93, precision 0.98, average precision 0.99), and six of those 12 were
+on aircraft the labels lacked, away from the aprons: four planes of 34 m and more, one of
+about 20 m and a fire-training mock-up. The four were added as planes and the other two as
+objects to ignore, which gives the table above; each scene's file lists what was added.
+Planes that both the labeling and the detector missed are in neither count, so recall may be
+lower than measured. The labels are not published yet.
+
+```sh
+uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --scenes data/earthview/3m
+```
+
 ## Architecture
 
 ```
