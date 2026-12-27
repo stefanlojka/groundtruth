@@ -665,9 +665,9 @@ detections off every label, against 29,000 to 32,000, and an F1 of 0.18 to 0.20.
 thresholds raised until it has as many detections off every label as the shipped runs, it
 reaches 32% of those labels against 37%, where a gain of 5 points was required, and its F1 is
 0.28 against 0.33, where a fall of at most 0.01 was allowed. Where the extra detections lie
-wasn't measured. A likely cause is the land mask: xView3 scenes are masked here by their bathymetry on
-a 500 m grid, which leaves land and structures in what counts as sea, and a network trained
-close to land may answer there.
+wasn't measured. A likely cause is the land mask: xView3 scenes are masked here by their
+bathymetry on a 500 m grid, which leaves land and structures in what counts as sea, and a
+network trained close to land may answer there.
 
 xView3 is under CC BY-NC-SA 4.0 (Paolo et al.,
 "xView3-SAR: Detecting Dark Fishing Activity Using Synthetic Aperture Radar Imagery",
