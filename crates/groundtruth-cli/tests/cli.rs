@@ -319,12 +319,6 @@ fn verify_repeats_a_scan_from_its_report() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     std::fs::write(&json_path, &out.stdout).unwrap();
 
-    let verify = |report: &std::path::Path, extra: &[&std::ffi::OsStr]| {
-        let out = bin().arg("verify").arg(report).args(extra).output().unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).to_string()
-            + &String::from_utf8_lossy(&out.stderr);
-        (out.status.success(), text)
-    };
     for report in [&json_path, &geojson_path] {
         let (ok, text) = verify(report, &[]);
         assert!(ok, "{text}");
@@ -496,10 +490,95 @@ fn radar_finds_ships_on_the_open_sea() {
     assert!((points[0][0].as_f64().unwrap() - 10.6167145531).abs() < 1e-7, "{points:?}");
     assert!((points[0][1].as_f64().unwrap() - 55.9292863575).abs() < 1e-7, "{points:?}");
 
-    // `verify` says that it can't repeat these.
-    let out = bin().arg("verify").arg(&file).output().unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("radar report"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Run `groundtruth verify` and return whether it passed and all that it printed.
+fn verify(report: &std::path::Path, extra: &[&std::ffi::OsStr]) -> (bool, String) {
+    let out = bin().arg("verify").arg(report).args(extra).output().unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+/// Write a report, edited by `edit`, and return what `verify` says of it.
+fn verify_edited(dir: &std::path::Path, report: &Value, edit: impl Fn(&mut Value)) -> String {
+    let mut edited = report.clone();
+    edit(&mut edited);
+    let path = dir.join("edited.json");
+    std::fs::write(&path, edited.to_string()).unwrap();
+    let (ok, text) = verify(&path, &[]);
+    assert!(!ok, "{text}");
+    text
+}
+
+/// `verify` repeats a radar search from its report, as JSON and as GeoJSON, and fails when
+/// the report's ships or the scene's files were changed.
+#[test]
+fn verify_repeats_a_radar_search_from_its_report() {
+    let dir = temp_dir("verify-radar");
+    let scene = dir.join("scene");
+    write_radar_scene(&scene, "2026-12-11T05:32:00Z", &[(100, 60), (64, 96)]);
+    let geojson_path = dir.join("ships.geojson");
+    let out = bin()
+        .args(["radar", "--json", "-m"])
+        .arg(fixture("radar.onnx"))
+        .arg(&scene)
+        .arg("--geojson")
+        .arg(&geojson_path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let json_path = dir.join("ships.json");
+    std::fs::write(&json_path, &out.stdout).unwrap();
+    for report in [&json_path, &geojson_path] {
+        let (ok, text) = verify(report, &[]);
+        assert!(ok, "{text}");
+        assert!(text.contains("detections: 2 of 2 found again") && text.contains("verified"));
+        assert_eq!(text.matches("scene  same").count(), 3, "{text}");
+        assert_eq!(text.matches("model  same").count(), 2, "{text}");
+    }
+
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let text = verify_edited(&dir, &report, |r| r["detections"][0]["score"] = 0.9.into());
+    assert!(text.contains("scores 1.000000, not 0.900000"), "{text}");
+    let text = verify_edited(&dir, &report, |r| r["detections"][0]["length_m"] = 250.into());
+    assert!(text.contains("is 100 m long, not 250 m"), "{text}");
+    let text = verify_edited(&dir, &report, |r| r["detections"][0]["x"] = 70.into());
+    assert!(text.contains("ship at (70.0, ") && text.contains("is not found again"), "{text}");
+    assert!(text.contains("is found, but not in the report"), "{text}");
+    let text = verify_edited(&dir, &report, |r| {
+        r["detections"].as_array_mut().unwrap().pop();
+    });
+    assert!(text.contains("detections: 1 of 1 found again"), "{text}");
+    assert!(text.contains("is found, but not in the report"), "{text}");
+    // A report can't make `verify` read files outside the scene folder.
+    let text = verify_edited(&dir, &report, |r| {
+        r["provenance"]["scene"]["files"][0]["name"] = "../ships.json".into();
+    });
+    assert!(text.contains("does not list the files of a radar scene"), "{text}");
+    let text = verify_edited(&dir, &report, |r| r["provenance"]["kind"] = "sonar".into());
+    assert!(text.contains("is a sonar report, which this version cannot repeat"), "{text}");
+
+    // A scene with one more ship, where the report says the first one was.
+    let changed = dir.join("changed");
+    write_radar_scene(&changed, "2026-12-11T05:32:00Z", &[(100, 60), (64, 96), (120, 120)]);
+    let (ok, text) = verify(&json_path, &["--scene".as_ref(), changed.as_os_str()]);
+    assert!(!ok);
+    assert!(text.contains("scene  DIFFERENT") && text.contains("the files differ"), "{text}");
+    assert!(!text.contains("detections:"), "{text}");
+    // The scene and the model, moved.
+    let moved = dir.join("moved");
+    std::fs::rename(&scene, &moved).unwrap();
+    assert!(!verify(&json_path, &[]).0);
+    for name in ["radar.onnx", "radar.json"] {
+        std::fs::copy(fixture(name), dir.join(name)).unwrap();
+    }
+    let model = dir.join("radar.onnx");
+    let places: [&std::ffi::OsStr; 4] =
+        ["--scene".as_ref(), moved.as_os_str(), "--model".as_ref(), model.as_os_str()];
+    let (ok, text) = verify(&json_path, &places);
+    assert!(ok && text.contains("verified"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -544,6 +623,80 @@ fn radar_leaves_out_what_was_there_on_earlier_days() {
     let report = radar(&days[1], &days);
     assert_eq!(report["detections"].as_array().unwrap().len(), 1);
     assert_eq!(report["detections"][0]["bright_days"], 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `verify` repeats the comparison with earlier scenes too: what each spot showed on
+/// earlier days, and which detections that left out.
+#[test]
+fn verify_repeats_a_radar_search_with_earlier_scenes() {
+    let dir = temp_dir("verify-radar-history");
+    // As above: a buoy every day, and a ship that comes on the third.
+    let days: Vec<PathBuf> = ["2026-12-11", "2026-12-12", "2026-12-13"]
+        .iter()
+        .map(|day| {
+            let folder = dir.join(day);
+            let ships = [(100, 60), (64, 96)];
+            let shown = if *day < "2026-12-13" { &ships[..1] } else { &ships[..] };
+            write_radar_scene(&folder, &format!("{day}T05:32:00Z"), shown);
+            folder
+        })
+        .collect();
+    let geojson_path = dir.join("ships.geojson");
+    let out = bin()
+        .args(["radar", "--json", "-m"])
+        .arg(fixture("radar.onnx"))
+        .arg(&days[2])
+        .arg("--geojson")
+        .arg(&geojson_path)
+        .arg("--history")
+        .args(&days)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let json_path = dir.join("ships.json");
+    std::fs::write(&json_path, &out.stdout).unwrap();
+    let (ok, text) = verify(&json_path, &[]);
+    assert!(ok, "{text}");
+    assert!(text.contains("detections: 1 of 1 found again"), "{text}");
+    assert!(text.contains("left out: 1 of 1 found again") && text.contains("verified"), "{text}");
+    assert_eq!(text.matches("older  same").count(), 8, "{text}");
+    // The GeoJSON file holds only the ships kept.
+    let (ok, text) = verify(&geojson_path, &[]);
+    assert!(ok, "{text}");
+    assert!(text.contains("detections: 1 of 1 found again"), "{text}");
+    assert!(!text.contains("left out:") && text.contains("verified"), "{text}");
+
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let text = verify_edited(&dir, &report, |r| r["detections"][0]["bright_days"] = 1.into());
+    assert!(text.contains("was bright on 0 of 2 earlier days, not 1 of 2"), "{text}");
+    // The buoy, passed off as a ship.
+    let text = verify_edited(&dir, &report, |r| {
+        let buoy = r["left_out"].as_array_mut().unwrap().pop().unwrap();
+        r["detections"].as_array_mut().unwrap().push(buoy);
+    });
+    assert!(text.contains("ship at (101.0, 61.0) is left out, not kept"), "{text}");
+    let text = verify_edited(&dir, &report, |r| {
+        r["provenance"]["scene"]["day"] = "2026-12-14".into();
+    });
+    assert!(text.contains("scene  DIFFERENT day 2026-12-13"), "{text}");
+
+    // An earlier scene that changed, and the earlier scenes moved.
+    std::fs::write(days[0].join("scene.json"), r#"{"start": "2026-12-10T05:32:00Z"}"#).unwrap();
+    let (ok, text) = verify(&json_path, &[]);
+    assert!(!ok && text.contains("older  DIFFERENT day 2026-12-10"), "{text}");
+    std::fs::write(days[0].join("scene.json"), r#"{"start": "2026-12-11T05:32:00Z"}"#).unwrap();
+    let moved = [dir.join("a"), dir.join("b")];
+    for (from, to) in days.iter().zip(&moved) {
+        std::fs::rename(from, to).unwrap();
+    }
+    assert!(!verify(&json_path, &[]).0);
+    let places: [&std::ffi::OsStr; 3] =
+        ["--history".as_ref(), moved[0].as_os_str(), moved[1].as_os_str()];
+    let (ok, text) = verify(&json_path, &places);
+    assert!(ok && text.contains("verified"), "{text}");
+    let (ok, text) = verify(&json_path, &places[..2]);
+    assert!(!ok && text.contains("2 earlier scenes, but 1 were given"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -641,9 +794,19 @@ fn optical_finds_ships_on_the_clear_open_sea() {
     let geojson: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(geojson["features"].as_array().unwrap().len(), 2);
 
-    let out = bin().arg("verify").arg(&file).output().unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("optical report"));
+    // `verify` repeats the search from both reports, and fails for a changed one.
+    let json_path = dir.join("ships.json");
+    std::fs::write(&json_path, &out.stdout).unwrap();
+    for path in [&json_path, &file] {
+        let (ok, text) = verify(path, &[]);
+        assert!(ok, "{text}");
+        assert!(text.contains("detections: 2 of 2 found again") && text.contains("verified"));
+        assert_eq!(text.matches("scene  same").count(), 3, "{text}");
+    }
+    let text = verify_edited(&dir, &report, |r| r["detections"][1]["score"] = 0.6.into());
+    assert!(text.contains(", not 0.600000"), "{text}");
+    let (ok, text) = verify(&json_path, &["--history".as_ref(), scene.as_os_str()]);
+    assert!(!ok && text.contains("--history is only for radar reports"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

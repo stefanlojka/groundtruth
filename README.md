@@ -227,8 +227,16 @@ buoys and turbines, are left out; so is a ship at anchor since. It compares only
 of the same place from earlier days, and needs at least two. `--threshold`, `--device`,
 `--geojson` (points) and `--json` work as for `scan`; the JSON report also lists what was
 left out. A scene of 6,000 × 7,000 pixels takes about 20 seconds on an M1 Pro and 2 GB of
-memory. `verify` can't repeat these reports yet. Releases include the trained radar model
-from version 0.3.0; the commands [below](#ships-in-radar-scenes) train and export one.
+memory. Releases include the trained radar model from version 0.3.0; the commands
+[below](#ships-in-radar-scenes) train and export one.
+
+From version 0.4.1, `verify` repeats these reports too. It checks the scene's three files and
+the model against the report's checksums, searches again, and fails unless it finds each ship
+within half a pixel of where the report has it, with the same score and a length within 1 m.
+For a report made with `--history` it also checks the earlier scenes the report names, which
+are those that showed at least one detection's spot, and repeats the comparison: what each
+spot showed on earlier days, and which detections that left out. `verify --history` points
+it at earlier scenes that have moved.
 
 The model's threshold of 0.2 was set in Danish waters. Elsewhere, `--threshold 0.55`
 [leaves far fewer false detections](#a-threshold-for-other-seas), but also finds fewer ships.
@@ -248,9 +256,9 @@ optical ships: 53 found in 13.0s
 ...
 ```
 
-`--threshold`, `--device`, `--geojson` and `--json` work as for `radar`; there is no
-`--history`, and `verify` can't repeat these reports either. A scene of about 6,000 × 7,000
-pixels takes under 30 seconds on an M1 Pro's CPU and 1.5 GB of memory. On four such scenes it
+`--threshold`, `--device`, `--geojson` and `--json` work as for `radar`, and `verify` repeats
+these reports the same way; there is no `--history`. A scene of about 6,000 × 7,000 pixels
+takes under 30 seconds on an M1 Pro's CPU and 1.5 GB of memory. On four such scenes it
 found the same ships as the Python code the network was measured with, scores within 0.0005,
 but for one that scored 0.3001 at a threshold of 0.3. Releases include the trained model from
 version 0.4.0; the commands [below](#ships-in-sentinel-2-images) train and export one.
@@ -337,7 +345,7 @@ Scan times on an Apple M1 Pro:
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
 | Python | 209 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
-| Rust   | 61 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, and inference through ONNX Runtime |
+| Rust   | 64 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, repeating scans and ship searches from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
 tile by its mean brightness, or a radar scene by its brightest pixels, so they need no

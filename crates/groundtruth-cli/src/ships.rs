@@ -1,5 +1,6 @@
 //! `groundtruth radar` and `groundtruth optical`: find ships in a Sentinel-1 radar scene or a
-//! Sentinel-2 image, and report them the same way.
+//! Sentinel-2 image, and report them the same way. `groundtruth verify` repeats a search
+//! from its report.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -10,9 +11,9 @@ use groundtruth::{
     COAST_M, DetectorMeta, GeoReference, ModelMeta, OpticalDetector, OpticalScene, RadarDetector,
     RadarScene, ShipDetection,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{DeviceArg, PIXEL_SIZE_TOLERANCE, sha256, utc_now, write_line};
+use crate::{DeviceArg, PIXEL_SIZE_TOLERANCE, check_file, sha256, utc_now, write_line};
 
 /// What took the scene.
 pub enum Sensor<'a> {
@@ -24,10 +25,11 @@ pub enum Sensor<'a> {
 
 impl Sensor<'_> {
     /// What a report's provenance says it is, so that `verify` can tell it from a `scan`'s.
-    pub const REPORT_KINDS: [&str; 2] = ["radar", "optical"];
-
     fn report_kind(&self) -> &'static str {
-        Self::REPORT_KINDS[usize::from(matches!(self, Self::Optical))]
+        match self {
+            Self::Radar { .. } => "radar",
+            Self::Optical => "optical",
+        }
     }
 
     /// The files of a scene folder.
@@ -49,46 +51,68 @@ pub struct Options<'a> {
     pub json: bool,
 }
 
-/// What a search ran on and with.
-#[derive(Serialize)]
+/// What a search ran on and with: enough to repeat it (`verify`).
+#[derive(Serialize, Deserialize)]
 struct Provenance {
-    kind: &'static str,
+    kind: String,
     tool: String,
     created: String,
     scene: FolderRecord,
     model: ModelRecord,
     /// The earlier scenes that showed at least one detection's spot; only for radar.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     history: Option<Vec<FolderRecord>>,
     /// Ships closer to land than this were not looked for.
     coast_m: f64,
-    device: &'static str,
+    device: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct FolderRecord {
     path: PathBuf,
     /// The day the satellite passed, when `--history` needed it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     day: Option<String>,
     files: Vec<FileRecord>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct FileRecord {
-    name: &'static str,
+    name: String,
     sha256: String,
 }
 
 impl FolderRecord {
-    fn new(folder: &Path, names: &[&'static str], day: Option<String>) -> Result<Self> {
-        let record = |&name| Ok(FileRecord { name, sha256: sha256(&folder.join(name))? });
+    fn new(folder: &Path, names: &[&str], day: Option<String>) -> Result<Self> {
+        let record = |&name: &&str| {
+            Ok(FileRecord { name: name.to_owned(), sha256: sha256(&folder.join(name))? })
+        };
         let files = names.iter().map(record).collect::<Result<_>>()?;
         Ok(Self { path: folder.to_path_buf(), day, files })
     }
+
+    /// Check the folder at `path` against this record: each file's checksum, and the day if
+    /// the record has one. Prints the outcomes. A report is not trusted, so one that lists
+    /// other files than a scene's own is refused instead of read.
+    fn check(&self, kind: &str, path: &Path, sensor: &Sensor) -> Result<bool> {
+        if !self.files.iter().map(|f| f.name.as_str()).eq(sensor.files().iter().copied()) {
+            bail!("the report does not list the files of a {} scene", sensor.report_kind());
+        }
+        let mut same = true;
+        for file in &self.files {
+            same &= check_file(kind, &path.join(&file.name), &file.sha256)?;
+        }
+        if let Some(expected) = &self.day {
+            let day = scene_day(path)?;
+            let verdict = if day == *expected { "same" } else { "DIFFERENT" };
+            same &= day == *expected;
+            outln!("{kind:<6} {verdict:<9} day {day}  {}", path.join("scene.json").display())?;
+        }
+        Ok(same)
+    }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct ModelRecord {
     path: PathBuf,
     sha256: String,
@@ -234,7 +258,7 @@ pub fn run(options: &Options) -> Result<()> {
             .map(|folder| FolderRecord::new(folder, files, Some(scene_day(folder)?)))
             .collect::<Result<_>>()?;
         Some(Provenance {
-            kind: options.sensor.report_kind(),
+            kind: options.sensor.report_kind().to_owned(),
             tool: format!("groundtruth {}", env!("CARGO_PKG_VERSION")),
             created: utc_now(),
             scene: FolderRecord::new(
@@ -251,7 +275,7 @@ pub fn run(options: &Options) -> Result<()> {
             },
             history: matches!(options.sensor, Sensor::Radar { .. }).then_some(history),
             coast_m: COAST_M,
-            device: options.device.name(),
+            device: options.device.name().to_owned(),
         })
     } else {
         None
@@ -329,5 +353,269 @@ fn geojson<'a>(ships: &'a [Ship], provenance: &'a Provenance) -> FeatureCollecti
         r#type: "FeatureCollection",
         properties: CollectionProperties { provenance },
         features: ships.iter().filter_map(feature).collect(),
+    }
+}
+
+/// A report as `verify` read it, and where its files are now if they have moved.
+pub struct Repeat<'a> {
+    pub report: &'a Path,
+    pub provenance: serde_json::Value,
+    pub detections: Vec<serde_json::Value>,
+    /// What `--history` left out; only a JSON report lists it.
+    pub left_out: Option<Vec<serde_json::Value>>,
+    pub scene: Option<&'a Path>,
+    pub models: &'a [PathBuf],
+    pub history: &'a [PathBuf],
+    pub score_tolerance: f32,
+}
+
+/// A ship as a report records it.
+#[derive(Deserialize)]
+struct Recorded {
+    x: f64,
+    y: f64,
+    length_m: f32,
+    score: f32,
+    #[serde(flatten)]
+    earlier: Option<EarlierDays>,
+}
+
+/// A ship of a report or of the repeated search, to compare the two by.
+#[derive(Debug, Clone, PartialEq)]
+struct Entry {
+    x: f64,
+    y: f64,
+    length_m: f32,
+    score: f32,
+    earlier: Option<EarlierDays>,
+    /// Left out for what earlier scenes show at its spot.
+    left_out: bool,
+}
+
+/// A repeated search places a ship within this of where the report has it, in pixels.
+const SAME_SPOT_PX: f64 = 0.5;
+/// And gives it this length at most apart, in meters.
+const LENGTH_TOLERANCE_M: f32 = 1.0;
+
+#[derive(Debug, Default, PartialEq)]
+struct Comparison {
+    /// Recorded ships found again as recorded: those kept, and those left out.
+    again: [usize; 2],
+    largest_difference: f32,
+    problems: Vec<String>,
+}
+
+/// Compare the ships a report records with those the repeated search finds.
+fn compare(recorded: &[Entry], found: &[Entry], score_tolerance: f32) -> Comparison {
+    let mut result = Comparison::default();
+    let mut unpaired: Vec<&Entry> = found.iter().collect();
+    let days = |e: Option<EarlierDays>| {
+        e.map_or("no".to_owned(), |e| format!("{} of {}", e.bright_days, e.earlier_days))
+    };
+    let list = |left_out| if left_out { "left out" } else { "kept" };
+    for r in recorded {
+        let at = format!("ship at ({:.1}, {:.1})", r.x, r.y);
+        let distance = |f: &Entry| (f.x - r.x).hypot(f.y - r.y);
+        let nearest = (0..unpaired.len())
+            .min_by(|&a, &b| distance(unpaired[a]).total_cmp(&distance(unpaired[b])))
+            .filter(|&i| distance(unpaired[i]) <= SAME_SPOT_PX);
+        let Some(nearest) = nearest else {
+            result.problems.push(format!("{at} is not found again"));
+            continue;
+        };
+        let f = unpaired.swap_remove(nearest);
+        let before = result.problems.len();
+        let difference = (f.score - r.score).abs();
+        if difference > score_tolerance {
+            result.problems.push(format!("{at} scores {:.6}, not {:.6}", f.score, r.score));
+        }
+        if (f.length_m - r.length_m).abs() > LENGTH_TOLERANCE_M {
+            let lengths = format!("is {:.0} m long, not {:.0} m", f.length_m, r.length_m);
+            result.problems.push(format!("{at} {lengths}"));
+        }
+        if f.earlier != r.earlier {
+            let (found, recorded) = (days(f.earlier), days(r.earlier));
+            result
+                .problems
+                .push(format!("{at} was bright on {found} earlier days, not {recorded}"));
+        }
+        if f.left_out != r.left_out {
+            let lists = format!("is {}, not {}", list(f.left_out), list(r.left_out));
+            result.problems.push(format!("{at} {lists}"));
+        }
+        if result.problems.len() == before {
+            result.again[usize::from(r.left_out)] += 1;
+            result.largest_difference = result.largest_difference.max(difference);
+        }
+    }
+    for f in unpaired {
+        let problem = format!("ship at ({:.1}, {:.1}) is found, but not in the report", f.x, f.y);
+        result.problems.push(problem);
+    }
+    result
+}
+
+/// Repeat a radar or optical search from its report and check that it finds the same, with
+/// the same files.
+pub fn verify(repeat: Repeat) -> Result<()> {
+    let report = repeat.report.display();
+    let provenance: Provenance = serde_json::from_value(repeat.provenance)
+        .with_context(|| format!("cannot read the provenance in {report}"))?;
+    let entries = |list: Vec<serde_json::Value>, left_out| {
+        let entry = |value| {
+            let Recorded { x, y, length_m, score, earlier } = serde_json::from_value(value)?;
+            Ok(Entry { x, y, length_m, score, earlier, left_out })
+        };
+        list.into_iter()
+            .map(entry)
+            .collect::<serde_json::Result<Vec<_>>>()
+            .with_context(|| format!("cannot read the detections in {report}"))
+    };
+    let lists_left_out = repeat.left_out.is_some();
+    let mut recorded = entries(repeat.detections, false)?;
+    recorded.extend(entries(repeat.left_out.unwrap_or_default(), true)?);
+
+    let is_radar = match provenance.kind.as_str() {
+        "radar" => true,
+        "optical" => false,
+        other => bail!("{report} is a {other} report, which this version cannot repeat"),
+    };
+    if !is_radar && !repeat.history.is_empty() {
+        bail!("--history is only for radar reports; {report} is an optical one");
+    }
+    if repeat.models.len() > 1 {
+        bail!("the report has one model, but {} were given with --model", repeat.models.len());
+    }
+    let earlier = provenance.history.as_deref().unwrap_or_default();
+    if !repeat.history.is_empty() && repeat.history.len() != earlier.len() {
+        bail!(
+            "the report has {} earlier scenes, but {} were given with --history",
+            earlier.len(),
+            repeat.history.len()
+        );
+    }
+    if provenance.coast_m != COAST_M {
+        bail!(
+            "the report looked for ships from {} m off land, this version from {COAST_M} m",
+            provenance.coast_m
+        );
+    }
+    let history: Vec<PathBuf> = if repeat.history.is_empty() {
+        earlier.iter().map(|folder| folder.path.clone()).collect()
+    } else {
+        repeat.history.to_vec()
+    };
+    let sensor = if is_radar { Sensor::Radar { history: &history } } else { Sensor::Optical };
+    let scene = repeat.scene.unwrap_or(&provenance.scene.path);
+    let model = repeat.models.first().unwrap_or(&provenance.model.path);
+
+    outln!("report {report} by {}, {}", provenance.tool, provenance.created)?;
+    let mut same = provenance.scene.check("scene", scene, &sensor)?;
+    same &= check_file("model", model, &provenance.model.sha256)?;
+    let description = ModelMeta::sidecar_path(model);
+    same &= check_file("model", &description, &provenance.model.description_sha256)?;
+    for (folder, record) in history.iter().zip(earlier) {
+        same &= record.check("older", folder, &sensor)?;
+    }
+    if !same {
+        bail!("the files differ from the ones searched, so the search cannot be repeated");
+    }
+
+    // A report with a day for its scene was made with `--history`, even if no earlier
+    // scene showed any of its spots.
+    let with_history = provenance.scene.day.is_some();
+    let options = Options {
+        sensor,
+        model,
+        scene,
+        threshold: Some(provenance.model.threshold),
+        device: DeviceArg::from_name(&provenance.device)?,
+        geojson: None,
+        json: false,
+    };
+    let Search { found, earlier, .. } = match options.sensor {
+        Sensor::Radar { history } => search_radar(&options, history)?,
+        Sensor::Optical => search_optical(&options)?,
+    };
+    let spots: Vec<Option<EarlierDays>> = match earlier {
+        Some(earlier) => earlier.spots.into_iter().map(Some).collect(),
+        None => vec![with_history.then(EarlierDays::default); found.len()],
+    };
+    let found: Vec<Entry> = found
+        .iter()
+        .zip(spots)
+        .map(|(d, earlier)| {
+            let left_out = earlier.is_some_and(|earlier| earlier.is_fixed());
+            Entry { x: d.x, y: d.y, length_m: d.length_m, score: d.score, earlier, left_out }
+        })
+        // A GeoJSON file holds only the ships kept.
+        .filter(|entry| lists_left_out || !entry.left_out)
+        .collect();
+
+    let Comparison { again, largest_difference, problems } =
+        compare(&recorded, &found, repeat.score_tolerance);
+    for problem in &problems {
+        outln!("  {problem}")?;
+    }
+    let left_out = recorded.iter().filter(|r| r.left_out).count();
+    outln!(
+        "detections: {} of {} found again, scores within {largest_difference:.2e}",
+        again[0],
+        recorded.len() - left_out
+    )?;
+    if lists_left_out {
+        outln!("left out: {} of {left_out} found again", again[1])?;
+    }
+    if !problems.is_empty() {
+        bail!("the search finds something other than the report");
+    }
+    outln!("verified")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(x: f64, score: f32) -> Entry {
+        Entry { x, y: 10.0, length_m: 80.0, score, earlier: None, left_out: false }
+    }
+
+    #[test]
+    fn ships_are_compared_by_place_then_by_what_was_recorded() {
+        let found = [entry(10.0, 0.9), entry(20.0, 0.8), entry(21.0, 0.7)];
+        // The same ships in another order, a hair off: all found again.
+        let recorded = [entry(21.0, 0.7), entry(20.2, 0.8), entry(10.0, 0.9 + 5e-5)];
+        let same = compare(&recorded, &found, 1e-4);
+        assert_eq!((same.again, same.problems.len()), ([3, 0], 0));
+        assert!((same.largest_difference - 5e-5).abs() < 1e-6);
+
+        // Each kind of difference is named, and such a ship doesn't count as found again.
+        let days = |bright_days| Some(EarlierDays { earlier_days: 4, bright_days });
+        let recorded = [
+            entry(10.0, 0.5),
+            Entry { length_m: 82.0, ..entry(20.0, 0.8) },
+            Entry { earlier: days(2), left_out: true, ..entry(21.0, 0.7) },
+            entry(40.0, 0.6),
+        ];
+        let found = [
+            found[0].clone(),
+            found[1].clone(),
+            Entry { earlier: days(0), ..entry(21.0, 0.7) },
+            entry(60.0, 0.6),
+        ];
+        let differs = compare(&recorded, &found, 1e-4);
+        assert_eq!(differs.again, [0, 0]);
+        assert_eq!(
+            differs.problems,
+            [
+                "ship at (10.0, 10.0) scores 0.900000, not 0.500000",
+                "ship at (20.0, 10.0) is 80 m long, not 82 m",
+                "ship at (21.0, 10.0) was bright on 0 of 4 earlier days, not 2 of 4",
+                "ship at (21.0, 10.0) is kept, not left out",
+                "ship at (40.0, 10.0) is not found again",
+                "ship at (60.0, 10.0) is found, but not in the report",
+            ]
+        );
     }
 }

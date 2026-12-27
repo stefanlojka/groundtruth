@@ -205,9 +205,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Repeat a scan from its report and check that it finds the same, with the same files.
+    /// Repeat a scan or a ship search from its report and check that it finds the same, with
+    /// the same files.
     Verify {
-        /// The report: what `scan --json` printed, or the file `scan --geojson` saved.
+        /// The report: what `scan`, `radar` or `optical` printed with `--json`, or the file
+        /// they saved with `--geojson`.
         report: PathBuf,
         /// The scene, if it is no longer where the report says.
         #[arg(long)]
@@ -215,6 +217,10 @@ enum Command {
         /// The models, in the report's order, if they are no longer where it says.
         #[arg(short, long)]
         model: Vec<PathBuf>,
+        /// The earlier scenes of a radar report, in its order, if they are no longer where
+        /// it says.
+        #[arg(long, num_args = 1.., value_name = "FOLDER")]
+        history: Vec<PathBuf>,
         /// Largest difference in a detection's score that still counts as the same.
         #[arg(long, default_value_t = 1e-4)]
         score_tolerance: f32,
@@ -351,8 +357,8 @@ fn main() -> Result<()> {
                 json,
             })
         }
-        Command::Verify { report, scene, model, score_tolerance } => {
-            verify(&report, scene.as_deref(), &model, score_tolerance)
+        Command::Verify { report, scene, model, history, score_tolerance } => {
+            verify(&report, scene.as_deref(), &model, &history, score_tolerance)
         }
         Command::Info { model } => info(&model),
     }
@@ -714,38 +720,38 @@ struct Recorded {
     score: f32,
 }
 
-/// The provenance and detections of a report: `scan --json` output or a `--geojson` file.
-fn read_report(path: &Path) -> Result<(Provenance, Vec<Recorded>)> {
+/// A report as written: `--json` output or a `--geojson` file, of `scan`, `radar` or
+/// `optical`.
+struct Report {
+    provenance: serde_json::Value,
+    detections: Vec<serde_json::Value>,
+    /// What `radar --history` left out; only its JSON output lists it.
+    left_out: Option<Vec<serde_json::Value>>,
+}
+
+fn read_report(path: &Path) -> Result<Report> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     let value: serde_json::Value =
         serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
-    let (provenance, detections) = if value["type"] == "FeatureCollection" {
+    let report = if value["type"] == "FeatureCollection" {
         let detections = value["features"]
             .as_array()
             .map(|features| features.iter().map(|f| f["properties"].clone()).collect())
             .unwrap_or_default();
-        (value["properties"]["provenance"].clone(), detections)
+        let provenance = value["properties"]["provenance"].clone();
+        Report { provenance, detections, left_out: None }
     } else {
-        let detections = value["detections"].as_array().cloned().unwrap_or_default();
-        (value["provenance"].clone(), detections)
+        Report {
+            provenance: value["provenance"].clone(),
+            detections: value["detections"].as_array().cloned().unwrap_or_default(),
+            left_out: value["left_out"].as_array().cloned(),
+        }
     };
-    if provenance.is_null() {
-        bail!("{} has no provenance: it was not written by `groundtruth scan`", path.display());
+    if report.provenance.is_null() {
+        bail!("{} has no provenance: it was not written by `groundtruth`", path.display());
     }
-    let kind = provenance["kind"].as_str();
-    if let Some(kind) = kind.filter(|k| ships::Sensor::REPORT_KINDS.contains(k)) {
-        bail!("{} is a {kind} report; `verify` repeats only `scan` reports", path.display());
-    }
-    let provenance = serde_json::from_value(provenance)
-        .with_context(|| format!("cannot read the provenance in {}", path.display()))?;
-    let detections =
-        detections
-            .into_iter()
-            .map(serde_json::from_value)
-            .collect::<Result<_, _>>()
-            .with_context(|| format!("cannot read the detections in {}", path.display()))?;
-    Ok((provenance, detections))
+    Ok(report)
 }
 
 /// Check a file against the checksum a report gives for it; prints the outcome.
@@ -761,9 +767,33 @@ fn verify(
     report_path: &Path,
     scene: Option<&Path>,
     models: &[PathBuf],
+    history: &[PathBuf],
     score_tolerance: f32,
 ) -> Result<()> {
-    let (provenance, recorded) = read_report(report_path)?;
+    let Report { provenance, detections, left_out } = read_report(report_path)?;
+    // Only the reports of `radar` and `optical` say what kind they are.
+    if !provenance["kind"].is_null() {
+        return ships::verify(ships::Repeat {
+            report: report_path,
+            provenance,
+            detections,
+            left_out,
+            scene,
+            models,
+            history,
+            score_tolerance,
+        });
+    }
+    if !history.is_empty() {
+        bail!("--history is only for radar reports; {} is a scan's", report_path.display());
+    }
+    let provenance: Provenance = serde_json::from_value(provenance)
+        .with_context(|| format!("cannot read the provenance in {}", report_path.display()))?;
+    let recorded: Vec<Recorded> = detections
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("cannot read the detections in {}", report_path.display()))?;
     if !models.is_empty() && models.len() != provenance.models.len() {
         bail!(
             "the report has {} models, but {} were given with --model",
