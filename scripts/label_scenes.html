@@ -19,6 +19,7 @@
   #view { flex: 1; overflow: auto; position: relative; }
   #stage { position: relative; display: inline-block; vertical-align: top; }
   #stage img { display: block; image-rendering: pixelated; user-select: none; }
+  #stage img.sharp { image-rendering: auto; }
   #stage svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
   rect { fill: none; stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: all; }
   rect.plane { stroke: var(--plane); } rect.ignore { stroke: var(--ignore); stroke-dasharray: 3 2; }
@@ -53,6 +54,7 @@
 const PLANE_M = 30, IGNORE_M = 0, CLICK_BOX_PX = 20, SVG = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
 let scenes = [], current = null, planes = [], history = [], dirty = false, kind = PLANE_M;
+let size = [0, 0];  // the scene's width and height in its own pixels
 let leaving = false;  // a second Next or Previous with unsaved changes discards them
 
 async function api(path, options) {
@@ -99,11 +101,14 @@ async function openScene(index) {
   current = await api(`/api/scenes/${index}`);
   planes = current.planes.map((p) => ({ box: [...p.box], length_m: p.length_m }));
   history = []; dirty = false; leaving = false;
+  // A sharper picture shows the same ground with more pixels: boxes stay in the scene's own.
   const img = $("image");
-  img.src = `/api/scenes/${index}.png`;
+  img.classList.toggle("sharp", current.sharp);
+  img.src = `/api/scenes/${index}.${current.sharp ? "jpg" : "png"}`;
   await img.decode();
+  size = current.sharp ? [current.width, current.height] : [img.naturalWidth, img.naturalHeight];
   const svg = $("boxes");
-  svg.setAttribute("viewBox", `0 0 ${img.naturalWidth} ${img.naturalHeight}`);
+  svg.setAttribute("viewBox", `0 0 ${size[0]} ${size[1]}`);
   $("scene-list").value = index;
   $("title").textContent = [current.airport, current.acquired].filter(Boolean).join(" · ");
   zoom();
@@ -113,8 +118,8 @@ async function openScene(index) {
 
 function zoom() {
   const z = Number($("zoom").value), img = $("image");
-  img.style.width = `${img.naturalWidth * z}px`;
-  img.style.height = `${img.naturalHeight * z}px`;
+  img.style.width = `${size[0] * z}px`;
+  img.style.height = `${size[1] * z}px`;
 }
 
 function change(update) { history.push(planes.map((p) => ({ box: [...p.box], length_m: p.length_m }))); update(); markDirty(); }

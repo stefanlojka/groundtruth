@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from label_scenes import scene_files, serve
+from label_scenes import scene_files, serve, sharp_picture
 
 PLANE = {"box": [10.0, 10.0, 30.0, 30.0], "length_m": 30.0}
 SPOT = {"box": [60.0, 60.0, 80.0, 80.0], "length_m": 0.0}
@@ -142,6 +142,56 @@ def test_the_page_works_under_both_names_of_this_computer(url):
 
 def test_images_cannot_be_written(url):
     assert _call(f"{url}/api/scenes/0.png", "PUT", {"planes": []})[0] == 405
+    assert _call(f"{url}/api/scenes/0.jpg", "PUT", {"planes": []})[0] == 405
+
+
+def _sharpen(scene: Path) -> None:
+    """A picture of the scene with three times as many pixels a side, beside it."""
+    Image.fromarray(np.full((300, 360, 3), 80, np.uint8)).save(sharp_picture(scene))
+
+
+def test_a_scene_says_whether_it_has_a_sharper_picture(url, scenes):
+    assert _call(f"{url}/api/scenes/0")[1]["sharp"] is False
+    assert _call(f"{url}/api/scenes/0.jpg") == (404, {"error": "this scene has no sharper picture"})
+    _sharpen(scenes[0])
+    assert _call(f"{url}/api/scenes/0")[1]["sharp"] is True
+    with urllib.request.urlopen(f"{url}/api/scenes/0.jpg") as response:
+        assert response.headers["Content-Type"] == "image/jpeg"
+        assert Image.open(response).size == (360, 300)
+    assert _call(f"{url}/api/scenes/1")[1]["sharp"] is False
+
+
+def test_boxes_on_a_sharper_picture_are_in_the_scenes_pixels(url, scenes):
+    playwright = pytest.importorskip("playwright.sync_api")
+    _sharpen(scenes[0])
+    with playwright.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel="chrome")
+        except playwright.Error as error:
+            if os.environ.get("GROUNDTRUTH_BROWSER_TESTS") == "required":
+                raise
+            pytest.skip(f"Google Chrome could not be started: {error.message.splitlines()[0]}")
+        page = browser.new_page(viewport={"width": 1000, "height": 700})
+        page.goto(f"{url}/")
+        playwright.expect(page.locator("#status")).to_contain_text("1 planes, 1 ignored")
+        image = page.locator("#image")
+        assert image.get_attribute("src").endswith("/api/scenes/0.jpg")
+        origin = image.bounding_box()
+        assert (origin["width"], origin["height"]) == (360, 300)  # 120 x 100 at zoom 3
+        page.mouse.move(origin["x"] + 270, origin["y"] + 90)  # (90, 30) in the scene
+        page.mouse.down()
+        page.mouse.move(origin["x"] + 300, origin["y"] + 114, steps=4)
+        page.mouse.up()
+        page.keyboard.press("s")
+        playwright.expect(page.locator("#status")).to_contain_text("2 planes, 1 ignored · saved")
+        page.keyboard.press("n")  # a scene without one shows its own picture
+        playwright.expect(page.locator("#status")).to_contain_text("0 planes, 0 ignored")
+        assert image.get_attribute("src").endswith("/api/scenes/1.png")
+        assert image.bounding_box()["width"] == 360
+        browser.close()
+
+    planes = json.loads(scenes[0].read_text())["planes"]
+    assert [round(v) for v in planes[-1]["box"]] == [90, 30, 100, 38]
 
 
 def test_the_page_draws_switches_removes_and_saves_labels(url, scenes):

@@ -10,7 +10,9 @@ new labels and is marked as reviewed, which scripts/planet_import.py then keeps.
     uv run python scripts/label_scenes.py data/planet/test --unreviewed
 
 Labels follow the importer's convention: lengths are nominal, 30 m for a plane and 0 m
-for a spot to ignore. The server listens on 127.0.0.1 only.
+for a spot to ignore. Where a scene has a sharper picture beside it (<name>.1m.jpg, which
+scripts/earthview.py writes), the page shows that one, and the boxes stay in the scene's
+own pixels. The server listens on 127.0.0.1 only.
 """
 
 from __future__ import annotations
@@ -28,6 +30,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = Path(__file__).with_name("label_scenes.html")
 PLANE_M, IGNORE_M = 30.0, 0.0
+
+
+def sharp_picture(json_path: Path) -> Path:
+    """Where a scene's sharper picture is, if it has one."""
+    return json_path.with_suffix(".1m.jpg")
 
 
 def scene_files(paths: list[Path], unreviewed: bool = False) -> list[Path]:
@@ -112,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(value).encode(), "application/json")
 
     def _scene(self) -> tuple[int, Path] | None:
-        match = re.fullmatch(r"/api/scenes/(\d+)(\.png)?", self.path)
+        match = re.fullmatch(r"/api/scenes/(\d+)(\.png|\.jpg)?", self.path)
         if not match or int(match[1]) >= len(self.files):
             self._json({"error": "no such scene"}, 404)
             return None
@@ -127,15 +134,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json([summary(i, f) for i, f in enumerate(self.files)])
         elif scene := self._scene():
             index, path = scene
+            sharp = sharp_picture(path)
             if self.path.endswith(".png"):
                 self._send(200, path.with_suffix(".png").read_bytes(), "image/png")
+            elif not self.path.endswith(".jpg"):
+                self._json(json.loads(path.read_text()) | {"index": index, "sharp": sharp.exists()})
+            elif sharp.exists():
+                self._send(200, sharp.read_bytes(), "image/jpeg")
             else:
-                self._json(json.loads(path.read_text()) | {"index": index})
+                self._json({"error": "this scene has no sharper picture"}, 404)
 
     def do_PUT(self):
         if not self._from_here():
             return
-        if self.path.endswith(".png"):
+        if self.path.endswith((".png", ".jpg")):
             self._json({"error": "images are read-only"}, 405)
             return
         if not (scene := self._scene()):
