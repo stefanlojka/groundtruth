@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -254,6 +255,10 @@ def test_the_exported_network_takes_backscatter_in_db(tmp_path):
     sentinel1_detector.export(tmp_path / "ships.pt", tmp_path / "ships.onnx")
     description = json.loads((tmp_path / "ships.json").read_text())
     assert description["kind"] == "radar-detector" and description["threshold"] == 0.2
+    # None of the exporter's notes, which name this computer's files.
+    exported = (tmp_path / "ships.onnx").read_bytes()
+    assert str(Path(radar.__file__).parent).encode() not in exported
+    assert b"stack_trace" not in exported
     # What the evaluation computes from the same scene, no data included.
     db = np.random.default_rng(0).normal(-22, 4, (2, 72, 104)).astype(np.float32)
     db[:, 10:20, 10:20] = np.nan

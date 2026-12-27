@@ -704,10 +704,10 @@ ABOUT = {
 def export(checkpoint_path: Path, onnx_path: Path, about: dict = ABOUT) -> None:
     """Write the network as ONNX, with the JSON description `groundtruth radar` reads, once
     ONNX Runtime gives what PyTorch does. ``about`` tells what is special to the sensor."""
-    import onnx
     import onnxruntime as ort
     import torch
 
+    from groundtruth.export import strip_exporter_notes
     from groundtruth.radar import MULTIPLE, NO_DATA, STRIDE, ExportModel, RadarDetector
 
     in_db = about["input"]["unit"] == "dB"
@@ -732,12 +732,7 @@ def export(checkpoint_path: Path, onnx_path: Path, about: dict = ABOUT) -> None:
             external_data=False,
             verbose=False,
         )
-        # The exporter notes where in the source each node came from, with this computer's paths.
-        graph = onnx.load(str(part))
-        for item in (*graph.graph.node, *graph.graph.value_info, graph.graph, graph):
-            item.ClearField("metadata_props")
-            item.ClearField("doc_string")
-        onnx.save(graph, str(part))
+        strip_exporter_notes(part)
         session = ort.InferenceSession(str(part), providers=["CPUExecutionProvider"])
         rng = np.random.default_rng(0)
         for shape in ((128, 128), (256, 200)):  # sizes other than the one it was traced at

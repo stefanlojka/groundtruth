@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
+import onnx
 import onnxruntime as ort
 import torch
 
@@ -43,6 +44,27 @@ def onnx_scores(onnx_path: Path, images_u8: np.ndarray, batch_size: int = 512) -
     return _session_scores(session, images_u8, batch_size)
 
 
+def strip_exporter_notes(onnx_path: Path) -> None:
+    """Remove the notes the exporter leaves in an ONNX file, in place.
+
+    It notes at each node where in the source the node came from, with the full paths of
+    this computer's files, which a published model should not carry. The network and its
+    weights are untouched."""
+
+    def clear(message) -> None:
+        for field, value in message.ListFields():
+            if field.name in ("metadata_props", "doc_string"):
+                message.ClearField(field.name)
+            elif field.message_type is not None:
+                # One message, or a repeated field of them.
+                for child in [value] if hasattr(value, "ListFields") else value:
+                    clear(child)
+
+    model = onnx.load(str(onnx_path))
+    clear(model)
+    onnx.save(model, str(onnx_path))
+
+
 def export_onnx(model: torch.nn.Module, tile_size: int, onnx_path: Path) -> None:
     """Write ``model`` (probability output, dynamic batch size) as a single ONNX file."""
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
@@ -59,6 +81,7 @@ def export_onnx(model: torch.nn.Module, tile_size: int, onnx_path: Path) -> None
         external_data=False,
         verbose=False,
     )
+    strip_exporter_notes(onnx_path)
 
 
 def export(task: str, data_dir: Path, models_dir: Path, *, log=print) -> tuple[Path, Path]:

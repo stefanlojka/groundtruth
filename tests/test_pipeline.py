@@ -1,6 +1,7 @@
 """End-to-end: train on a synthetic dataset, save, reload, export, and check the files."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -34,6 +35,17 @@ def test_export_matches_pytorch_for_any_batch_size(tmp_path):
         with torch.no_grad():
             expected = model(to_model_input(torch.from_numpy(images))).numpy()
         np.testing.assert_allclose(onnx_scores(onnx_path, images), expected, atol=1e-5)
+
+
+def test_an_exported_model_names_no_file_of_this_computer(tmp_path):
+    # The exporter notes at each node where in the source it came from, with full paths.
+    model = ProbabilityModel(TileClassifier(input_size=32, pretrained=False)).eval()
+    onnx_path = tmp_path / "model.onnx"
+    export_onnx(model, 20, onnx_path)
+    data = onnx_path.read_bytes()
+    for folder in (Path(export_mod.__file__).parent, Path(torch.__file__).parent, Path.home()):
+        assert str(folder).encode() not in data, folder
+    assert b"stack_trace" not in data
 
 
 def test_train_save_load_export(synthetic_planes, tmp_path):
