@@ -42,8 +42,9 @@ PlanetScope scenes is on hold until there is imagery to train and test on.
   probably because training leaves out the 200 m along the coast. A lower threshold there
   would reach at most a sixth of the labels. A trial that trains from 50 m off the coast
   does no harm on the Danish open sea and finds 10 to 12 of 21 reporting ships in the strip,
-  against 3 to 5. Next: measure it on xView3, which has enough labels near the shore to
-  decide, before it replaces the shipped network.
+  against 3 to 5. On xView3 it fails the rule set beforehand: with as many detections off
+  every label as the shipped runs, it reaches 32% of the 1,121 labels under 250 m from the
+  shore, against 37%, and F1 falls from 0.33 to 0.28. So the shipped network stays.
 - **Ships in Sentinel-2 images,** free worldwide at 10 m every few days. The same position
   reports can label them, with no hand labels, after correcting for the ships' movement
   between a report and the image. Optical images show ships only by day and through clear
