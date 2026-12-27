@@ -349,7 +349,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 210 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 222 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 64 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, repeating scans and ship searches from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -406,7 +406,8 @@ crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
-                        PlanetScope import, hand-labeling page; xView3 scoring and baseline;
+                        PlanetScope import, EarthView airport scenes, hand-labeling page;
+                        xView3 scoring and baseline;
                         Sentinel-1 detections compared with AIS, radar ship detector;
                         Sentinel-2 images compared with AIS, Sentinel-2 ship detector
 docs/                   roadmap; images used in this README
@@ -444,6 +445,23 @@ shows each scene with its labels to check and correct by hand:
 uv run --group rareplanes python scripts/planet_import.py downloads/*_Visual*.tif
 uv run python scripts/label_scenes.py                 # opens http://127.0.0.1:8765/
 ```
+
+The roadmap's 30 airports in Satellogic's free
+[EarthView](https://registry.opendata.aws/satellogic-earthview/) images (1 m, CC BY 4.0) are
+made into the same kind of scene. A capture comes as some 180 tiles of 384 m, about 200 MB:
+
+```sh
+uv run --group rareplanes python scripts/earthview.py captures DEN            # days, coverage
+uv run --group rareplanes python scripts/earthview.py fetch DEN 2022-11-09    # data/earthview/raw
+uv run --group rareplanes python scripts/earthview.py prepare DEN 2022-11-09  # data/earthview/3m
+uv run python scripts/label_scenes.py data/earthview/3m/test
+```
+
+The scene is joined from the unadjusted tiles with one brightness scale for all of it, a
+straight line that puts the scene's darkest and brightest half percent where a typical
+RarePlanes scene has them; the ready-made pictures brighten each tile on its own. It is
+shrunk to 3 m for the detector, and a picture at 1 m is kept beside it, which the labeling
+page shows instead, so that planes can be told apart by hand. Scenes start without labels.
 
 ## Ships in radar scenes
 
