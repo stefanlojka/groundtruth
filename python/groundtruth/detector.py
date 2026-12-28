@@ -12,7 +12,8 @@ are added up at the finest one (a small feature pyramid), so that even a 7 px pl
 peak of its own. It is trained on random crops, mostly around planes, in any of the eight
 orientations, with wide changes of brightness, haze and sharpness (see photometric): of the
 RarePlanes scenes (scripts/rareplanes.py), of mosaics of PlanesNet tiles, and optionally of
-PlanetScope scenes labeled by the planes models (scripts/planet_labels.py).
+PlanetScope scenes labeled by the planes models (scripts/planet_labels.py) and of other
+labeled airport scenes, such as EarthView's (scripts/earthview.py).
 """
 
 from __future__ import annotations
@@ -292,6 +293,16 @@ def is_val_location(location: str, share: float) -> bool:
     return int.from_bytes(digest[:8], "big") / 2**64 < share
 
 
+def training_scenes(roots: list[Path], val_share: float) -> tuple[list[Scene], list[Scene]]:
+    """The training scenes of every root, and those held out to pick the epoch and the
+    threshold: all the scenes of ``val_share`` of the locations, by the same rule in each
+    root, so no airport is on both sides."""
+    scenes = [s for root in roots for s in load_scenes(root, "train")]
+    val = [s for s in scenes if is_val_location(s.location, val_share)]
+    train = [s for s in scenes if not is_val_location(s.location, val_share)]
+    return train, val
+
+
 def dihedral(image: np.ndarray, boxes: np.ndarray, turns: int, flip: bool):
     """Turn a square crop ``turns`` quarter turns anticlockwise, after a left-right flip if
     ``flip``, moving its boxes along."""
@@ -454,19 +465,21 @@ def train_detector(
     config: DetectorConfig,
     scenes_dir: Path,
     *,
+    more_scenes: tuple[Path, ...] = (),
     tiles_dir: Path | None = None,
     planet_dir: Path | None = None,
     log=print,
 ) -> DetectorResult:
+    """Train on the scenes in ``scenes_dir`` and in each of ``more_scenes``: directories of
+    scenes with every plane boxed, pooled, so a crop around a plane is as likely from one
+    plane as from another."""
     from .train import pick_device
 
     torch.manual_seed(config.seed)
     rng = np.random.default_rng(config.seed)
     gen = torch.Generator().manual_seed(config.seed)
     device = pick_device(config.device)
-    scenes = load_scenes(scenes_dir, "train")
-    val = [s for s in scenes if is_val_location(s.location, config.val_share)]
-    train = [s for s in scenes if not is_val_location(s.location, config.val_share)]
+    train, val = training_scenes([scenes_dir, *more_scenes], config.val_share)
     if not train or not val:
         raise ValueError("too few airports to hold some out for validation")
     count = sum(int(s.targets.sum()) for s in train), sum(int(s.targets.sum()) for s in val)

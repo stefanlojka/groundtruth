@@ -78,6 +78,7 @@ def cmd_train_detector(args: argparse.Namespace) -> None:
     result = train_detector(
         config,
         args.data_dir / "rareplanes" / "3m",
+        more_scenes=(args.data_dir / "earthview" / "3m",) if args.earthview else (),
         tiles_dir=args.data_dir,
         planet_dir=args.data_dir / "planet",
     )
@@ -180,6 +181,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.0,
         help="share of crops cut from PlanetScope scenes labeled by scripts/planet_labels.py",
+    )
+    p.add_argument(
+        "--earthview",
+        action="store_true",
+        help="also train on the EarthView training scenes labeled with scripts/earthview.py",
     )
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="auto", help="auto, mps, cuda or cpu")

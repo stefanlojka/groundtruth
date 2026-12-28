@@ -127,6 +127,15 @@ wing at Denver: these are what the 22 training airports should teach it. The tes
 made by eye, lacked six aircraft that turned up only when the detector marked them, so the
 training scenes' labels need a close look away from the aprons too.
 
+**Second result.** Trained on the 22 other airports too, with four of them held back to
+pick the threshold, the detector finds 614 of the 625 planes at the 8 test airports (recall
+0.98) with 5 other detections (precision 0.99): all of Dubai's largest planes and all but
+five of Denver's (see [trained on 22 more
+airports](../README.md#trained-on-22-more-airports)). Its average precision on the
+RarePlanes test scenes stays at 0.98, with 24 more other detections there, and a second
+seed agrees. The success criteria are met; what is left is to put the detector into the
+command-line tool and the web demo, and to publish the labels with the model.
+
 All the images are from one half-year, and they are sharper than PlanetScope's, so the
 results won't show how the detector does there or in other seasons.
 

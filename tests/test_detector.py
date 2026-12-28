@@ -197,3 +197,27 @@ def test_planet_crops_give_centres_but_no_sizes():
     config = DetectorConfig(crop=160, planesnet_share=0.0, planet_share=0.0, around_planes=1.0)
     _, (_, _, has_centre, regression) = CropSampler([labeled], config, rng, None, [planet]).crop()
     assert has_centre.sum() == 1 and np.isfinite(regression[:, has_centre]).all()
+
+
+def test_training_scenes_pool_directories_and_hold_out_whole_airports(tmp_path):
+    import json
+
+    from PIL import Image
+
+    from groundtruth.detector import is_val_location, training_scenes
+
+    names = [f"airport{i}" for i in range(40)]
+    for root, picked in (("a", names[:25]), ("b", names[20:])):
+        (tmp_path / root / "train").mkdir(parents=True)
+        for name in picked:
+            for day in (1, 2):
+                stem = tmp_path / root / "train" / f"{name}_{day}"
+                Image.new("RGB", (8, 8)).save(stem.with_suffix(".png"))
+                info = {"image_id": f"{root}_{stem.name}", "location": name, "split": "train"}
+                planes = [{"box": [1, 1, 7, 7], "length_m": 30.0}]
+                stem.with_suffix(".json").write_text(json.dumps({**info, "planes": planes}))
+    train, val = training_scenes([tmp_path / "a", tmp_path / "b"], 0.3)
+    assert len(train) + len(val) == 90 and train and val
+    assert {s.image_id[0] for s in train} == {s.image_id[0] for s in val} == {"a", "b"}
+    assert not {s.location for s in train} & {s.location for s in val}
+    assert all(is_val_location(s.location, 0.3) for s in val)

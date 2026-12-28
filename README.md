@@ -133,6 +133,44 @@ lower than measured. The labels are not published yet.
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --scenes data/earthview/3m
 ```
 
+### Trained on 22 more airports
+
+The same network, trained the same way on the RarePlanes scenes and on EarthView scenes of
+22 other airports (2,068 planes) together. Four of those airports (Jeddah, Los Angeles,
+Chicago O'Hare and San Francisco) are held back with the RarePlanes ones to pick the epoch
+and the threshold, 0.53. The eight test airports were measured once, after that.
+
+| Airport       | Planes | Found before | Found now | Other detections before | Now |
+| ------------- | ------ | ------------ | --------- | ----------------------- | --- |
+| Denver        | 118    | 107          | 113       | 2                       | 0   |
+| Johannesburg  | 117    | 111          | 117       | 0                       | 0   |
+| Tokyo Haneda  | 106    | 103          | 105       | 1                       | 2   |
+| Dubai         | 97     | 84           | 97        | 0                       | 0   |
+| São Paulo     | 67     | 66           | 67        | 0                       | 0   |
+| Lisbon        | 60     | 59           | 59        | 1                       | 1   |
+| Vancouver     | 40     | 34           | 36        | 2                       | 2   |
+| Auckland      | 20     | 19           | 20        | 0                       | 0   |
+| **All eight** | 625    | 583          | 614       | 6                       | 5   |
+
+Recall rises from 0.93 to 0.98 at a precision of 0.99, and average precision from 0.994 to
+0.997. By size it finds 150 of 156 planes under 35 m (0.96, from 0.87), 262 of 266 from 35
+to 50 m (0.98, from 0.97) and 202 of 203 of 50 m and more (from 0.93): Dubai's largest
+planes and most of Denver's regional jets are found now. Vancouver, under snow and long shadows, stays the
+hardest at 0.90.
+
+On the 66 RarePlanes test scenes average precision stays at 0.98, and it finds 1,596 of
+1,677 planes, where it found 1,601. Its other detections there rise from 45 to 69
+(precision 0.96, from 0.97): runway crosses, snow patches and clouds that scored just under
+the threshold before, and a few aircraft the labels lack. A second training with another
+seed gives the same picture: 613 of 625 planes at the test airports with 7 other
+detections, where the second seed of the earlier training finds 592.
+
+The 22 training scenes were first marked by the earlier detector and then corrected by eye
+on the 1 m pictures: marks on jet bridges, runway markings, roofs and shadows removed,
+planes it doubted or missed added, and 400 small or unclear aircraft set aside. Planes
+that both the detector and the correction missed are labeled as ground. This model is not
+published yet.
+
 ## Architecture
 
 ```
@@ -405,7 +443,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 226 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 227 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 64 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, repeating scans and ship searches from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -522,6 +560,14 @@ page shows instead, so that planes can be told apart by hand. Scenes start witho
 `label` has the plane detector mark a training scene, as planes where it is sure and as
 doubtful spots down to 30% of its threshold, for the labeling page to correct; it refuses
 test scenes, which are labeled by hand alone.
+
+Once the training scenes are corrected, the detector can learn from them along with the
+RarePlanes scenes. Whole airports are held back to pick its epoch and threshold, by the
+same rule in both sets:
+
+```sh
+uv run gt-train train-detector --earthview    # also data/earthview/3m/train
+```
 
 ## Ships in radar scenes
 
