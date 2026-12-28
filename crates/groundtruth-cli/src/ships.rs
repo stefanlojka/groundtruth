@@ -112,13 +112,15 @@ impl FolderRecord {
     }
 }
 
+/// The model of a search, and the threshold the search used.
 #[derive(Serialize, Deserialize)]
-struct ModelRecord {
-    path: PathBuf,
-    sha256: String,
-    description_sha256: String,
-    task: String,
-    threshold: f32,
+pub struct ModelRecord {
+    pub path: PathBuf,
+    pub sha256: String,
+    /// Checksum of the model's `.json` description, which holds its default threshold.
+    pub description_sha256: String,
+    pub task: String,
+    pub threshold: f32,
 }
 
 #[derive(Serialize)]

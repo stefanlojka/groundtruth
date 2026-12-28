@@ -29,6 +29,9 @@ fn info_prints_metadata_for_onnx_and_json() {
     assert!(stdout.contains("credit      No training data"));
     let out = bin().arg("info").arg(fixture("optical.onnx")).output().unwrap();
     assert!(String::from_utf8(out.stdout).unwrap().contains("ship in Sentinel-2 images"));
+    let out = bin().arg("info").arg(fixture("planes.onnx")).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("plane in scenes of airports") && stdout.contains("pixel size  3 m"));
     for file in ["brightness.onnx", "brightness.json"] {
         let out = bin().arg("info").arg(fixture(file)).output().unwrap();
         assert!(out.status.success(), "{file}: {}", String::from_utf8_lossy(&out.stderr));
@@ -828,5 +831,184 @@ fn optical_explains_what_is_wrong_with_a_scene() {
     std::fs::copy(dir.join("kept.tif"), dir.join("image.tif")).unwrap();
     let (ok, error) = run("optical.onnx");
     assert!(!ok && error.contains("has 1 bands, expected 4"), "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A scene of 75 x 61 pixels, no multiple of a cell or a tile, black but for one red pixel
+/// per plane: (x, y, red). `planes.onnx` scores a cell 0 at a red of 51 and 1 at 255.
+fn scene_with_planes(planes: &[(u32, u32, u8)]) -> RgbImage {
+    let mut scene = RgbImage::new(75, 61);
+    for &(x, y, red) in planes {
+        scene.put_pixel(x, y, Rgb([red, 0, 0]));
+    }
+    scene
+}
+
+/// The first is in the middle of a tile, the second scores 0.75, the third lies in the
+/// corner, where the scene ends halfway through a cell, and the fourth scores 0.38.
+const PLANES: [(u32, u32, u8); 4] = [(40, 20, 255), (10, 50, 204), (74, 60, 230), (60, 30, 128)];
+
+#[test]
+fn planes_finds_each_plane_with_its_box() {
+    let dir = temp_dir("planes");
+    let scene_path = dir.join("airport.tif");
+    write_geotiff(&scene_path, &scene_with_planes(&PLANES), false, 3.0);
+    let (geojson_path, annotated_path) = (dir.join("planes.geojson"), dir.join("planes.png"));
+    let out = bin()
+        .args(["planes", "--json", "-m"])
+        .arg(fixture("planes.onnx"))
+        .arg(&scene_path)
+        .arg("--geojson")
+        .arg(&geojson_path)
+        .arg("--annotate")
+        .arg(&annotated_path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("warning"));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let found = report["detections"].as_array().unwrap();
+    // Best first, each in the middle of its cell of 2 x 2 pixels.
+    let places: Vec<_> = found.iter().map(|d| (d["x"].as_f64(), d["y"].as_f64())).collect();
+    let expected = [(41.0, 21.0), (75.0, 61.0), (11.0, 51.0)];
+    assert_eq!(places, expected.map(|(x, y)| (Some(x), Some(y))));
+    let scores: Vec<_> = found.iter().map(|d| d["score"].as_f64().unwrap()).collect();
+    assert_eq!(scores[0], 1.0);
+    assert!((scores[1] - (230.0 / 255.0 - 0.2) / 0.8).abs() < 1e-6, "{scores:?}");
+    assert!((scores[2] - 0.75).abs() < 1e-6, "{scores:?}");
+    let plane = &found[0];
+    assert_eq!(
+        (&plane["label"], &plane["width"], &plane["height"]),
+        (&"plane".into(), &12.0.into(), &8.0.into())
+    );
+    let at = |col: f64, row: f64| {
+        groundtruth::geo::lon_lat(32610, 500_000.0 + 3.0 * col, 4_200_000.0 - 3.0 * row).unwrap()
+    };
+    let (lon, lat) = at(41.0, 21.0);
+    assert!((plane["lon"].as_f64().unwrap() - lon).abs() < 1e-12, "{plane}");
+    assert!((plane["lat"].as_f64().unwrap() - lat).abs() < 1e-12, "{plane}");
+    let provenance = &report["provenance"];
+    assert_eq!((&provenance["kind"], &provenance["device"]), (&"planes".into(), &"cpu".into()));
+    assert_eq!(provenance["scene"]["crs"], "EPSG:32610");
+    assert_eq!(provenance["model"]["threshold"], 0.5);
+
+    // GeoJSON holds each plane's box, 12 x 8 pixels around its centre.
+    let geojson: Value =
+        serde_json::from_str(&std::fs::read_to_string(&geojson_path).unwrap()).unwrap();
+    assert_eq!(geojson["properties"]["provenance"], report["provenance"]);
+    assert_eq!(geojson["features"].as_array().unwrap().len(), 3);
+    let feature = &geojson["features"][0];
+    assert_eq!(feature["properties"], *plane);
+    let ring = feature["geometry"]["coordinates"][0].as_array().unwrap();
+    let corners = [at(35.0, 17.0), at(35.0, 25.0), at(47.0, 25.0), at(47.0, 17.0), at(35.0, 17.0)];
+    assert_eq!(ring.len(), corners.len());
+    for (point, (lon, lat)) in ring.iter().zip(corners) {
+        assert!((point[0].as_f64().unwrap() - lon).abs() < 1e-12, "{point}");
+        assert!((point[1].as_f64().unwrap() - lat).abs() < 1e-12, "{point}");
+    }
+
+    // The annotated copy has a frame along each box's edge and nothing inside it.
+    let annotated = image::open(&annotated_path).unwrap().to_rgb8();
+    let frame = Rgb([255, 64, 64]);
+    assert_eq!((*annotated.get_pixel(35, 17), *annotated.get_pixel(46, 24)), (frame, frame));
+    assert_eq!(*annotated.get_pixel(41, 21), Rgb([0, 0, 0]));
+    // The corner plane's box is cut by the scene's edges, which get no frame of their own.
+    assert_eq!(*annotated.get_pixel(69, 60), frame);
+    assert_eq!(*annotated.get_pixel(74, 60), Rgb([230, 0, 0]));
+
+    // A table by default, and a lower threshold finds the faint plane too.
+    let out = bin()
+        .args(["planes", "-m"])
+        .arg(fixture("planes.onnx"))
+        .arg(&scene_path)
+        .args(["--threshold", "0.3"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let table = String::from_utf8(out.stdout).unwrap();
+    assert!(table.starts_with("plane brightness: 4 found in "), "{table}");
+    assert!(table.contains("    61.0      31.0   12.0     8.0  0.377  "), "{table}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn verify_repeats_a_search_for_planes_from_its_report() {
+    let dir = temp_dir("verify-planes");
+    let scene_path = dir.join("airport.tif");
+    write_geotiff(&scene_path, &scene_with_planes(&PLANES), false, 3.0);
+    let geojson_path = dir.join("planes.geojson");
+    let out = bin()
+        .args(["planes", "--json", "-m"])
+        .arg(fixture("planes.onnx"))
+        .arg(&scene_path)
+        .arg("--geojson")
+        .arg(&geojson_path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json_path = dir.join("planes.json");
+    std::fs::write(&json_path, &out.stdout).unwrap();
+    for path in [&json_path, &geojson_path] {
+        let (ok, text) = verify(path, &[]);
+        assert!(ok, "{text}");
+        assert!(text.contains("detections: 3 of 3 found again") && text.contains("verified"));
+        assert!(text.contains("scene  same") && text.matches("model  same").count() == 2);
+    }
+
+    // A report that says something else than the search finds is not verified.
+    let text = verify_edited(&dir, &report, |r| r["detections"][2]["score"] = 0.6.into());
+    assert!(text.contains("plane at (11.0, 51.0) scores 0.750000, not 0.600000"), "{text}");
+    let text = verify_edited(&dir, &report, |r| r["detections"][0]["width"] = 20.into());
+    assert!(text.contains("has a box of 12.0 x 8.0 px, not 20.0 x 8.0"), "{text}");
+    let text = verify_edited(&dir, &report, |r| r["detections"][1]["x"] = 30.into());
+    assert!(text.contains("plane at (30.0, 61.0) is not found again"), "{text}");
+    assert!(text.contains("plane at (75.0, 61.0) is found, but not in the report"), "{text}");
+    let text = verify_edited(&dir, &report, |r| r["provenance"]["model"]["threshold"] = 0.3.into());
+    assert!(text.contains("plane at (61.0, 31.0) is found, but not in the report"), "{text}");
+    let (ok, text) = verify(&json_path, &["--history".as_ref(), dir.as_os_str()]);
+    assert!(!ok && text.contains("--history is only for radar reports"), "{text}");
+
+    // Nor is one whose scene has changed, wherever the scene is now.
+    let moved = dir.join("moved.tif");
+    std::fs::rename(&scene_path, &moved).unwrap();
+    let (ok, text) = verify(&json_path, &["--scene".as_ref(), moved.as_os_str()]);
+    assert!(ok, "{text}");
+    write_geotiff(&moved, &scene_with_planes(&PLANES[..3]), false, 3.0);
+    let (ok, text) = verify(&json_path, &["--scene".as_ref(), moved.as_os_str()]);
+    assert!(!ok && text.contains("scene  DIFFERENT"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn planes_explains_what_is_wrong_with_a_model_or_a_scene() {
+    let dir = temp_dir("planes-errors");
+    let scene_path = dir.join("airport.png");
+    scene_with_planes(&PLANES).save(&scene_path).unwrap();
+    let run = |args: &[&str], model: &str| {
+        let out = bin()
+            .arg("planes")
+            .args(args)
+            .arg("-m")
+            .arg(fixture(model))
+            .arg(&scene_path)
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    assert_eq!(run(&[], "planes.onnx"), (true, String::new()));
+    // A model of another kind, a threshold that is none, and a scene without a place.
+    let (ok, error) = run(&[], "radar.onnx");
+    assert!(!ok && error.contains("plane-detector"), "{error}");
+    let (ok, error) = run(&[], "brightness.onnx");
+    assert!(!ok && error.contains("cannot load model"), "{error}");
+    let (ok, error) = run(&["--threshold", "1.5"], "planes.onnx");
+    assert!(!ok && error.contains("threshold 1.5 is outside 0..=1"), "{error}");
+    let (ok, error) = run(&["--geojson", "planes.geojson"], "planes.onnx");
+    assert!(!ok && error.contains("has no georeference"), "{error}");
+    // And `scan`, which slides a classifier, says that a detector is none.
+    let out =
+        bin().args(["scan", "-m"]).arg(fixture("planes.onnx")).arg(&scene_path).output().unwrap();
+    assert!(!out.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use groundtruth::{
     Classifier, Detection, DetectorMeta, Device, GeoReference, ModelMeta, Prediction, ScanOptions,
-    draw_detections, optical::OPTICAL_KIND, radar::RADAR_KIND,
+    draw_detections, optical::OPTICAL_KIND, planes::PLANE_KIND, radar::RADAR_KIND,
 };
 use image::{Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,9 @@ macro_rules! outln {
     };
 }
 
-mod ships; // after `outln!`, which it uses
+// After `outln!`, which they use.
+mod planes;
+mod ships;
 
 fn write_line(line: std::fmt::Arguments) -> Result<()> {
     if STDOUT_CLOSED.load(Ordering::Relaxed) {
@@ -153,6 +155,33 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Find planes in a scene of an airport.
+    ///
+    /// The scene is an 8-bit colour image with pixels of about 3 m. Where `scan` slides a
+    /// classifier of tiles across a scene, this network marks each plane's centre and box,
+    /// and keeps planes parked side by side apart.
+    Planes {
+        /// The plane detector (`.onnx`) with its `.json` description next to it.
+        #[arg(short, long)]
+        model: PathBuf,
+        /// The scene image to search.
+        scene: PathBuf,
+        /// Minimum score for a detection [default: the threshold stored with the model].
+        #[arg(long)]
+        threshold: Option<f32>,
+        /// Hardware to run on.
+        #[arg(long, value_enum, default_value = "cpu")]
+        device: DeviceArg,
+        /// Save a copy of the scene with a frame around each plane.
+        #[arg(long, value_name = "FILE")]
+        annotate: Option<PathBuf>,
+        /// Save the planes as GeoJSON boxes, for a GeoTIFF scene.
+        #[arg(long, value_name = "FILE")]
+        geojson: Option<PathBuf>,
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
     /// Find ships in a Sentinel-1 radar scene.
     ///
     /// The scene is a folder with VV_dB.tif and VH_dB.tif, the backscatter in dB, and
@@ -205,11 +234,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Repeat a scan or a ship search from its report and check that it finds the same, with
-    /// the same files.
+    /// Repeat a scan or a search from its report and check that it finds the same, with the
+    /// same files.
     Verify {
-        /// The report: what `scan`, `radar` or `optical` printed with `--json`, or the file
-        /// they saved with `--geojson`.
+        /// The report: what `scan`, `planes`, `radar` or `optical` printed with `--json`, or
+        /// the file they saved with `--geojson`.
         report: PathBuf,
         /// The scene, if it is no longer where the report says.
         #[arg(long)]
@@ -335,6 +364,17 @@ fn main() -> Result<()> {
                 Outputs { annotate: annotate.as_deref(), geojson: geojson.as_deref(), json };
             scan(&model, &scene, &options, device, &outputs)
         }
+        Command::Planes { model, scene, threshold, device, annotate, geojson, json } => {
+            planes::run(&planes::Options {
+                model: &model,
+                scene: &scene,
+                threshold,
+                device,
+                annotate: annotate.as_deref(),
+                geojson: geojson.as_deref(),
+                json,
+            })
+        }
         Command::Radar { model, scene, history, threshold, device, geojson, json } => {
             ships::run(&ships::Options {
                 sensor: ships::Sensor::Radar { history: &history },
@@ -384,6 +424,24 @@ fn load_image(path: &Path) -> Result<RgbImage> {
         );
     }
     Ok(image.to_rgb8())
+}
+
+/// Fail unless the scene's pixels can be given longitude and latitude, which `--geojson`
+/// needs.
+fn require_lon_lat(scene_path: &Path, geo: Option<&GeoReference>) -> Result<()> {
+    if geo.and_then(|g| g.to_lon_lat(0.0, 0.0)).is_none() {
+        bail!(
+            "--geojson needs a GeoTIFF scene in WGS 84 (EPSG:4326), a WGS 84 UTM zone or Web \
+             Mercator (EPSG:3857); {} {}",
+            scene_path.display(),
+            match geo.map(|g| g.epsg()) {
+                None => "has no georeference".to_string(),
+                Some(None) => "does not name its projection".to_string(),
+                Some(Some(code)) => format!("is in EPSG:{code}"),
+            }
+        );
+    }
+    Ok(())
 }
 
 /// Expand folders into the image files directly inside them, sorted by name.
@@ -486,17 +544,8 @@ fn scan(
         .collect::<Result<_>>()?;
     let mut scene = load_image(scene_path)?;
     let geo = GeoReference::read(scene_path)?;
-    if outputs.geojson.is_some() && geo.and_then(|g| g.to_lon_lat(0.0, 0.0)).is_none() {
-        bail!(
-            "--geojson needs a GeoTIFF scene in WGS 84 (EPSG:4326), a WGS 84 UTM zone or Web \
-             Mercator (EPSG:3857); {} {}",
-            scene_path.display(),
-            match geo.map(|g| g.epsg()) {
-                None => "has no georeference".to_string(),
-                Some(None) => "does not name its projection".to_string(),
-                Some(Some(code)) => format!("is in EPSG:{code}"),
-            }
-        );
+    if outputs.geojson.is_some() {
+        require_lon_lat(scene_path, geo.as_ref())?;
     }
     let pixel_size_m = geo.and_then(|g| {
         g.pixel_size_m(f64::from(scene.width()) / 2.0, f64::from(scene.height()) / 2.0)
@@ -629,6 +678,22 @@ struct Polygon {
     coordinates: [Vec<[f64; 2]>; 1],
 }
 
+impl Polygon {
+    /// The box from `x0`, `y0` to `x1`, `y1` in pixels, in longitude and latitude. The
+    /// caller checks that the georeference converts to them.
+    fn around([x0, y0, x1, y1]: [f64; 4], geo: &GeoReference) -> Self {
+        // Counter-clockwise on a north-up map, as RFC 7946 asks of an outer ring.
+        let ring = [(x0, y0), (x0, y1), (x1, y1), (x1, y0), (x0, y0)]
+            .iter()
+            .map(|&(col, row)| {
+                let (lon, lat) = geo.to_lon_lat(col, row).expect("checked by the caller");
+                [lon, lat]
+            })
+            .collect();
+        Self { r#type: "Polygon", coordinates: [ring] }
+    }
+}
+
 /// The detections as a GeoJSON feature collection of boxes in longitude and latitude.
 /// The caller checks that the georeference converts to longitude and latitude. Written
 /// with types rather than `json!`, which would turn the `f32` scores into `f64` noise.
@@ -643,17 +708,9 @@ fn geojson<'a>(
         .map(|d| {
             let (x0, y0) = (f64::from(d.x), f64::from(d.y));
             let (x1, y1) = (x0 + f64::from(d.size), y0 + f64::from(d.size));
-            // Counter-clockwise on a north-up map, as RFC 7946 asks of an outer ring.
-            let ring = [(x0, y0), (x0, y1), (x1, y1), (x1, y0), (x0, y0)]
-                .iter()
-                .map(|&(col, row)| {
-                    let (lon, lat) = geo.to_lon_lat(col, row).expect("checked by the caller");
-                    [lon, lat]
-                })
-                .collect();
             Feature {
                 r#type: "Feature",
-                geometry: Polygon { r#type: "Polygon", coordinates: [ring] },
+                geometry: Polygon::around([x0, y0, x1, y1], geo),
                 properties: d,
             }
         })
@@ -720,8 +777,8 @@ struct Recorded {
     score: f32,
 }
 
-/// A report as written: `--json` output or a `--geojson` file, of `scan`, `radar` or
-/// `optical`.
+/// A report as written: `--json` output or a `--geojson` file, of `scan`, `planes`, `radar`
+/// or `optical`.
 struct Report {
     provenance: serde_json::Value,
     detections: Vec<serde_json::Value>,
@@ -771,7 +828,20 @@ fn verify(
     score_tolerance: f32,
 ) -> Result<()> {
     let Report { provenance, detections, left_out } = read_report(report_path)?;
-    // Only the reports of `radar` and `optical` say what kind they are.
+    // A scan's report doesn't say what kind it is; the others do.
+    if provenance["kind"] == planes::REPORT_KIND {
+        if !history.is_empty() {
+            bail!("--history is only for radar reports; {} is of planes", report_path.display());
+        }
+        return planes::verify(planes::Repeat {
+            report: report_path,
+            provenance,
+            detections,
+            scene,
+            models,
+            score_tolerance,
+        });
+    }
     if !provenance["kind"].is_null() {
         return ships::verify(ships::Repeat {
             report: report_path,
@@ -892,6 +962,7 @@ fn info(model: &Path) -> Result<()> {
     let text = std::fs::read_to_string(&sidecar).with_context(problem)?;
     let kind = serde_json::from_str::<serde_json::Value>(&text).with_context(problem)?;
     let whole_scenes = [
+        (PLANE_KIND, "in scenes of airports (`groundtruth planes`)"),
         (RADAR_KIND, "in radar scenes (`groundtruth radar`)"),
         (OPTICAL_KIND, "in Sentinel-2 images (`groundtruth optical`)"),
     ];

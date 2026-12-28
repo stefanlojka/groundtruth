@@ -18,23 +18,45 @@ pub fn draw_detections(
     }
 }
 
+/// Outline each box, given as left, top, right and bottom in pixels, with a frame
+/// `thickness` pixels wide, drawn inward from the box's edge and clipped to the image.
+pub fn draw_boxes(
+    image: &mut RgbImage,
+    boxes: impl IntoIterator<Item = [f64; 4]>,
+    color: Rgb<u8>,
+    thickness: u32,
+) {
+    for edges in boxes {
+        // `as` holds a float within what an `i64` can be.
+        let [left, top, right, bottom] = edges.map(|edge| edge.round() as i64);
+        draw_rectangle(image, [left, top, right, bottom], color, thickness);
+    }
+}
+
 fn draw_frame(image: &mut RgbImage, x: u32, y: u32, size: u32, color: Rgb<u8>, thickness: u32) {
-    if size == 0 || thickness == 0 {
+    let (left, top, size) = (i64::from(x), i64::from(y), i64::from(size));
+    draw_rectangle(image, [left, top, left + size, top + size], color, thickness);
+}
+
+/// A frame just inside the box from `left`, `top` up to but not including `right`, `bottom`.
+fn draw_rectangle(
+    image: &mut RgbImage,
+    [left, top, right, bottom]: [i64; 4],
+    color: Rgb<u8>,
+    thickness: u32,
+) {
+    if right <= left || bottom <= top || thickness == 0 {
         return;
     }
-    let box_right = x.saturating_add(size);
-    let box_bottom = y.saturating_add(size);
-    let right = box_right.min(image.width());
-    let bottom = box_bottom.min(image.height());
-    let thickness = thickness.min(size.div_ceil(2));
-    for py in y..bottom {
-        for px in x..right {
-            let on_frame = px - x < thickness
-                || py - y < thickness
-                || box_right - px <= thickness
-                || box_bottom - py <= thickness;
+    let thickness = i64::from(thickness).min(((right - left).min(bottom - top) + 1) / 2);
+    for py in top.max(0)..bottom.min(i64::from(image.height())) {
+        for px in left.max(0)..right.min(i64::from(image.width())) {
+            let on_frame = px - left < thickness
+                || py - top < thickness
+                || right - px <= thickness
+                || bottom - py <= thickness;
             if on_frame {
-                image.put_pixel(px, py, color);
+                image.put_pixel(px as u32, py as u32, color);
             }
         }
     }
@@ -70,6 +92,23 @@ mod tests {
         assert_eq!(*image.get_pixel(5, 4), RED); // top edge
         assert_eq!(*image.get_pixel(4, 5), RED); // left edge
         assert_eq!(*image.get_pixel(5, 5), BLACK); // interior of the clipped box
+    }
+
+    #[test]
+    fn boxes_may_be_oblong_and_reach_past_any_edge() {
+        let mut image = RgbImage::new(8, 6);
+        draw_boxes(&mut image, [[1.4, 1.0, 6.6, 4.0], [-2.0, 3.0, 2.0, 9.0]], RED, 1);
+        let drawn = |x, y| *image.get_pixel(x, y) == RED;
+        // The first box covers columns 1 to 6 and rows 1 to 3.
+        assert!(drawn(1, 1) && drawn(6, 1) && drawn(1, 3) && drawn(6, 3) && drawn(4, 1));
+        assert!(!drawn(4, 2) && !drawn(7, 1) && !drawn(0, 1) && !drawn(4, 4));
+        // The second is cut by the left and bottom edges, which get no frame of their own.
+        assert!(drawn(0, 3) && drawn(1, 3) && drawn(1, 5));
+        assert!(!drawn(0, 4) && !drawn(0, 5) && !drawn(2, 4));
+        // An empty box and one outside the image change nothing.
+        let before = image.clone();
+        draw_boxes(&mut image, [[3.0, 3.0, 3.0, 5.0], [9.0, 9.0, 12.0, 12.0]], BLACK, 1);
+        assert_eq!(image, before);
     }
 
     #[test]

@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "plane-detector",
+  "task": "plane brightness",
+  "label": "plane",
+  "threshold": 0.5,
+  "pixel_size_m": 3.0,
+  "tile_size": 32,
+  "margin": 8,
+  "multiple": 8,
+  "stride": 2,
+  "input": {
+    "name": "scene",
+    "layout": "NCHW",
+    "channels": "RGB",
+    "range": [
+      0.0,
+      1.0
+    ]
+  },
+  "output": {
+    "name": "planes",
+    "channels": [
+      "score",
+      "offset x",
+      "offset y",
+      "width px",
+      "height px"
+    ]
+  },
+  "credits": [
+    "No training data: made by scripts/make_test_fixture.py"
+  ]
+}

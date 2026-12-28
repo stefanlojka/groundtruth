@@ -15,6 +15,9 @@ and 100 m long. Pixels without data (NaN) score 0.
 ``optical.onnx`` stands in for the Sentinel-2 ship detector in the same way: a cell scores 0 at
 the sea's level in near infrared and 1 at 5, in the network's units.
 
+``planes.onnx`` stands in for the plane detector: a cell scores 0 where its reddest pixel is
+0.2 and 1 where it is 1, with the plane in the middle of the cell, in a box of 12 x 8 pixels.
+
 ``radar_scene/`` is a scene for either radar model: 128 x 128 pixels of 10 m of noisy sea in
 UTM zone 32N, with one ship, brightest amidships, in the middle. ``optical_scene/`` is the same
 for either Sentinel-2 model.
@@ -50,11 +53,19 @@ def build_model(batch: str | int) -> onnx.ModelProto:
     return model
 
 
-def build_ship_model(name: str, bands: int, band: int, dark: float, bright: float):
-    """A cell scores 0 at ``dark`` in the given band and 1 at ``bright``."""
+SHIP = ("ships", [("length_m", "length", 100)])  # every ship is 100 m long
+PLANE = ("planes", [("width_px", "width", 12), ("height_px", "height", 8)])
+
+
+def build_ship_model(name: str, bands: int, band: int, dark: float, bright: float, found=SHIP):
+    """A cell scores 0 at ``dark`` in the given band and 1 at ``bright``. ``found`` names the
+    output and what it says of every object besides score and offsets: a constant's name,
+    its channel's and its value."""
+    output, extras = found
     size = ["batch", bands, "height", "width"]
     scene = helper.make_tensor_value_info(name, TensorProto.FLOAT, size)
-    ships = helper.make_tensor_value_info("ships", TensorProto.FLOAT, ["batch", 4, "h", "w"])
+    shape = ["batch", 3 + len(extras), "h", "w"]
+    ships = helper.make_tensor_value_info(output, TensorProto.FLOAT, shape)
     constants = {
         "first": np.array([band], np.int64),
         "second": np.array([band + 1], np.int64),
@@ -64,8 +75,8 @@ def build_ship_model(name: str, bands: int, band: int, dark: float, bright: floa
         "zero": np.array(0, np.float32),
         "one": np.array(1, np.float32),
         "half": np.array(0.5, np.float32),
-        "length_m": np.array(100, np.float32),
     }
+    constants |= {constant: np.array(value, np.float32) for constant, _, value in extras}
     node = helper.make_node
     nodes = [
         node("Slice", [name, "first", "second", "channel"], ["one_band"]),
@@ -77,11 +88,11 @@ def build_ship_model(name: str, bands: int, band: int, dark: float, bright: floa
         node("Clip", ["share", "zero", "one"], ["score"]),
         node("Mul", ["score", "zero"], ["nothing"]),
         node("Add", ["nothing", "half"], ["offset"]),
-        node("Add", ["nothing", "length_m"], ["length"]),
-        node("Concat", ["score", "offset", "offset", "length"], ["ships"], axis=1),
+        *(node("Add", ["nothing", constant], [channel]) for constant, channel, _ in extras),
+        node("Concat", ["score", "offset", "offset", *(e[1] for e in extras)], [output], axis=1),
     ]
     values = [onnx.numpy_helper.from_array(v, k) for k, v in constants.items()]
-    graph = helper.make_graph(nodes, "ships", [scene], [ships], initializer=values)
+    graph = helper.make_graph(nodes, output, [scene], [ships], initializer=values)
     opset = [helper.make_opsetid("", 18)]
     model = helper.make_model(graph, opset_imports=opset, producer_name="groundtruth-tests")
     model.ir_version = 9
@@ -179,9 +190,22 @@ def main() -> None:
         "input": {"name": "scene", "channels": ["B02", "B03", "B04", "B08"]},
     }
     (OUT_DIR / "optical.json").write_text(json.dumps(optical, indent=2) + "\n")
+    onnx.save(build_ship_model("scene", 3, 0, 0.2, 1.0, PLANE), OUT_DIR / "planes.onnx")
+    planes = radar | {
+        "kind": "plane-detector",
+        "task": "plane brightness",
+        "label": "plane",
+        "pixel_size_m": 3.0,
+        "input": {"name": "scene", "layout": "NCHW", "channels": "RGB", "range": [0.0, 1.0]},
+        "output": {
+            "name": "planes",
+            "channels": ["score", "offset x", "offset y", "width px", "height px"],
+        },
+    }
+    (OUT_DIR / "planes.json").write_text(json.dumps(planes, indent=2) + "\n")
     write_radar_scene(OUT_DIR / "radar_scene")
     write_optical_scene(OUT_DIR / "optical_scene")
-    print(f"wrote the brightness, radar and optical models and two scenes in {OUT_DIR}")
+    print(f"wrote the brightness, radar, optical and plane models and two scenes in {OUT_DIR}")
 
 
 if __name__ == "__main__":
