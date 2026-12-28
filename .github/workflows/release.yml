@@ -45,6 +45,8 @@ jobs:
           grep '^radar brightness: 1 found' radar.txt
           "$bin" optical -m "$fixtures/optical.onnx" "$fixtures/optical_scene" | tee optical.txt
           grep '^optical brightness: 1 found' optical.txt
+          "$bin" planes -m "$fixtures/planes.onnx" "$fixtures/square.png" | tee planes.txt
+          grep '^plane brightness: 16 found' planes.txt
       - name: Package
         run: |
           version=$(cargo metadata --no-deps --format-version 1 \
@@ -90,6 +92,7 @@ jobs:
         run: |
           mkdir -p models/radar models/sentinel2
           for file in planes.onnx planes.json ships.onnx ships.json \
+                      plane_detector.onnx plane_detector.json \
                       radar/ships.onnx radar/ships.json \
                       sentinel2/ships.onnx sentinel2/ships.json; do
             curl -sSfL -o "models/$file" \
@@ -101,6 +104,10 @@ jobs:
             "$bin" info "models/$task.onnx"
             "$bin" classify -m "models/$task.onnx" crates/groundtruth/tests/fixtures/square.png
           done
+          "$bin" info models/plane_detector.onnx
+          "$bin" planes -m models/plane_detector.onnx \
+            crates/groundtruth/tests/fixtures/square.png | tee planes.txt
+          grep '^planes: 0 found' planes.txt
           "$bin" info models/radar/ships.onnx
           "$bin" radar -m models/radar/ships.onnx \
             crates/groundtruth/tests/fixtures/radar_scene | tee radar.txt

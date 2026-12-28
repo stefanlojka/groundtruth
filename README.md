@@ -3,10 +3,12 @@
 groundtruth finds aircraft and ships in satellite images. It fine-tunes two ResNet-18
 classifiers in Python on public tile datasets and exports them to ONNX. A Rust library and
 command-line tool then classify single tiles, or slide a window across a whole scene and
-report where each plane or ship is and how sure the model is.
+report where each plane or ship is and how sure the model is. At airports a plane detector
+goes further: it marks every plane of a whole scene with a box of its own, and finds 614 of
+the 625 planes at [eight airports it never saw](#trained-on-22-more-airports).
 
 **Try it:** [demo on Hugging Face](https://huggingface.co/spaces/stefanlojka/groundtruth)
-(or [full window](https://stefanlojka-groundtruth.static.hf.space)), with three scored
+(or [full window](https://stefanlojka-groundtruth.static.hf.space)), with four scored
 example scenes, and your own images scanned in the browser; no installation or sign-in.
 
 ![Aircraft detected at San Francisco International Airport](docs/planes-scan.jpg)
@@ -46,7 +48,7 @@ against a detection.
 | Model                                   | Recall | Precision | Average precision | Planes parked side by side found |
 | --------------------------------------- | ------ | --------- | ----------------- | -------------------------------- |
 | planes classifier, sliding window       | 0.29   | 0.86      | 0.37              | 7%                               |
-| plane detector (experimental)           | 0.95   | 0.97      | 0.98              | 94%                              |
+| plane detector                          | 0.95   | 0.97      | 0.98              | 94%                              |
 
 The 1,677 planes of the test scenes include 493 parked within 45 m of another, as at a
 gate; the classifier finds 33 of them. It also misses many planes standing alone. The
@@ -62,11 +64,13 @@ for one 1,820 × 1,607 px scene. It learns from 151 of the 187 RarePlanes traini
 training tiles. On the 37 test scenes of airports with no training scene, recall and
 precision are both 0.97.
 
-It isn't in the command-line tool or the demo yet, because it finds fewer planes in real
-PlanetScope scenes. PlanesNet's scenes 1 and 2 supplied only test tiles: of the 42 planes
-labeled in them, the detector finds 29, the classifier 40. It misses white planes on bright
-concrete, which PlanetScope renders hazier and softer than shrunk WorldView-3 imagery.
-Scene 3's tiles are in PlanesNet's training split, so it is no test of either model.
+In real PlanetScope scenes it finds fewer planes than the classifier. PlanesNet's scenes 1
+and 2 supplied only test tiles: of the 42 planes labeled in them, the detector finds 29, the
+classifier 40. It misses white planes on bright concrete, which PlanetScope renders hazier
+and softer than shrunk WorldView-3 imagery. Scene 3's tiles are in PlanesNet's training
+split, so it is no test of either model. The detector that later learned from [EarthView
+airports too](#trained-on-22-more-airports), the one in the command-line tool, finds 32 of
+the 42. For PlanetScope images, `scan` with the classifier is still the better choice.
 
 Training it on PlanetScope scenes too helps a little. No public PlanetScope scenes label
 every plane, so `scripts/planet_labels.py` lets the two models do it: a plane is where one
@@ -168,8 +172,13 @@ detections, where the second seed of the earlier training finds 592.
 The 22 training scenes were first marked by the earlier detector and then corrected by eye
 on the 1 m pictures: marks on jet bridges, runway markings, roofs and shadows removed,
 planes it doubted or missed added, and 400 small or unclear aircraft set aside. Planes
-that both the detector and the correction missed are labeled as ground. This model is not
-published yet.
+that both the detector and the correction missed are labeled as ground.
+
+This is the detector that [`groundtruth planes`](#command-line) and the web demo run:
+`plane_detector.onnx` in the demo's models, and in releases after 0.4.1. In the eight test
+scenes the Rust tool finds what the Python code these numbers were measured with finds: the
+same 668 detections, those on aircraft set aside included, each within 0.0001 px and with
+its score within 0.000002.
 
 ## Architecture
 
@@ -193,6 +202,10 @@ Each model answers one yes/no question, at the tile size of its dataset:
 
 Both datasets come from 3 m per pixel Planet imagery of California.
 
+The detectors, for planes at airports and for ships in radar and Sentinel-2 scenes, use the
+same contract with another kind of network: it sees a scene in large tiles and marks where
+each object's center is and how large it is.
+
 | Area      | Implementation                                                    |
 | --------- | ----------------------------------------------------------------- |
 | Training  | Python 3.11+, PyTorch, torchvision, ONNX, ONNX Runtime            |
@@ -208,6 +221,7 @@ trained models. Unpack the tool and the models side by side:
 
 ```sh
 groundtruth scan -m models/planes.onnx airport.png --annotate planes.png
+groundtruth planes -m models/plane_detector.onnx airport.png --annotate planes.png  # after 0.4.1
 ```
 
 The macOS binary is not signed. If macOS refuses to open it, run
@@ -305,6 +319,33 @@ as before, saved again without the notes the exporter left in them, which named 
 computer they were exported on. Their checksums differ from the earlier files', so `verify`
 reports the model as different for a report made with those, though a scan finds the same.
 
+`planes` finds the planes in a scene of an airport with the [plane
+detector](#trained-on-22-more-airports). Where `scan` reports windows of one size, it gives
+each plane's center and the width and height of its box, and keeps planes parked side by side
+apart. The scene is an 8-bit color image with pixels of about 3 m, as for `scan`.
+
+```
+$ groundtruth planes -m models/plane_detector.onnx data/earthview/3m/test/DXB_20221203.png
+planes: 102 found in 3.6s
+       x         y  width  height  score
+  1163.2    1274.7   21.8    19.4  0.979
+   961.0    1112.7   20.7    22.3  0.961
+...
+```
+
+`--threshold`, `--device`, `--annotate`, `--geojson` (each plane's box) and `--json` work as
+for `scan`, with longitude and latitude for a GeoTIFF. `verify` repeats these reports too: it
+fails unless it finds each plane within half a pixel of where the report has it, with the
+same score and a box within a pixel. This scene of Dubai's airport, 1,667 × 1,667 pixels or
+5 × 5 km, takes 3.6 seconds on an M1 Pro's CPU and 1.8 with `--device fast`. Of its 102
+detections, 97 are its 97 labeled planes and 5 are at small aircraft, which the labels set
+aside.
+
+The detector was measured on images shrunk to 3 m from sharper ones. In PlanetScope images,
+which are softer, [the classifier finds more planes](#whole-airport-scenes). The command is
+in the tool after version 0.4.1; `gt-train export-detector`
+[below](#repository-layout) writes the model from a trained one.
+
 `radar` finds ships in a Sentinel-1 radar scene with the [radar ship
 detector](#ships-in-radar-scenes), at least 200 m from land. The scene is a folder with
 `VV_dB.tif` and `VH_dB.tif`, the backscatter in dB, and `water.tif`, 0 on land, all on one
@@ -370,22 +411,28 @@ runs in the browser:
 
 - The example scenes come with the score of every window, computed when the Space is built.
   They open instantly and download no model, and the threshold and overlap sliders re-run
-  detection straight away.
+  detection straight away. The Dubai example comes with the plane detector's results instead,
+  down to a score of 0.05.
 - An uploaded image is scored with ONNX Runtime Web, on the GPU where the browser supports
   WebGPU and otherwise on the CPU. On an Apple M1 Pro the GPU is 20 to 25 times faster, with
   the same detections on the example scenes. The model (about 43 MB) downloads on the first
   scan.
+- The plane detector is a third choice for an uploaded image. Its model is 11 MB. In Chrome
+  on an M1 Pro it searched the Dubai scene's 16 tiles in 1.7 s on the GPU and 26 s on the
+  CPU, and found the same 102 planes as the CLI both times, with the same positions and
+  scores to the digits the page shows.
 - An uploaded GeoTIFF is read with [geotiff.js](https://geotiffjs.github.io), and its
   detections get longitude and latitude and can be saved as GeoJSON, as with the CLI.
   `demo/geo.js` follows the Rust georeferencing, with the same projections and pixel-size
   warning; the tests check it against PROJ, and the page against the CLI.
-- The airport and San Francisco Bay examples show coordinates too. They are plain PNGs, but
+- The San Francisco airport and Bay examples show coordinates too. They are plain PNGs, but
   some dataset tiles were cut from them, and each tile's file name gives the longitude and
   latitude of its centre. The Space builder fits a georeference to those tiles (66 and 18),
-  which places every one within a pixel.
+  which places every one within a pixel. The Dubai example has its EarthView scene's own.
 
-`demo/detect.js` follows the Rust detection step. The tests check it against
-`demo/scanner.py`, a NumPy port of the scanner, and check that against the Rust CLI.
+`demo/detect.js` follows the Rust detection step, for the classifiers' windows and for the
+detector's tiles and peaks. The tests check it against `demo/scanner.py`, a NumPy port of
+both, and check that against the Rust CLI.
 
 ```sh
 uv run python scripts/build_space.py     # build dist/space: page, models, scored examples
@@ -396,12 +443,19 @@ hf upload <user>/<space> dist/space . --repo-type space --exclude .groundtruth-s
 ### Library
 
 ```rust
-use groundtruth::{Classifier, Device, ScanOptions};
+use groundtruth::{Classifier, Device, PlaneDetector, ScanOptions};
 
 let mut ships = Classifier::load_on("models/ships.onnx", Device::Accelerated)?;
 let scene = image::open("harbor.png")?.to_rgb8();
 for hit in ships.scan(&scene, &ScanOptions::default())? {
     println!("{} at ({}, {}), score {:.2}", hit.label, hit.x, hit.y, hit.score);
+}
+
+// The plane detector gives each plane's center and box; `None` is the model's own threshold.
+let mut detector = PlaneDetector::load_on("models/plane_detector.onnx", Device::Cpu)?;
+let airport = image::open("airport.png")?.to_rgb8();
+for plane in detector.detect(&airport, None)? {
+    println!("plane at ({:.0}, {:.0}), {:.0} x {:.0} px", plane.x, plane.y, plane.width, plane.height);
 }
 ```
 
@@ -443,12 +497,12 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 227 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the plane and radar detectors' training targets and tiled inference, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the Sentinel-2 detector sees; the web demo's detection against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
-| Rust   | 64 tests: window geometry, non-maximum suppression, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, repeating scans and ship searches from their reports, and inference through ONNX Runtime |
+| Python | 238 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
-tile by its mean brightness, or a radar scene by its brightest pixels, so they need no
-trained weights or downloaded data.
+tile by its mean brightness, a radar scene by its brightest pixels or an airport by its
+reddest, so they need no trained weights or downloaded data.
 The page tests run the installed Google Chrome through Playwright and are skipped without
 it.
 
@@ -495,7 +549,7 @@ python/groundtruth/     training package: data, model, train, metrics, export, c
                         plane detector; radar ship detector
 tests/                  Python test suite
 crates/groundtruth/     Rust library: model loading, tile classification, scene scanning,
-                        ships in radar scenes and Sentinel-2 images
+                        planes at airports, ships in radar scenes and Sentinel-2 images
 crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
@@ -568,6 +622,18 @@ same rule in both sets:
 ```sh
 uv run gt-train train-detector --earthview    # also data/earthview/3m/train
 ```
+
+`export-detector` writes the trained detector for the command-line tool and the web demo,
+and checks the exported network against PyTorch on three sizes of scene:
+
+```sh
+uv run gt-train export-detector               # writes models/plane_detector.onnx and .json
+./target/release/groundtruth planes -m models/plane_detector.onnx data/earthview/3m/test/DXB_20221203.png
+```
+
+The description file credits the datasets the detector learned from. A detector trained
+before the trainer recorded them is exported with `--trained-on`, as in
+`--trained-on rareplanes planesnet earthview`.
 
 ## Ships in radar scenes
 
@@ -1109,6 +1175,10 @@ in `docs/` come from sample scenes in those datasets and are distributed under t
 license. RarePlanes (J. Shermeyer, T. Hossler, A. Van Etten, D. Hogan, R. Lewis and
 D. Kim, In-Q-Tel CosmiQ Works and AI.Reverie, June 2020) is also licensed under
 CC BY-SA 4.0; credit it when sharing results or models trained on it.
+[EarthView](https://registry.opendata.aws/satellogic-earthview/) images are by Satellogic,
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The plane detector
+learned from RarePlanes, PlanesNet and EarthView scenes; its description file carries their
+credits, and `groundtruth info` prints them.
 
 The radar ship detector is trained on modified Copernicus Sentinel data (2026), which are
 free for any lawful use, in the terrain-corrected form that Microsoft's Planetary Computer

@@ -133,8 +133,8 @@ pick the threshold, the detector finds 614 of the 625 planes at the 8 test airpo
 five of Denver's (see [trained on 22 more
 airports](../README.md#trained-on-22-more-airports)). Its average precision on the
 RarePlanes test scenes stays at 0.98, with 24 more other detections there, and a second
-seed agrees. The success criteria are met; what is left is to put the detector into the
-command-line tool and the web demo, and to publish the labels with the model.
+seed agrees. The success criteria are met, and the detector is in the command-line tool
+(`groundtruth planes`) and the web demo. What is left is to publish the labels.
 
 All the images are from one half-year, and they are sharper than PlanetScope's, so the
 results won't show how the detector does there or in other seasons.
@@ -175,8 +175,9 @@ Optional goals, as time allows, each with its own evaluation published:
 
 ## On hold: planes in PlanetScope scenes
 
-The plane detector finds only 29 of the 42 planes labeled in real PlanetScope scenes,
-against 95% of those in RarePlanes scenes shrunk to 3 m: PlanetScope renders planes hazier
+The plane detector finds only 32 of the 42 planes labeled in real PlanetScope scenes, and
+found 29 before it learned from EarthView airports, where the tile classifier finds 40. It
+finds 95% of those in RarePlanes scenes shrunk to 3 m: PlanetScope renders planes hazier
 and softer, and white planes on bright concrete are the ones it misses. No public
 PlanetScope dataset labels every plane in whole airport scenes, so the detector can't learn
 PlanetScope's look properly, and the test covers only two scenes from one region (see [whole
