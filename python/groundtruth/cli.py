@@ -82,7 +82,12 @@ def cmd_train_detector(args: argparse.Namespace) -> None:
         tiles_dir=args.data_dir,
         planet_dir=args.data_dir / "planet",
     )
-    print(f"saved {save_detector(result, args.models_dir / 'plane_detector.pt')}")
+    trained_on = ["rareplanes"]
+    trained_on += ["planesnet"] if args.planesnet_share > 0 else []
+    trained_on += ["planet"] if args.planet_share > 0 else []
+    trained_on += ["earthview"] if args.earthview else []
+    path = save_detector(result, args.models_dir / "plane_detector.pt", tuple(trained_on))
+    print(f"saved {path}")
 
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
@@ -116,6 +121,17 @@ def cmd_export(args: argparse.Namespace) -> None:
     for task in _tasks(args.task):
         onnx_path, sidecar_path = export(task, args.data_dir, args.models_dir)
         print(f"wrote {onnx_path} and {sidecar_path}")
+
+
+def cmd_export_detector(args: argparse.Namespace) -> None:
+    from .export import export_detector
+
+    checkpoint = args.checkpoint or args.models_dir / "plane_detector.pt"
+    try:
+        paths = export_detector(checkpoint, checkpoint.with_suffix(".onnx"), args.trained_on)
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from None
+    print("wrote {} and {}".format(*paths))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -200,6 +216,21 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export", parents=[common], help="write the ONNX model and its JSON sidecar")
     task_argument(p)
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser(
+        "export-detector",
+        parents=[common],
+        help="write the plane detector's ONNX model and its JSON sidecar",
+    )
+    p.add_argument("--checkpoint", type=Path, help="default: plane_detector.pt in --models-dir")
+    p.add_argument(
+        "--trained-on",
+        nargs="+",
+        metavar="DATASET",
+        help="the datasets to credit (rareplanes, planesnet, planet, earthview), for a "
+        "checkpoint saved before these were recorded",
+    )
+    p.set_defaults(func=cmd_export_detector)
     return parser
 
 

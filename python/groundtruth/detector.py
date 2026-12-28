@@ -35,6 +35,8 @@ from .scenes import Scene, load_scenes, match, summarize
 
 STRIDE = 2  # scene pixels per heatmap cell
 MULTIPLE = 8  # the network's input sides must be multiples of this
+TILE = 512  # a scene goes through the network in squares of this many pixels,
+MARGIN = 32  # of which this many on each side only give their neighbors context
 HEAT, OFFSET, SIZE = slice(0, 1), slice(1, 3), slice(3, 5)
 
 
@@ -79,6 +81,20 @@ class PlaneDetector(nn.Module):
     def pretrained_parameters(self) -> list[nn.Parameter]:
         new = {id(p) for p in self.new_parameters()}
         return [p for p in self.parameters() if id(p) not in new]
+
+
+class ExportModel(nn.Module):
+    """The network as the command-line tool and the web demo run it. Output
+    ``(N, 5, H/2, W/2)``: score, the centre's offset within the cell (x, y, in cells), and the
+    box's width and height in scene pixels."""
+
+    def __init__(self, detector: PlaneDetector):
+        super().__init__()
+        self.detector = detector
+
+    def forward(self, scene: torch.Tensor) -> torch.Tensor:
+        out = self.detector(scene)
+        return torch.cat([out[:, HEAT].sigmoid(), out[:, OFFSET], out[:, SIZE].exp()], 1)
 
 
 # --- targets ---------------------------------------------------------------------------
@@ -179,7 +195,11 @@ def decode(output: torch.Tensor, floor: float) -> tuple[np.ndarray, np.ndarray, 
 
 @torch.no_grad()
 def predict_scene(
-    model: PlaneDetector, image: np.ndarray, device: torch.device, tile: int = 512, margin: int = 32
+    model: PlaneDetector,
+    image: np.ndarray,
+    device: torch.device,
+    tile: int = TILE,
+    margin: int = MARGIN,
 ) -> torch.Tensor:
     """The ``(5, H/2, W/2)`` output for a whole ``(H, W, 3)`` uint8 scene, run in overlapping
     tiles so that large scenes fit in memory; each tile keeps only its middle."""
@@ -564,7 +584,9 @@ def train_detector(
     )
 
 
-def save_detector(result: DetectorResult, path: Path) -> Path:
+def save_detector(result: DetectorResult, path: Path, trained_on: tuple[str, ...] = ()) -> Path:
+    """Save a training's result. ``trained_on`` names the datasets it learned from, which
+    an export credits (see ``export.DETECTOR_CREDITS``)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
@@ -573,6 +595,7 @@ def save_detector(result: DetectorResult, path: Path) -> Path:
             "threshold": result.threshold,
             "val": result.val,
             "history": result.history,
+            "trained_on": list(trained_on),
         },
         path,
     )

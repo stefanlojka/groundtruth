@@ -4,6 +4,9 @@
 ``models/<task>.json`` tells the consumer how to use it: tile size, labels and the
 decision threshold. The sidecar's metrics are measured on the exported ONNX file itself,
 through ONNX Runtime, so they describe exactly what the Rust side will run.
+
+The plane detector is exported the same way (:func:`export_detector`), as
+``models/plane_detector.onnx`` and ``.json``.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import torch
 
 from . import metrics as M
 from .data import DATASETS, load_tiles
+from .detector import MARGIN, MULTIPLE, STRIDE, TILE, ExportModel, load_detector
 from .model import ProbabilityModel
 from .train import load_checkpoint, to_model_input
 
@@ -145,4 +149,101 @@ def export(task: str, data_dir: Path, models_dir: Path, *, log=print) -> tuple[P
         tmp_sidecar.unlink(missing_ok=True)
         raise
 
+    return onnx_path, sidecar_path
+
+
+DETECTOR_KIND = "plane-detector"
+# What each source of the plane detector's training data asks to be credited with.
+DETECTOR_CREDITS = {
+    "rareplanes": "RarePlanes by J. Shermeyer, T. Hossler, A. Van Etten, D. Hogan, R. Lewis "
+    "and D. Kim (In-Q-Tel CosmiQ Works and AI.Reverie, 2020), CC BY-SA 4.0",
+    "planesnet": "PlanesNet by Robert Hammell, from Planet imagery, CC BY-SA 4.0",
+    "planet": "Sample scenes of PlanesNet and ShipsNet by Robert Hammell, from Planet "
+    "imagery, CC BY-SA 4.0",
+    "earthview": "EarthView images by Satellogic, CC BY 4.0",
+}
+
+
+def export_detector(
+    checkpoint_path: Path,
+    onnx_path: Path,
+    trained_on: list[str] | None = None,
+    *,
+    log=print,
+) -> tuple[Path, Path]:
+    """Write the plane detector as ONNX with the JSON description `groundtruth planes`
+    reads, once ONNX Runtime gives what PyTorch does on tiles of several sizes.
+
+    ``trained_on`` names the datasets to credit, for a checkpoint that doesn't record them.
+    """
+    detector, checkpoint = load_detector(checkpoint_path)
+    trained_on = trained_on or checkpoint.get("trained_on")
+    if not trained_on:
+        known = ", ".join(DETECTOR_CREDITS)
+        raise ValueError(
+            f"{checkpoint_path} doesn't say what it was trained on, which the export credits: "
+            f"name the datasets ({known})"
+        )
+    if unknown := [name for name in trained_on if name not in DETECTOR_CREDITS]:
+        raise ValueError(f"no credit known for {', '.join(unknown)}")
+    model = ExportModel(detector).eval()
+    sidecar_path = onnx_path.with_suffix(".json")
+    tmp_onnx = onnx_path.with_name(f"{onnx_path.name}.part")
+    onnx_path.parent.mkdir(parents=True, exist_ok=True)
+    height, width = (MULTIPLE * torch.export.Dim(name, min=2, max=1024) for name in "hw")
+    try:
+        torch.onnx.export(
+            model,
+            (torch.rand(1, 3, 64, 96),),
+            str(tmp_onnx),
+            input_names=["scene"],
+            output_names=["planes"],
+            dynamic_shapes={"scene": {2: height, 3: width}},
+            opset_version=OPSET,
+            dynamo=True,
+            external_data=False,
+            verbose=False,
+        )
+        strip_exporter_notes(tmp_onnx)
+        session = ort.InferenceSession(str(tmp_onnx), providers=["CPUExecutionProvider"])
+        rng = np.random.default_rng(0)
+        worst, wider = 0.0, 0.0
+        for shape in ((TILE, TILE), (232, 320), (64, 48)):  # a full tile, and tiles at an edge
+            scene = rng.random((1, 3, *shape), dtype=np.float32) * 0.5
+            for _ in range(6):  # bright bars, so that some cells score high
+                y, x = rng.integers(0, shape[0] - 16), rng.integers(0, shape[1] - 16)
+                scene[:, :, y : y + 4, x : x + 14] = 0.95
+            with torch.no_grad():
+                expected = model(torch.from_numpy(scene)).numpy()
+            got = session.run(["planes"], {"scene": scene})[0]
+            worst = max(worst, float(np.abs(got[:, :3] - expected[:, :3]).max()))
+            wider = max(wider, float(np.abs(got[:, 3:] / expected[:, 3:] - 1).max()))
+        if worst > 1e-4 or wider > 1e-3:
+            raise RuntimeError(f"ONNX differs from PyTorch by {worst:.1e}, box sizes {wider:.1e}")
+        log(f"ONNX matches PyTorch within {worst:.1e}, box sizes within {wider:.1e}")
+        description = {
+            "schema_version": SCHEMA_VERSION,
+            "kind": DETECTOR_KIND,
+            "task": "planes",
+            "label": "plane",
+            "threshold": float(checkpoint["threshold"]),
+            "pixel_size_m": 3.0,
+            # As `detector.predict_scene` cuts a scene: a tile is what a square keeps.
+            "tile_size": TILE - 2 * MARGIN,
+            "margin": MARGIN,
+            "multiple": MULTIPLE,
+            "stride": STRIDE,
+            "input": {"name": "scene", "layout": "NCHW", "channels": "RGB", "range": [0.0, 1.0]},
+            "output": {
+                "name": "planes",
+                "channels": ["score", "offset x", "offset y", "width px", "height px"],
+            },
+            "validation": checkpoint["val"],
+            "credits": [DETECTOR_CREDITS[name] for name in trained_on],
+            "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        tmp_onnx.replace(onnx_path)
+        sidecar_path.write_text(json.dumps(description, indent=2) + "\n")
+    finally:
+        tmp_onnx.unlink(missing_ok=True)
     return onnx_path, sidecar_path
