@@ -5,6 +5,10 @@ A Python port of the Rust runtime's ``scan`` (``crates/groundtruth/src/scan.rs``
 same detections as ``groundtruth scan --device cpu``. The web demo's build uses it to
 precompute window scores, and its tests use it as the reference for ``demo/detect.js``.
 ``tests/test_demo_scanner.py`` checks it against the Rust CLI.
+
+``Detector`` ports ``groundtruth planes`` in the same way (``crates/groundtruth/src/planes.rs``
+and ``network.rs``): the plane detector, which sees a whole scene in tiles and marks each
+plane with a box of its own.
 """
 
 from __future__ import annotations
@@ -156,3 +160,107 @@ def scan(
         raise ValueError(f"threshold {threshold} is outside 0..=1")
     xs, ys, scores = score_windows(model, scene, stride)
     return detect(xs, ys, scores, model.tile_size, model.label, threshold, iou_threshold)
+
+
+# --- The plane detector ---------------------------------------------------------------------
+
+DETECTOR_KIND = "plane-detector"
+# The page keeps the peaks that score at least this much, for its threshold slider.
+PEAK_FLOOR = 0.05
+
+
+@dataclass(frozen=True)
+class Plane:
+    """A plane the detector found: the centre and the size of its box, in scene pixels."""
+
+    label: str
+    x: float
+    y: float
+    width: float
+    height: float
+    score: float
+
+
+class Detector:
+    """An ONNX plane detector and its JSON sidecar (``plane_detector.onnx`` + ``.json``)."""
+
+    def __init__(self, onnx_path: Path, threads: int | None = None) -> None:
+        onnx_path = Path(onnx_path)
+        self.meta = json.loads(onnx_path.with_suffix(".json").read_text())
+        if self.meta["schema_version"] != SCHEMA_VERSION:
+            raise ValueError(f"{onnx_path}: unsupported schema version")
+        if self.meta.get("kind") != DETECTOR_KIND:
+            raise ValueError(f"{onnx_path} is no {DETECTOR_KIND}")
+        self.threshold: float = self.meta["threshold"]
+        self.label: str = self.meta["label"]
+        options = ort.SessionOptions()
+        if threads:
+            options.intra_op_num_threads = threads
+        self._session = ort.InferenceSession(
+            str(onnx_path), options, providers=["CPUExecutionProvider"]
+        )
+
+    def cells(self, scene: np.ndarray) -> np.ndarray:
+        """The network's output for an ``(H, W, 3)`` uint8 scene, put together from its
+        tiles: float32 ``(5, ceil(H / stride), ceil(W / stride))``, with a cell's score, the
+        offset of the plane's centre from the cell's corner (x, y, in cells) and its box's
+        width and height in pixels.
+
+        A tile is ``tile_size`` pixels a side. The network sees it with ``margin`` pixels
+        around it where the scene has them, filled up with black to a multiple of
+        ``multiple``, and only the tile's own cells are kept.
+        """
+        if scene.ndim != 3 or scene.shape[2] != 3 or scene.dtype != np.uint8:
+            raise ValueError("scene must be an (H, W, 3) uint8 RGB array")
+        size, margin = self.meta["tile_size"], self.meta["margin"]
+        multiple, stride = self.meta["multiple"], self.meta["stride"]
+        height, width = scene.shape[:2]
+        rows, columns = -(-height // stride), -(-width // stride)
+        cells = np.zeros((5, rows, columns), dtype=np.float32)
+        names = self.meta["input"]["name"], self.meta["output"]["name"]
+
+        def filled(length: int) -> int:
+            return -(-length // multiple) * multiple
+
+        for top in range(0, height, size):
+            for left in range(0, width, size):
+                y0, x0 = max(top - margin, 0), max(left - margin, 0)
+                y1, x1 = min(top + size + margin, height), min(left + size + margin, width)
+                seen = np.zeros((filled(y1 - y0), filled(x1 - x0), 3), dtype=np.uint8)
+                seen[: y1 - y0, : x1 - x0] = scene[y0:y1, x0:x1]
+                batch = seen.transpose(2, 0, 1)[None].astype(np.float32) / np.float32(255.0)
+                out = self._session.run([names[1]], {names[0]: batch})[0][0]
+                # The tile's own cells, in the scene's grid and in the network's output.
+                own_rows = slice(top // stride, min((top + size) // stride, rows))
+                own_columns = slice(left // stride, min((left + size) // stride, columns))
+                out_rows = slice(own_rows.start - y0 // stride, own_rows.stop - y0 // stride)
+                out_columns = slice(
+                    own_columns.start - x0 // stride, own_columns.stop - x0 // stride
+                )
+                cells[:, own_rows, own_columns] = out[:, out_rows, out_columns]
+        return cells
+
+    def peaks(self, scene: np.ndarray, floor: float = PEAK_FLOOR) -> np.ndarray:
+        return find_peaks(self.cells(scene), self.meta["stride"], floor)
+
+
+def find_peaks(cells: np.ndarray, stride: int, floor: float = PEAK_FLOOR) -> np.ndarray:
+    """The cells no neighbor outscores, scoring at least ``floor``: float32 ``(N, 5)``, the
+    centre's x and y, the box's width and height and the score of each, best first."""
+    scores = cells[0]
+    around = np.pad(scores, 1, constant_values=-np.inf)
+    rows, columns = scores.shape
+    best = np.max([around[r : r + rows, c : c + columns] for r in range(3) for c in range(3)], 0)
+    at_rows, at_columns = np.nonzero((scores >= np.float32(floor)) & (scores >= best))
+    offset_x, offset_y, width, height = cells[1:, at_rows, at_columns].astype(np.float64)
+    x, y = (at_columns + offset_x) * stride, (at_rows + offset_y) * stride
+    found = np.stack([x, y, width, height, scores[at_rows, at_columns]], 1).astype(np.float32)
+    # Stable, like Rust's sort_by: equal scores keep their order, row by row.
+    return found[np.argsort(-found[:, 4], kind="stable")]
+
+
+def planes(peaks: np.ndarray, label: str, threshold: float) -> list[Plane]:
+    """The planes among a scene's peaks: those scoring at least ``threshold``."""
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"threshold {threshold} is outside 0..=1")
+    return [Plane(label, *map(float, p)) for p in peaks if p[4] >= np.float32(threshold)]

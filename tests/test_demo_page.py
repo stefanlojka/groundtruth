@@ -1,7 +1,8 @@
 """The web demo's page in a real browser, checked against the Python scanner.
 
 Serves a site laid out like the Space, with the 8x8 brightness model standing in for both
-trained models, so no trained weights are needed; ONNX Runtime Web still comes from its CDN.
+trained classifiers and the fixtures' plane model for the detector, so no trained weights are
+needed; ONNX Runtime Web still comes from its CDN.
 Runs the installed Google Chrome through Playwright, once as it comes, which scans on the GPU
 where Chrome offers WebGPU, and once with the GPU switched off, which scans on the CPU. When
 Chrome cannot be started the tests are skipped, unless GROUNDTRUTH_BROWSER_TESTS=required (as
@@ -22,7 +23,7 @@ import pytest
 from PIL import Image
 
 from build_space import DEMO, DEMO_FILES
-from scanner import Model, axis_origins, detect, scan, score_windows
+from scanner import PEAK_FLOOR, Detector, Model, axis_origins, detect, planes, scan, score_windows
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -51,6 +52,18 @@ def _scene() -> np.ndarray:
     return scene
 
 
+def _airport() -> np.ndarray:
+    """Dark noise, 75 x 61 pixels: six of the stand-in detector's tiles, and no multiple of a
+    cell. It scores a cell by its reddest pixel, 0 at 51 and 1 at 255. The square is a plateau
+    of four peaks with one score; one plane is in the last column and one in the last row."""
+    rng = np.random.default_rng(11)
+    scene = rng.integers(0, 100, size=(61, 75, 3), dtype=np.uint8)
+    for x, y, w, h, red in [(40, 20, 1, 1, 255), (10, 50, 4, 4, 204), (74, 33, 1, 1, 230),
+                            (31, 60, 2, 1, 180), (60, 30, 1, 1, 128)]:  # fmt: skip
+        scene[y : y + h, x : x + w, 0] = red
+    return scene
+
+
 @pytest.fixture(scope="module")
 def site(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("site")
@@ -67,6 +80,11 @@ def site(tmp_path_factory) -> Path:
         shutil.copy2(FIXTURE / "brightness.onnx", root / "models" / f"{task}.onnx")
         (root / "models" / f"{task}.json").write_text(json.dumps(sidecar))
 
+    about = json.loads((FIXTURE / "planes.json").read_text())
+    about |= {"threshold": THRESHOLD, "validation": {"recall": 1.0, "precision": 0.5}}
+    shutil.copy2(FIXTURE / "planes.onnx", root / "models" / "plane_detector.onnx")
+    (root / "models" / "plane_detector.json").write_text(json.dumps(about))
+
     scene = _scene()
     (root / "examples").mkdir()
     Image.fromarray(scene).save(root / "examples" / "scene.png")
@@ -81,8 +99,18 @@ def site(tmp_path_factory) -> Path:
                "geo": {"transform": [GEO_ORIGIN[0], GEO_SCALE[0], 0,
                                      GEO_ORIGIN[1], 0, -GEO_SCALE[1]],
                        "epsg": 4326, "tiles": 12, "residual_px": 0.2}}  # fmt: skip
-    (root / "examples" / "index.json").write_text(json.dumps([example]))
+    airport = _airport()
+    Image.fromarray(airport).save(root / "examples" / "airport.png")
+    peaks = Detector(root / "models" / "plane_detector.onnx").peaks(airport)
+    peaks.astype("<f4").tofile(root / "examples" / "airport.bin")
+    # As scripts/build_space.py takes it from an EarthView scene's record: no tiles.
+    detected = {"id": "airport", "title": "Test airport", "task": "detector",
+                "image": "examples/airport.png", "thumbnail": "examples/airport.png",
+                "peaks": "examples/airport.bin", "floor": PEAK_FLOOR, "width": 75, "height": 61,
+                "geo": {"transform": example["geo"]["transform"], "epsg": 4326}}  # fmt: skip
+    (root / "examples" / "index.json").write_text(json.dumps([example, detected]))
     Image.fromarray(scene).save(root / "upload.png")
+    _save_geotiff(root / "airport.tif", airport, GEO_SCALE)
     big = np.zeros((140, 140, 3), dtype=np.uint8)  # at stride 1, 17,689 windows: under the cap
     Image.fromarray(big).save(root / "big.png")
     _save_geotiff(root / "geo.tif", scene, GEO_SCALE)
@@ -376,3 +404,101 @@ def test_a_geotiff_with_the_wrong_pixel_size_warns_and_a_16_bit_one_is_refused(p
 
     page.locator("#file").set_input_files(site / "deep.tif")
     playwright.expect(status).to_contain_text("has 16 bits per channel")
+
+
+def _assert_shows_planes(page, title, found):
+    noun = "plane" if len(found) == 1 else "plane brightness"  # the label, or the task
+    playwright.expect(page.locator("#summary")).to_have_text(
+        f"{title}: {len(found)} {noun} found (75x61 px)"
+    )
+    heads = page.locator("#table thead th").all_inner_texts()
+    assert heads[:6] == ["label", "x", "y", "width", "height", "score"]
+    rows = [r.split("\t") for r in page.locator("#table tbody tr").all_inner_texts()]
+    assert [r[0] for r in rows] == ["plane"] * len(found)
+    shown = np.array([[float(v) for v in r[1:6]] for r in rows])
+    expected = np.array([[d.x, d.y, d.width, d.height, d.score] for d in found])
+    assert shown[:, :4].tolist() == expected[:, :4].tolist()  # the stand-in's are whole or half
+    assert np.abs(shown[:, 4] - expected[:, 4]).max() <= 0.0005 + 1e-9  # 3 decimals
+    return rows
+
+
+def test_a_detector_example_shows_its_precomputed_planes(page, site):
+    page.locator(".examples button").nth(1).click()
+    playwright.expect(page.locator(".examples button small").nth(1)).to_have_text(
+        "planes, with the detector"
+    )
+    peaks = np.fromfile(site / "examples" / "airport.bin", dtype="<f4").reshape(-1, 5)
+    found = planes(peaks, "plane", THRESHOLD)
+    assert len(found) == 8 and found[0].score == 1.0
+    assert [d.score for d in found[2:6]] == [float(np.float32(0.75))] * 4  # the plateau
+    rows = _assert_shows_planes(page, "Test airport", found)
+    playwright.expect(page.locator("#status")).to_have_text(
+        "Longitude and latitude are the image's own."
+    )
+    (lon0, lat0), (sx, sy) = GEO_ORIGIN, GEO_SCALE
+    for row, d in zip(rows, found, strict=True):
+        place = [lon0 + d.x * sx, lat0 - d.y * sy]  # of the plane's centre
+        assert [float(v) for v in row[6:8]] == pytest.approx(place, abs=1e-6), row
+    playwright.expect(page.locator("#model-card")).to_contain_text("recall 1.000, precision 0.500")
+
+    # Planes are peaks, which don't overlap: only the threshold is left to set, down to the
+    # floor that peaks are kept from.
+    playwright.expect(page.locator("#iou-slider")).to_be_hidden()
+    page.locator("#threshold").fill("0.3")
+    more = planes(peaks, "plane", 0.3)
+    assert len(more) > len(found)
+    _assert_shows_planes(page, "Test airport", more)
+    assert page.locator("#threshold").get_attribute("min") == str(PEAK_FLOOR)
+
+    # A classifier's example brings its own table and both sliders back.
+    page.locator(".examples button").first.click()
+    playwright.expect(page.locator("#summary")).to_contain_text("Test scene")
+    playwright.expect(page.locator("#iou-slider")).to_be_visible()
+    assert page.locator("#table thead th").all_inner_texts()[:5] == [
+        "label",
+        "x",
+        "y",
+        "size",
+        "score",
+    ]
+    assert page.locator("#threshold").get_attribute("min") == "0"
+
+
+def test_an_uploaded_image_is_searched_by_the_detector_in_the_browser(page, site):
+    page.locator("#file").set_input_files(site / "airport.tif")
+    playwright.expect(page.locator("#stride-row")).to_be_visible()
+    page.locator('input[name="task"][value="detector"]').check()
+    playwright.expect(page.locator("#stride-row")).to_be_hidden()
+    playwright.expect(page.locator("#estimate")).to_have_text(
+        "75x61 px: 6 tiles of up to 32x32 px."
+    )
+    page.locator("#scan").click()
+    _wait_for_scan(page)
+
+    detector = Detector(site / "models" / "plane_detector.onnx")
+    found = planes(detector.peaks(_airport()), "plane", THRESHOLD)
+    assert len(found) == 8
+    assert max(d.x for d in found) == 75 and max(d.y for d in found) == 61  # the far edges
+    _assert_shows_planes(page, "airport.tif", found)
+    playwright.expect(page.locator("#iou-slider")).to_be_hidden()
+
+    # Saved as GeoJSON, a plane is its box around its centre.
+    with page.expect_download() as download:
+        page.locator("#geojson").click()
+    features = json.loads(Path(download.value.path()).read_text())["features"]
+    assert len(features) == len(found)
+    d, ring = found[0], features[0]["geometry"]["coordinates"][0]
+    assert (d.x, d.y, d.width, d.height) == (41, 21, 12, 8)
+    (lon0, lat0), (sx, sy) = GEO_ORIGIN, GEO_SCALE
+    corners = [(35, 17), (35, 25), (47, 25), (47, 17), (35, 17)]
+    assert np.allclose(
+        ring, [[lon0 + x * sx, lat0 - y * sy] for x, y in corners], rtol=0, atol=1e-9
+    )
+    assert features[0]["properties"] == {
+        "label": "plane", "x": 41, "y": 21, "width": 12, "height": 8, "score": 1,
+    }  # fmt: skip
+
+    # The windows of a classifier come back with their stride.
+    page.locator('input[name="task"][value="planes"]').check()
+    playwright.expect(page.locator("#stride-row")).to_be_visible()
+    playwright.expect(page.locator("#estimate")).to_contain_text("windows")

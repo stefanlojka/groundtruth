@@ -1,10 +1,17 @@
 """The Space builder's georeferencing of example scenes from the dataset tiles cut from them,
 and the models it copies for the command-line tool."""
 
+import json
+
 import numpy as np
 import pytest
 
-from build_space import MIN_TILES, copy_command_line_models, georeference
+from build_space import (
+    MIN_TILES,
+    copy_command_line_models,
+    georeference,
+    recorded_georeference,
+)
 from groundtruth.data import DATASETS, TileSet
 
 # lon = lon0 + a col + b row, lat = lat0 + d col + e row: 3 m pixels near San Francisco, turned
@@ -58,3 +65,12 @@ def test_a_command_line_model_is_copied_only_with_its_description(tmp_path, caps
     copied = {str(p.relative_to(out)): p.read_text() for p in out.rglob("*") if p.is_file()}
     assert copied == {n: n for n in ("sentinel2/ships.onnx", "sentinel2/ships.json")}
     assert "no radar model" in capsys.readouterr().out
+
+
+def test_an_earthview_scene_brings_its_own_georeference(tmp_path):
+    # As scripts/earthview.py records it: 3 m pixels, north up, in a UTM zone.
+    record = {"epsg": 32640, "transform": [3.0, 0.0, 332908.0, 0.0, -3.0, 2796487.0]}
+    (tmp_path / "DXB.json").write_text(json.dumps(record))
+    geo = recorded_georeference(tmp_path / "DXB.png")
+    # The page's order: x = t[0] + t[1] col + t[2] row, y = t[3] + t[4] col + t[5] row.
+    assert geo == {"transform": [332908.0, 3.0, 0.0, 2796487.0, 0.0, -3.0], "epsg": 32640}

@@ -14,11 +14,16 @@ import pytest
 from PIL import Image
 
 from scanner import (
+    PEAK_FLOOR,
     Detection,
+    Detector,
     Model,
+    Plane,
     axis_origins,
     detect,
+    find_peaks,
     non_max_suppression,
+    planes,
     scan,
     score_windows,
 )
@@ -136,3 +141,94 @@ def test_browser_detection_matches_the_python_scanner(tmp_path, brightness, stri
             (d.label, d.x, d.y, d.size, d.score) for d in expected
         ], run
     assert any(result["detections"]), "the cases should produce detections to compare"
+
+
+def _airport() -> np.ndarray:
+    """Dark noise, 75 x 61 pixels: more than two of the stand-in detector's tiles each way,
+    and no multiple of a cell. `planes.onnx` scores a cell by its reddest pixel, 0 at 51 and
+    1 at 255, so a patch of one color is a plateau of peaks with the same score. One plane
+    is in the last column and one in the last row, which begin cells of their own."""
+    rng = np.random.default_rng(11)
+    scene = rng.integers(0, 100, size=(61, 75, 3), dtype=np.uint8)
+    for x, y, w, h, red in [(40, 20, 1, 1, 255), (10, 50, 4, 4, 204), (74, 33, 1, 1, 230),
+                            (31, 60, 2, 1, 180), (60, 30, 1, 1, 128)]:  # fmt: skip
+        scene[y : y + h, x : x + w, 0] = red
+    return scene
+
+
+@pytest.mark.parametrize("threshold", [0.5, 0.1])
+def test_the_detector_matches_the_rust_cli(tmp_path, rust_binary, threshold):
+    scene = _airport()
+    scene_path = tmp_path / "airport.png"
+    Image.fromarray(scene).save(scene_path)
+    proc = subprocess.run(
+        [str(rust_binary), "planes", "-m", str(FIXTURE / "planes.onnx"), str(scene_path),
+         "--threshold", str(threshold), "--device", "cpu", "--json"],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    expected = json.loads(proc.stdout)["detections"]
+
+    detector = Detector(FIXTURE / "planes.onnx")
+    assert detector.threshold == 0.5
+    found = planes(detector.peaks(scene, min(threshold, PEAK_FLOOR)), detector.label, threshold)
+
+    assert len(found) >= (5 if threshold == 0.5 else 30)
+    assert max(d.x for d in found) == 75 and max(d.y for d in found) == 61
+    assert [(d.label, d.x, d.y, d.width, d.height) for d in found] == [
+        (e["label"], e["x"], e["y"], e["width"], e["height"]) for e in expected
+    ]
+    np.testing.assert_allclose([d.score for d in found], [e["score"] for e in expected], atol=1e-6)
+
+
+def test_peaks_are_cells_no_neighbor_outscores_best_first():
+    cells = np.zeros((5, 3, 4), dtype=np.float32)
+    cells[0] = [[0.9, 0.2, 0.0, 0.6], [0.1, 0.3, 0.0, 0.6], [0.4, 0.0, 0.5, 0.0]]
+    cells[1:] = np.array([0.5, 0.25, 12, 8], dtype=np.float32)[:, None, None]
+    # Two neighbors with the same score both count, the upper one first. The 0.5 has a
+    # better neighbor, and the 0.4, a peak, is under the threshold.
+    found = find_peaks(cells, stride=2, floor=0.35)
+    assert found[:, :2].tolist() == [[1, 0.5], [7, 0.5], [7, 2.5], [1, 4.5]]
+    assert found[:, 2:].tolist() == [[12, 8, np.float32(s)] for s in (0.9, 0.6, 0.6, 0.4)]
+    assert [(p.x, p.y) for p in planes(found, "plane", 0.5)] == [(1, 0.5), (7, 0.5), (7, 2.5)]
+    assert planes(found, "plane", 0.5)[0] == Plane("plane", 1, 0.5, 12, 8, float(np.float32(0.9)))
+    with pytest.raises(ValueError, match=r"outside 0\.\.=1"):
+        planes(found, "plane", 1.5)
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_the_browser_reads_the_detector_as_the_python_scanner_does(tmp_path):
+    rng = np.random.default_rng(5)
+    width, height = 75, 61
+    meta = {"tile_size": 32, "margin": 8, "multiple": 8, "stride": 2}
+    cells = rng.random((5, 31, 38), dtype=np.float32)
+    cells[0] = np.round(cells[0], 1)  # many cells share a score, also with their neighbors
+    cells[0, -1, -1] = cells[0, 15, 16] = 1  # the last cell, and one where four tiles meet
+    cells[3:] *= 30
+    cells_path = tmp_path / "cells.bin"
+    cells.astype("<f4").tofile(cells_path)
+    expected = find_peaks(cells, meta["stride"])
+    # Just above a real score, but equal to it once rounded to float32.
+    thresholds = [0.5, 0.9, float(np.float32(0.7)) + 1e-9, PEAK_FLOOR]
+    case = {"cells_path": str(cells_path), "width": width, "height": height, "meta": meta,
+            "floor": PEAK_FLOOR, "label": "plane", "thresholds": thresholds}  # fmt: skip
+    case_path = tmp_path / "case.json"
+    case_path.write_text(json.dumps(case))
+
+    proc = subprocess.run(
+        [NODE, str(TESTS / "js" / "peaks_cli.mjs"), str(case_path)],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    result = json.loads(proc.stdout)
+
+    assert len(result["tiles"]) == 6
+    assert result["tiles"][4] == {"left": 32, "top": 32, "x0": 24, "y0": 24, "x1": 72, "y1": 61,
+                                  "columns": 48, "rows": 40}  # fmt: skip
+    got = np.array(result["peaks"], dtype=np.float32).reshape(-1, 5)
+    assert len(expected) > 100 and expected[:2, 4].tolist() == [1.0] * 2
+    np.testing.assert_array_equal(got, expected)
+    for threshold, found in zip(thresholds, result["planes"], strict=True):
+        wanted = planes(expected, "plane", threshold)
+        assert [tuple(d.values()) for d in found] == [
+            (d.label, d.x, d.y, d.width, d.height, d.score) for d in wanted
+        ], threshold
+    assert len(result["planes"][2]) == int((expected[:, 4] >= np.float32(0.7)).sum()) > 0

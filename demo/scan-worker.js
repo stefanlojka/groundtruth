@@ -1,15 +1,18 @@
-// Scores the windows of an uploaded image off the page's main thread. ONNX Runtime Web runs
-// each model call to completion without yielding, so on the main thread a scan would freeze
-// the page until it finished. The page cancels a scan by terminating this worker.
+// Scores the windows of an uploaded image off the page's main thread, or runs the plane
+// detector over its tiles. ONNX Runtime Web runs each model call to completion without
+// yielding, so on the main thread a scan would freeze the page until it finished. The page
+// cancels a scan by terminating this worker.
 //
 // Runs the model on the GPU through WebGPU where the browser offers it, else on the CPU. On an
 // Apple M1 Pro the GPU scored 20-25 times as many windows a second, and across the example scenes
 // its scores stayed within 1e-5 of the CPU's, with the same detections.
 //
-// Messages in:  { task, modelUrl, meta, pixels (RGBA, transferred), width, xs, ys }
+// Messages in:  { task, modelUrl, meta, pixels (RGBA, transferred), width, xs, ys }, or for the
+//               plane detector (meta.kind "plane-detector") height in place of xs and ys
 // Messages out: { type: "status", text } | { type: "progress", done, total, device }
 //               { type: "done", scores (Float32Array in scan order), device } | { type: "error", message }
-// where device is "GPU" or "CPU".
+// where device is "GPU" or "CPU", and progress counts windows. The detector's progress counts
+// tiles, and it is done with { peaks, floor } (see PeakGrid in detect.js) in place of scores.
 
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 // Windows per model call. The CPU ran 8 to 64 equally fast, so small calls give smooth progress;
@@ -46,7 +49,10 @@ async function createSession(bytes) {
   const adapter = await self.navigator.gpu?.requestAdapter().catch(() => null);
   if (adapter) {
     try {
-      const session = await ort.InferenceSession.create(bytes, { executionProviders: ["webgpu"] });
+      // Errors only: ONNX Runtime warns that it keeps a few small steps of a model on the CPU,
+      // which it does on purpose.
+      const options = { executionProviders: ["webgpu"], logSeverityLevel: 3 };
+      const session = await ort.InferenceSession.create(bytes, options);
       return { session, device: "GPU" };
     } catch (error) {
       console.warn("WebGPU is unavailable, scanning on the CPU:", error);
@@ -99,8 +105,41 @@ async function scan({ task, modelUrl, meta, pixels, width, xs, ys }) {
   return { scores, device };
 }
 
+/** Run the plane detector over a scene's tiles, each as the Rust runtime cuts and fills it. */
+async function findPlanes({ task, modelUrl, meta, pixels, width, height }) {
+  const { PeakGrid, tiles } = await import("./detect.js");
+  const { session, device } = await modelSession(task, modelUrl);
+  const grid = new PeakGrid(width, height, meta);
+  const seen = tiles(width, height, meta);
+  const unit = new Float32Array(256).map((_, v) => v / 255);
+  postMessage({ type: "progress", done: 0, total: seen.length, device });
+  for (const [done, tile] of seen.entries()) {
+    const plane = tile.rows * tile.columns;
+    const data = new Float32Array(3 * plane); // black where the scene ends
+    for (let row = tile.y0; row < tile.y1; row++) {
+      for (let col = tile.x0; col < tile.x1; col++) {
+        const p = (row * width + col) * 4; // RGBA
+        const o = (row - tile.y0) * tile.columns + col - tile.x0;
+        data[o] = unit[pixels[p]];
+        data[o + plane] = unit[pixels[p + 1]];
+        data[o + 2 * plane] = unit[pixels[p + 2]];
+      }
+    }
+    const input = new ort.Tensor("float32", data, [1, 3, tile.rows, tile.columns]);
+    const output = await session.run({ [meta.input.name]: input });
+    grid.add(tile, await output[meta.output.name].getData());
+    postMessage({ type: "progress", done: done + 1, total: seen.length, device });
+  }
+  return { peaks: grid.peaks(), floor: grid.floor, device };
+}
+
 onmessage = async ({ data }) => {
   try {
+    if (data.meta.kind === "plane-detector") {
+      const found = await findPlanes(data);
+      postMessage({ type: "done", ...found }, [found.peaks.buffer]);
+      return;
+    }
     const { scores, device } = await scan(data);
     postMessage({ type: "done", scores, device }, [scores.buffer]);
   } catch (error) {

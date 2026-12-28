@@ -1,4 +1,4 @@
-// Runs demo/detect.js on a case file for tests/test_demo_detect.py. The case JSON names a
+// Runs demo/detect.js on a case file for tests/test_demo_scanner.py. The case JSON names a
 // little-endian float32 scores file, read into a Float32Array as the web page does.
 import { readFileSync } from "node:fs";
 import { axisOrigins, detect } from "../../demo/detect.js";

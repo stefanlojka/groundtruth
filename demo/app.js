@@ -3,8 +3,12 @@
 // by scan-worker.js with ONNX Runtime Web, on the GPU where the browser offers WebGPU. The
 // runtime, like the model, is only downloaded for that. So is geotiff.js, for a GeoTIFF upload,
 // whose detections then get longitude and latitude and can be saved as GeoJSON.
+//
+// Two of the models are tile classifiers, which score a window sliding across the image. The
+// third is the plane detector, which sees a whole scene in large tiles and marks each plane
+// with a box of its own; its examples come with its peaks computed in advance.
 
-import { axisOrigins, detect } from "./detect.js";
+import { axisOrigins, detect, planes, tiles } from "./detect.js";
 import { georeference, pixelSizeM, toLonLat } from "./geo.js";
 
 const GEOTIFF_JS = "https://cdn.jsdelivr.net/npm/geotiff@3.0.5/+esm";
@@ -13,11 +17,17 @@ const GEOTIFF_JS = "https://cdn.jsdelivr.net/npm/geotiff@3.0.5/+esm";
 const TRAINED_PIXEL_SIZE_M = 3;
 const PIXEL_SIZE_TOLERANCE = 1.5;
 
-const TASKS = ["planes", "ships"];
-const COLORS = { planes: "rgb(255, 64, 64)", ships: "rgb(64, 224, 255)" }; // the CLI's palette
+// What the page can look for, and the model under models/ that does it.
+const MODELS = { planes: "planes", ships: "ships", detector: "plane_detector" };
+const TASKS = Object.keys(MODELS);
+const NAMES = { planes: "planes", ships: "ships", detector: "planes, with the detector" };
+// The CLI's palette.
+const COLORS = { planes: "rgb(255, 64, 64)", ships: "rgb(64, 224, 255)", detector: "rgb(255, 64, 64)" };
 // The most windows a scan may have: on an Apple M1 Pro the GPU scored about 900 (ships) to 2,000
 // (planes) windows a second, one CPU thread 45 to 80, so these take at most a few minutes.
 const MAX_WINDOWS = { GPU: 100000, CPU: 20000 };
+// The most tiles the detector may see, for the same reason.
+const MAX_TILES = { GPU: 400, CPU: 40 };
 
 const $ = (id) => document.getElementById(id);
 // `threshold` is kept apart from its slider, which would round the model's to 0.001.
@@ -43,26 +53,59 @@ function defaultStride(task) {
   return Math.max(Math.floor(state.meta[task].tile_size / 4), 1);
 }
 
-// --- Showing a result --------------------------------------------------------------------
+function isDetector(task) {
+  return state.meta[task].kind === "plane-detector";
+}
 
-/** Show scored windows: `scores` is a Float32Array in scan order for the given grid. */
-function showResult({ title, task, image, width, height, stride, scores, geo = null }) {
+/** What the page says about a model under the sliders. */
+function modelCard(task) {
   const meta = state.meta[task];
-  const xs = axisOrigins(width, meta.tile_size, stride);
-  const ys = axisOrigins(height, meta.tile_size, stride);
-  if (scores.length !== xs.length * ys.length) {
-    throw new Error(`${title}: ${scores.length} scores for ${xs.length * ys.length} windows`);
+  if (isDetector(task)) {
+    const v = meta.validation;
+    return "plane detector: a ResNet-18 that sees the whole scene and marks each plane's " +
+      `centre and box. On the scenes held back while it trained: recall ` +
+      `${v.recall.toFixed(3)}, precision ${v.precision.toFixed(3)}.`;
   }
-  state.result = { title, task, image, width, height, stride, xs, ys, scores, geo, found: [] };
-  state.threshold = meta.threshold;
-  $("threshold").value = meta.threshold;
-  $("iou").value = 0.2;
   const m = meta.test_metrics;
   const split = meta.dataset.splits.test;
-  $("model-card").textContent =
-    `${task} model: ResNet-18 on ${meta.tile_size}x${meta.tile_size} px tiles. Held-out test ` +
+  return `${task} model: ResNet-18 on ${meta.tile_size}x${meta.tile_size} px tiles. Held-out test ` +
     `set (${split.tiles.toLocaleString("en")} tiles): accuracy ${m.accuracy.toFixed(3)}, ` +
     `precision ${m.precision.toFixed(3)}, recall ${m.recall.toFixed(3)}.`;
+}
+
+/** A detection's box as [left, top, width, height]: a window, or a plane's box around its centre. */
+function boxOf(d) {
+  if (d.size !== undefined) return [d.x, d.y, d.size, d.size];
+  return [d.x - d.width / 2, d.y - d.height / 2, d.width, d.height];
+}
+
+// --- Showing a result --------------------------------------------------------------------
+
+/**
+ * Show a scene with what a model says of it. For a tile classifier that is `scores`, a
+ * Float32Array of every window's score in scan order for the given stride; for the plane
+ * detector `peaks`, as PeakGrid in detect.js gives them, down to a score of `floor`.
+ */
+function showResult({ title, task, image, width, height, stride, scores, peaks, floor = 0, geo = null }) {
+  const meta = state.meta[task];
+  state.result = { title, task, image, width, height, geo, found: [] };
+  if (isDetector(task)) {
+    planes(peaks, meta.label, 1); // throws if these are no peaks
+    Object.assign(state.result, { peaks });
+  } else {
+    const xs = axisOrigins(width, meta.tile_size, stride);
+    const ys = axisOrigins(height, meta.tile_size, stride);
+    if (scores.length !== xs.length * ys.length) {
+      throw new Error(`${title}: ${scores.length} scores for ${xs.length * ys.length} windows`);
+    }
+    Object.assign(state.result, { stride, xs, ys, scores });
+  }
+  state.threshold = meta.threshold;
+  $("threshold").min = floor; // the detector's peaks under its floor are not kept
+  $("threshold").value = meta.threshold;
+  $("iou").value = 0.2;
+  $("iou-slider").hidden = isDetector(task); // its planes are peaks: nothing overlaps
+  $("model-card").textContent = modelCard(task);
   redraw();
 }
 
@@ -74,7 +117,10 @@ function redraw() {
   $("iou-value").textContent = iou.toFixed(2);
   if (!r) return;
   const meta = state.meta[r.task];
-  const found = detect(r.xs, r.ys, r.scores, meta.tile_size, meta.positive_label, threshold, iou);
+  const detector = isDetector(r.task);
+  const found = detector
+    ? planes(r.peaks, meta.label, threshold)
+    : detect(r.xs, r.ys, r.scores, meta.tile_size, meta.positive_label, threshold, iou);
 
   const canvas = $("canvas");
   canvas.width = r.width;
@@ -87,32 +133,46 @@ function redraw() {
   ctx.lineWidth = line;
   ctx.strokeStyle = COLORS[r.task];
   for (const d of found) {
-    ctx.strokeRect(d.x + line / 2, d.y + line / 2, d.size - line, d.size - line);
+    const [left, top, width, height] = boxOf(d);
+    // A window's frame lies inside it; a plane's box is small, so its frame goes around it.
+    const grow = detector ? line : -line;
+    ctx.strokeRect(left - grow / 2, top - grow / 2, width + grow, height + grow);
   }
 
-  const noun = found.length === 1 ? meta.positive_label : r.task;
-  const windows = r.scores.length.toLocaleString("en");
-  $("summary").textContent =
-    `${r.title}: ${found.length} ${noun} found among ${windows} windows ` +
-    `(${r.width}x${r.height} px, stride ${r.stride})`;
+  if (detector) {
+    const noun = found.length === 1 ? meta.label : meta.task;
+    $("summary").textContent =
+      `${r.title}: ${found.length} ${noun} found (${r.width}x${r.height} px)`;
+  } else {
+    const noun = found.length === 1 ? meta.positive_label : r.task;
+    const windows = r.scores.length.toLocaleString("en");
+    $("summary").textContent =
+      `${r.title}: ${found.length} ${noun} found among ${windows} windows ` +
+      `(${r.width}x${r.height} px, stride ${r.stride})`;
+  }
   // Longitude and latitude of each detection's centre, for a GeoTIFF in a known projection.
   const located = r.geo?.epsg && toLonLat(r.geo, 0, 0) !== null;
   r.found = found;
-  document.querySelectorAll(".geo").forEach((cell) => (cell.hidden = !located));
   $("geojson").hidden = !located || found.length === 0;
+  // A window is placed by its top-left corner, a plane by its centre, as in the command-line tool.
+  const columns = detector ? ["x", "y", "width", "height"] : ["x", "y", "size"];
+  const heads = ["label", ...columns, "score"].map((name) => `<th>${name}</th>`);
+  if (located) heads.push('<th class="geo">lon</th><th class="geo">lat</th>');
+  $("table").querySelector("thead").innerHTML = `<tr>${heads.join("")}</tr>`;
   const place = (d) => {
     if (!located) return "";
-    const [lon, lat] = toLonLat(r.geo, d.x + d.size / 2, d.y + d.size / 2);
+    const [left, top, width, height] = boxOf(d);
+    const [lon, lat] = toLonLat(r.geo, left + width / 2, top + height / 2);
     return `<td>${lon.toFixed(6)}</td><td>${lat.toFixed(6)}</td>`;
   };
+  const cell = (value) => `<td>${detector ? value.toFixed(1) : value}</td>`;
   const rows = found.slice(0, 200).map(
     (d) =>
-      `<tr><td>${d.label}</td><td>${d.x}</td><td>${d.y}</td><td>${d.size}</td>` +
+      `<tr><td>${d.label}</td>${columns.map((name) => cell(d[name])).join("")}` +
       `<td>${d.score.toFixed(3)}</td>${place(d)}</tr>`,
   );
-  const columns = located ? 7 : 5;
   if (found.length > 200) {
-    rows.push(`<tr><td colspan="${columns}">… ${found.length - 200} more</td></tr>`);
+    rows.push(`<tr><td colspan="${heads.length + (located ? 1 : 0)}">… ${found.length - 200} more</td></tr>`);
   }
   $("table").querySelector("tbody").innerHTML = rows.join("");
 }
@@ -121,13 +181,14 @@ function redraw() {
 function saveGeoJson() {
   const r = state.result;
   const features = r.found.map((d) => {
-    const [x0, y0, x1, y1] = [d.x, d.y, d.x + d.size, d.y + d.size];
+    const [left, top, width, height] = boxOf(d);
+    const [x0, y0, x1, y1] = [left, top, left + width, top + height];
     // Counter-clockwise on a north-up map, as RFC 7946 asks of an outer ring.
     const corners = [[x0, y0], [x0, y1], [x1, y1], [x1, y0], [x0, y0]];
     return {
       type: "Feature",
       geometry: { type: "Polygon", coordinates: [corners.map(([c, w]) => toLonLat(r.geo, c, w))] },
-      properties: { label: d.label, score: d.score, x: d.x, y: d.y, size: d.size },
+      properties: d,
     };
   });
   const text = JSON.stringify({ type: "FeatureCollection", features }, null, 2);
@@ -160,22 +221,27 @@ async function loadExample(example, button) {
       img.onerror = () => reject(new Error(`cannot load ${example.image}`));
       img.src = example.image;
     }),
-    fetchOk(example.scores).then((r) => r.arrayBuffer()),
+    fetchOk(example.scores ?? example.peaks).then((r) => r.arrayBuffer()),
   ]);
-  showResult({ ...example, image, scores: new Float32Array(bytes) });
-  // The examples are plain images; scripts/build_space.py fits their georeference, if any.
+  const computed = new Float32Array(bytes);
+  showResult({ ...example, image, [example.peaks ? "peaks" : "scores"]: computed });
+  // The examples are plain images; scripts/build_space.py fits their georeference to the
+  // dataset tiles cut from them, or takes it from the scene's own record.
   const geo = example.geo;
-  setStatus(geo ? `Longitude and latitude are fitted to the ${geo.tiles} dataset tiles cut ` +
-    `from this scene, which they place within ${geo.residual_px.toFixed(1)} px.` : "");
+  setStatus(!geo ? "" : !geo.tiles ? "Longitude and latitude are the image's own." :
+    `Longitude and latitude are fitted to the ${geo.tiles} dataset tiles cut ` +
+    `from this scene, which they place within ${geo.residual_px.toFixed(1)} px.`);
 }
 
 // --- Scanning an uploaded image -----------------------------------------------------------
 
 /**
  * Score every window of an RGBA image in the scan worker, which keeps the model loaded between
- * scans. Resolves to { scores (Float32Array in scan order), device }, or null if cancelled.
+ * scans, or run the plane detector over it. `where` is { xs, ys } for the windows, or
+ * { height } for the detector. Resolves to { scores (Float32Array in scan order), device } or
+ * { peaks, floor, device }, or null if cancelled.
  */
-function scoreInWorker(task, pixels, width, xs, ys, onProgress) {
+function scanInWorker(task, pixels, width, where, onProgress) {
   state.worker ??= new Worker("scan-worker.js");
   const worker = state.worker;
   return new Promise((resolve, reject) => {
@@ -188,7 +254,7 @@ function scoreInWorker(task, pixels, width, xs, ys, onProgress) {
     worker.onmessage = ({ data }) => {
       if (data.type === "status") setStatus(data.text);
       else if (data.type === "progress") onProgress(data.done, data.total, data.device);
-      else if (data.type === "done") resolve({ scores: data.scores, device: data.device });
+      else if (data.type === "done") resolve(data);
       else reject(new Error(data.message));
     };
     worker.onerror = (event) => {
@@ -197,10 +263,10 @@ function scoreInWorker(task, pixels, width, xs, ys, onProgress) {
       state.worker = null;
       reject(new Error(event.message || "the scan worker failed to start"));
     };
-    const { tile_size, input, output } = state.meta[task];
-    const meta = { tile_size, input, output };
-    const message = { task, modelUrl: `models/${task}.onnx`, meta, pixels, width, xs, ys };
-    worker.postMessage(message, [pixels.buffer]);
+    const { kind, tile_size, margin, multiple, stride, input, output } = state.meta[task];
+    const meta = { kind, tile_size, margin, multiple, stride, input, output };
+    const modelUrl = `models/${MODELS[task]}.onnx`;
+    worker.postMessage({ task, modelUrl, meta, pixels, width, ...where }, [pixels.buffer]);
   }).finally(() => (state.cancelScan = null));
 }
 
@@ -210,8 +276,19 @@ function currentTask() {
 
 function updateEstimate() {
   const upload = state.upload;
+  $("stride-row").hidden = isDetector(currentTask()); // it has no windows to place
   if (!upload) return;
   const size = state.meta[currentTask()].tile_size;
+  if (isDetector(currentTask())) {
+    const count = tiles(upload.width, upload.height, state.meta[currentTask()]).length;
+    const limit = MAX_TILES[state.device];
+    let text = `${upload.width}x${upload.height} px: ${count.toLocaleString("en")} ` +
+      `${count === 1 ? "tile" : "tiles"} of up to ${size}x${size} px.`;
+    if (count > limit) text += ` At most ${limit} can be scanned here: crop the image.`;
+    $("estimate").textContent = text;
+    $("scan").disabled = state.scanning || count > limit;
+    return;
+  }
   const stride = Number($("stride").value);
   const count =
     axisOrigins(upload.width, size, stride).length * axisOrigins(upload.height, size, stride).length;
@@ -319,8 +396,12 @@ async function scanUpload() {
   const task = currentTask();
   const size = state.meta[task].tile_size;
   const stride = Number($("stride").value);
-  const xs = axisOrigins(upload.width, size, stride);
-  const ys = axisOrigins(upload.height, size, stride);
+  const detector = isDetector(task);
+  const where = detector ? { height: upload.height } : {
+    xs: axisOrigins(upload.width, size, stride),
+    ys: axisOrigins(upload.height, size, stride),
+  };
+  const unit = detector ? "tiles" : "windows";
   state.scanning = true; // from here on, `finally` clears it whatever happens
   $("scan").disabled = true;
   $("cancel").hidden = false;
@@ -339,10 +420,10 @@ async function scanUpload() {
     progress.hidden = false;
     setStatus(`Starting the ${task} model…`);
     let started;
-    const scanned = await scoreInWorker(task, pixels, upload.width, xs, ys, (done, total, device) => {
+    const scanned = await scanInWorker(task, pixels, upload.width, where, (done, total, device) => {
       started ??= performance.now(); // the first report comes before the first window: time
       progress.value = done / total; // the scan, not the model download
-      const counted = `${done.toLocaleString("en")} of ${total.toLocaleString("en")} windows`;
+      const counted = `${done.toLocaleString("en")} of ${total.toLocaleString("en")} ${unit}`;
       if (done === 0) {
         setStatus(`Scanning on the ${device}: ${counted}`);
         return;
@@ -359,7 +440,8 @@ async function scanUpload() {
     const seconds = elapsed.toFixed(elapsed < 1 ? 2 : 1);
     document.querySelectorAll(".examples button").forEach((b) => b.classList.remove("active"));
     showResult({ title: upload.name, task, image: upload.bitmap, width: upload.width,
-                 height: upload.height, stride, scores: scanned.scores, geo: upload.geo });
+                 height: upload.height, stride, scores: scanned.scores, peaks: scanned.peaks,
+                 floor: scanned.floor, geo: upload.geo });
     setStatus(`Scanned on the ${scanned.device} in ${seconds} s.`);
     revealResult();
     state.device = scanned.device; // the size limit follows where scans really run
@@ -378,7 +460,9 @@ async function scanUpload() {
 async function init() {
   const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
   state.device = adapter ? "GPU" : "CPU";
-  const metas = await Promise.all(TASKS.map((t) => fetchOk(`models/${t}.json`).then((r) => r.json())));
+  const metas = await Promise.all(
+    TASKS.map((t) => fetchOk(`models/${MODELS[t]}.json`).then((r) => r.json())),
+  );
   TASKS.forEach((task, i) => (state.meta[task] = metas[i]));
   const examples = await fetchOk("examples/index.json").then((r) => r.json());
 
@@ -386,7 +470,7 @@ async function init() {
     const button = document.createElement("button");
     button.type = "button";
     button.innerHTML = `<img src="${example.thumbnail}" alt="" /><span>${example.title}</span>` +
-      `<small>${example.task}</small>`;
+      `<small>${NAMES[example.task]}</small>`;
     button.addEventListener("click", () =>
       loadExample(example, button).then(revealResult).catch((e) => setStatus(e.message, true)),
     );
