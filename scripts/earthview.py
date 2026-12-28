@@ -10,13 +10,16 @@ beside them to label from.
     uv run --group rareplanes python scripts/earthview.py captures DEN
     uv run --group rareplanes python scripts/earthview.py fetch DEN 2022-10-30
     uv run --group rareplanes python scripts/earthview.py prepare DEN 2022-10-30
+    uv run --group rareplanes python scripts/earthview.py label ATL 2022-11-21
 
 The scene is made from the unadjusted (top-of-atmosphere) tiles with one brightness scale
 for the whole scene: the ready-made pictures brighten each tile on its own, which leaves a
 checkerboard. The scale is set from the scene's own darkest and brightest pixels, to the
 values those have in a typical RarePlanes scene, which the detector learned from. The
 split is fixed per airport (docs/roadmap.md), so no airport is in both. Scenes start
-without labels; test scenes are labeled entirely by hand.
+without labels. `label` lets the plane detector mark the planes of a training scene, to be
+corrected by hand in scripts/label_scenes.py; test scenes are labeled entirely by hand, so
+`label` refuses them.
 """
 
 from __future__ import annotations
@@ -53,6 +56,10 @@ SIDE_M = CLIP_PX * SHRINK
 # training scenes at 3 m, whose middle value then falls close to theirs too.
 SHARES = (0.005, 0.995)
 DARK, BRIGHT = 6.0, 181.0
+# `label` also shows detections scoring under the detector's threshold, down to this share
+# of it, as doubtful spots for the hand review to decide: most planes the detector misses at
+# its threshold have a detection there.
+DOUBT = 0.3
 
 
 @dataclass(frozen=True)
@@ -358,14 +365,55 @@ def prepare(airport: Airport, day: str, data_dir: Path, force: bool = False) -> 
     return f"{image_id}: {airport.split}, {record['covered']:.0%} covered, no labels yet"
 
 
+def first_labels(boxes: list[dict], threshold: float) -> list[dict]:
+    """The detector's boxes as the scene JSON's ``planes`` list. Lengths are nominal: 30 m
+    marks a plane, found at the threshold or above, and 0 m a doubtful spot below it."""
+    return [
+        {
+            "box": [round(float(v), 1) for v in b["box"]],
+            "length_m": 30.0 if b["score"] >= threshold else 0.0,
+        }
+        for b in boxes
+    ]
+
+
+def label(airport: Airport, day: str, data_dir: Path, detector: Path, device: str) -> str:
+    from PIL import Image
+
+    image_id = scene_id(airport, day)
+    if airport.split != "train":
+        raise SystemExit(f"{image_id} is a test scene: those are labeled entirely by hand")
+    json_path = data_dir / "3m" / airport.split / f"{image_id}.json"
+    if not json_path.exists():
+        raise SystemExit(f"no scene {json_path}; prepare it first")
+    record = json.loads(json_path.read_text())
+    if record.get("reviewed"):
+        return f"{image_id}: already reviewed, kept"
+    sys.path.insert(0, str(ROOT / "python"))
+    from groundtruth.detector import load_detector, scene_boxes
+    from groundtruth.train import pick_device
+
+    model, checkpoint = load_detector(detector)
+    where = pick_device(device)
+    image = np.array(Image.open(json_path.with_suffix(".png")).convert("RGB"))
+    threshold = checkpoint["threshold"]
+    planes = first_labels(scene_boxes(model.to(where), image, where, DOUBT * threshold), threshold)
+    record |= {"planes": planes, "labeled": "marked by the plane detector, to correct by hand"}
+    json_path.write_text(json.dumps(record, indent=1))
+    sure = sum(p["length_m"] > 0 for p in planes)
+    return f"{image_id}: {sure} planes, {len(planes) - sure} doubtful spots, to correct by hand"
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["captures", "fetch", "prepare"])
+    parser.add_argument("command", choices=["captures", "fetch", "prepare", "label"])
     parser.add_argument("airport", choices=sorted(AIRPORTS), metavar="AIRPORT", help="IATA code")
-    parser.add_argument("day", nargs="?", help="2022-10-30; for fetch and prepare")
+    parser.add_argument("day", nargs="?", help="2022-10-30; for fetch, prepare and label")
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data" / "earthview")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--force", action="store_true", help="replace a reviewed scene too")
+    parser.add_argument("--detector", type=Path, default=ROOT / "models" / "plane_detector.pt")
+    parser.add_argument("--device", default="auto")
     args = parser.parse_args(argv)
     airport = AIRPORTS[args.airport]
     if args.command == "captures":
@@ -375,6 +423,8 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(f"{args.command} needs the day")
     if args.command == "fetch":
         fetch(airport, args.day, args.data_dir, args.workers)
+    elif args.command == "label":
+        print(label(airport, args.day, args.data_dir, args.detector, args.device))
     else:
         print(prepare(airport, args.day, args.data_dir, args.force))
 

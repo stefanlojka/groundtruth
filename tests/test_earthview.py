@@ -19,7 +19,9 @@ from earthview import (
     Tile,
     by_day,
     coverage,
+    first_labels,
     in_clip,
+    label,
     parse_tiles,
     prepare,
     shrink,
@@ -218,3 +220,36 @@ def test_a_tile_off_the_meter_grid_is_refused(tmp_path):
 def test_preparing_without_tiles_says_to_fetch_them(tmp_path):
     with pytest.raises(SystemExit, match="fetch them first"):
         prepare(AIRPORTS["DEN"], "2022-10-30", tmp_path)
+
+
+def test_the_detectors_boxes_become_planes_and_doubtful_spots():
+    boxes = [
+        {"box": [10.04, 20.0, 22.0, 31.96], "score": 0.9},
+        {"box": [50.0, 50.0, 60.0, 60.0], "score": 0.5},
+        {"box": [80.0, 80.0, 90.0, 90.0], "score": 0.2},
+    ]
+    assert first_labels(boxes, 0.5) == [
+        {"box": [10.0, 20.0, 22.0, 32.0], "length_m": 30.0},
+        {"box": [50.0, 50.0, 60.0, 60.0], "length_m": 30.0},
+        {"box": [80.0, 80.0, 90.0, 90.0], "length_m": 0.0},
+    ]
+
+
+def test_the_detector_labels_no_test_scene(tmp_path):
+    with pytest.raises(SystemExit, match="labeled entirely by hand"):
+        label(AIRPORTS["DEN"], "2022-10-30", tmp_path, tmp_path / "none.pt", "cpu")
+
+
+def test_the_detector_keeps_a_reviewed_scenes_labels(tmp_path):
+    scene = tmp_path / "3m" / "train" / "ATL_20221121.json"
+    scene.parent.mkdir(parents=True)
+    scene.write_text(json.dumps({"reviewed": True, "planes": []}))
+    assert "already reviewed" in label(
+        AIRPORTS["ATL"], "2022-11-21", tmp_path, Path("none.pt"), "cpu"
+    )
+    assert json.loads(scene.read_text()) == {"reviewed": True, "planes": []}
+
+
+def test_labeling_needs_the_prepared_scene(tmp_path):
+    with pytest.raises(SystemExit, match="prepare it first"):
+        label(AIRPORTS["ATL"], "2022-11-21", tmp_path, Path("none.pt"), "cpu")
