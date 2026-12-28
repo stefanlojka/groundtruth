@@ -94,14 +94,14 @@ EarthView image, and its threshold is the one picked on RarePlanes.
 | Johannesburg  | 117    | 111   | 0.95   | 0                | 1.00      |
 | Tokyo Haneda  | 106    | 103   | 0.97   | 1                | 0.99      |
 | Dubai         | 97     | 84    | 0.87   | 0                | 1.00      |
-| São Paulo     | 67     | 66    | 0.99   | 0                | 1.00      |
-| Lisbon        | 60     | 59    | 0.98   | 1                | 0.98      |
+| São Paulo     | 68     | 66    | 0.97   | 0                | 1.00      |
+| Lisbon        | 59     | 58    | 0.98   | 1                | 0.98      |
 | Vancouver     | 40     | 34    | 0.85   | 2                | 0.94      |
 | Auckland      | 20     | 19    | 0.95   | 0                | 1.00      |
-| **All eight** | 625    | 583   | 0.93   | 6                | 0.99      |
+| **All eight** | 625    | 582   | 0.93   | 6                | 0.99      |
 
 Average precision over all eight is 0.99. By size, taken from each box's longer side, the
-detector finds 135 of 156 planes under 35 m (0.87), 259 of 266 from 35 to 50 m (0.97) and
+detector finds 134 of 156 planes under 35 m (0.86), 259 of 266 from 35 to 50 m (0.97) and
 189 of 203 of 50 m and more (0.93).
 
 - **The largest planes.** 11 of Dubai's 13 misses have boxes of 68 to 76 m, of 54 that
@@ -122,14 +122,21 @@ Vancouver and a structure at Lisbon.
 **How the scenes were labeled.** The planes were boxed by eye on the 1 m pictures before the
 detector ran on any of these scenes, and the boxes were then reviewed in the labeling page.
 A plane counts from about 26 m, since sizes read from a picture are good to a few meters;
-120 smaller or unclear objects (business jets, light planes, helicopters, wrecks) are marked
+122 smaller or unclear objects (business jets, light planes, helicopters, wrecks) are marked
 as neither expected nor counted against a detection.
 
 The labels had gaps. In the first run the detector found 579 of 621 planes with 12 other
 detections (recall 0.93, precision 0.98, average precision 0.99), and six of those 12 were
 on aircraft the labels lacked, away from the aprons: four planes of 34 m and more, one of
 about 20 m and a fire-training mock-up. The four were added as planes and the other two as
-objects to ignore, which gives the table above; each scene's file lists what was added.
+objects to ignore; each scene's file lists what was added.
+
+Later all eight scenes were labeled a second time without looking at the first labels.
+The two passes differ on 18 of 632 aircraft that either calls a plane, 13 of them on
+whether the aircraft reaches 26 m. Three labels changed, which gives the table above: a
+stored aircraft at São Paulo that the first pass lacked is a plane now, an aircraft of
+about 21 m at Lisbon is no longer one, and a business jet at Dubai was added as an object
+to ignore. Both passes are by the same labeler.
 Planes that both the labeling and the detector missed are in neither count, so recall may be
 lower than measured. The labels are not published yet.
 
@@ -150,14 +157,14 @@ and the threshold, 0.53. The eight test airports were measured once, after that.
 | Johannesburg  | 117    | 111          | 117       | 0                       | 0   |
 | Tokyo Haneda  | 106    | 103          | 105       | 1                       | 2   |
 | Dubai         | 97     | 84           | 97        | 0                       | 0   |
-| São Paulo     | 67     | 66           | 67        | 0                       | 0   |
-| Lisbon        | 60     | 59           | 59        | 1                       | 1   |
+| São Paulo     | 68     | 66           | 68        | 0                       | 0   |
+| Lisbon        | 59     | 58           | 58        | 1                       | 1   |
 | Vancouver     | 40     | 34           | 36        | 2                       | 2   |
 | Auckland      | 20     | 19           | 20        | 0                       | 0   |
-| **All eight** | 625    | 583          | 614       | 6                       | 5   |
+| **All eight** | 625    | 582          | 614       | 6                       | 5   |
 
 Recall rises from 0.93 to 0.98 at a precision of 0.99, and average precision from 0.994 to
-0.997. By size it finds 150 of 156 planes under 35 m (0.96, from 0.87), 262 of 266 from 35
+0.997. By size it finds 150 of 156 planes under 35 m (0.96, from 0.86), 262 of 266 from 35
 to 50 m (0.98, from 0.97) and 202 of 203 of 50 m and more (from 0.93): Dubai's largest
 planes and most of Denver's regional jets are found now. Vancouver, under snow and long shadows, stays the
 hardest at 0.90.
@@ -166,7 +173,7 @@ On the 66 RarePlanes test scenes average precision stays at 0.98, and it finds 1
 1,677 planes, where it found 1,601. Its other detections there rise from 45 to 69
 (precision 0.96, from 0.97): runway crosses, snow patches and clouds that scored just under
 the threshold before, and a few aircraft the labels lack. A second training with another
-seed gives the same picture: 613 of 625 planes at the test airports with 7 other
+seed gives the same picture: 612 of 625 planes at the test airports with 7 other
 detections, where the second seed of the earlier training finds 592.
 
 The 22 training scenes were first marked by the earlier detector and then corrected by eye

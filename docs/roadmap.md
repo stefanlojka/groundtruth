@@ -118,9 +118,9 @@ published first, then of one trained on the 22 others too, per airport and per p
 with its average precision on the RarePlanes test scenes at most 0.02 below the current
 0.98. If the gain holds, the detector goes into the command-line tool and the web demo.
 
-**First result.** On the 8 test airports the current detector finds 583 of 625 planes
+**First result.** On the 8 test airports the current detector finds 582 of 625 planes
 (recall 0.93) with 6 other detections (precision 0.99); per airport, recall runs from 0.85
-at Vancouver, under snow and long shadows, to 0.99 at São Paulo (see [eight airports in
+at Vancouver, under snow and long shadows, to 0.98 at Lisbon (see [eight airports in
 EarthView images](../README.md#eight-airports-in-earthview-images)). It misses the largest
 planes at Dubai, whose scores fall just under the threshold, and small jets parked wing to
 wing at Denver: these are what the 22 training airports should teach it. The test labels,
