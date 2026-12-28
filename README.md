@@ -175,7 +175,7 @@ planes it doubted or missed added, and 400 small or unclear aircraft set aside. 
 that both the detector and the correction missed are labeled as ground.
 
 This is the detector that [`groundtruth planes`](#command-line) and the web demo run:
-`plane_detector.onnx` in the demo's models, and in releases after 0.4.1. In the eight test
+`plane_detector.onnx` in the demo's models, and in releases from 0.5.0. In the eight test
 scenes the Rust tool finds what the Python code these numbers were measured with finds: the
 same 668 detections, those on aircraft set aside included, each within 0.0001 px and with
 its score within 0.000002.
@@ -221,7 +221,7 @@ trained models. Unpack the tool and the models side by side:
 
 ```sh
 groundtruth scan -m models/planes.onnx airport.png --annotate planes.png
-groundtruth planes -m models/plane_detector.onnx airport.png --annotate planes.png  # after 0.4.1
+groundtruth planes -m models/plane_detector.onnx airport.png --annotate planes.png  # from 0.5.0
 ```
 
 The macOS binary is not signed. If macOS refuses to open it, run
@@ -314,7 +314,7 @@ verified
 
 `--scene` and `--model` point `verify` at files that have moved since the scan.
 
-The plane and ship models in the web demo, and in releases after 0.4.1, are the same networks
+The plane and ship models in the web demo, and in releases from 0.5.0, are the same networks
 as before, saved again without the notes the exporter left in them, which named files of the
 computer they were exported on. Their checksums differ from the earlier files', so `verify`
 reports the model as different for a report made with those, though a scan finds the same.
@@ -343,7 +343,7 @@ aside.
 
 The detector was measured on images shrunk to 3 m from sharper ones. In PlanetScope images,
 which are softer, [the classifier finds more planes](#whole-airport-scenes). The command is
-in the tool after version 0.4.1; `gt-train export-detector`
+in the tool from version 0.5.0; `gt-train export-detector`
 [below](#repository-layout) writes the model from a trained one.
 
 `radar` finds ships in a Sentinel-1 radar scene with the [radar ship
