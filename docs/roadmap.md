@@ -159,6 +159,11 @@ Optional goals, as time allows, each with its own evaluation published:
 
 - **Activity over time:** counts of planes at an airport, or ships in a port, across many
   dates, flagging unusual changes, for research on economic activity and disaster response.
+  A first count is done: seven clear days at Tokyo Haneda give 104 to 124 detections on the
+  ground all seven show, 0 to 4 above the planes there on the three days checked by eye (see
+  [seven days at Tokyo Haneda](../README.md#seven-days-at-tokyo-haneda)). Nothing is flagged
+  yet: that needs more days per airport than EarthView's half-year has, a check for clouds,
+  and scenes taken at the same time of day.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites.
 

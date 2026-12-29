@@ -199,6 +199,56 @@ scenes the Rust tool finds what the Python code these numbers were measured with
 same 668 detections, those on aircraft set aside included, each within 0.0001 px and with
 its score within 0.000002.
 
+### Seven days at Tokyo Haneda
+
+A first count over time. EarthView has Haneda, one of the test airports, on eight days from
+August to December 2022, and `scripts/plane_counts.py` runs the detector on each day's
+scene. Each day's images cover a different part of the 5 × 5 km, so it counts only the
+detections on ground that every day's scene shows. The scene of 15 August lies under cloud
+and haze and is left out. The other seven share 86% of the scene, 21.5 km²: the airfield
+without its southeast corner, where two to four more planes stood on the two days looked at.
+
+| Day (2022)            | Local time | Detections | Planes | Under 26 m | Not aircraft | Planes missed |
+| --------------------- | ---------- | ---------- | ------ | ---------- | ------------ | ------------- |
+| Saturday 12 November  | 10:06      | 108        | 103    | 3          | 2            | 1             |
+| Saturday 19 November  | 10:14      | 111        |        |            |              |               |
+| Sunday 27 November    | 10:13      | 107        |        |            |              |               |
+| Thursday 8 December   | 10:13      | 115        |        |            |              |               |
+| Thursday 15 December  | 10:14      | 124        | 123    | 1          | 0            | 1             |
+| Wednesday 28 December | 14:32      | 104        | 102    | 1          | 1            | 0             |
+| Thursday 29 December  | 10:09      | 111        |        |            |              |               |
+
+The last four columns say what a day's detections are on, and how many planes have none,
+on the three days that were checked. 12 November is the test scene above, labeled before the
+detector ran. On 15 and 28 December, the highest and the lowest count, each detection was
+looked at on the 1 m picture and the airfield searched for planes without one. That is a
+weaker check: it starts from the detector's marks, and a plane the detector missed is
+easier to overlook than in a scene labeled from nothing.
+
+On the checked days the count is 0 to 4 above the planes of 26 m and more on that ground
+(104, 124 and 102). The seven counts run from 104 to 124, with a median of 111, and the
+difference between the two ends is real: 124 planes against 102.
+
+What this doesn't show:
+
+- **What is usual.** Seven days in seven weeks are too few to call a day unusual, so
+  nothing is flagged.
+- **Day against time of day.** Six scenes were taken around 10:10 local time and one at
+  14:32, and that one has the lowest count.
+- **Planes out of sight.** Planes in hangars are not counted, and nothing here looks for
+  clouds: a cloudy day has to be found by eye and left out with `--without`.
+- **Small aircraft.** The count includes the one to three business jets under 26 m that the
+  detector marks each checked day.
+
+```sh
+uv run --group rareplanes python scripts/earthview.py captures HND    # the days
+uv run --group rareplanes python scripts/earthview.py fetch HND 2022-12-15 --data-dir data/earthview_series
+uv run --group rareplanes python scripts/earthview.py prepare HND 2022-12-15 --data-dir data/earthview_series
+uv run python scripts/plane_counts.py HND data/earthview/3m/test data/earthview_series/3m/test --without 2022-08-15
+```
+
+The seven other days are 1.2 GB to download.
+
 ## Architecture
 
 ```
@@ -516,7 +566,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 240 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 245 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -573,7 +623,8 @@ crates/groundtruth-cli/ the `groundtruth` command-line tool
 demo/                   static web demo for Hugging Face Spaces (ONNX Runtime Web)
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
-                        PlanetScope import, EarthView airport scenes, hand-labeling page;
+                        PlanetScope import, EarthView airport scenes, hand-labeling page,
+                        plane counts over days;
                         xView3 scoring and baseline;
                         Sentinel-1 detections compared with AIS, radar ship detector;
                         Sentinel-2 images compared with AIS, Sentinel-2 ship detector
