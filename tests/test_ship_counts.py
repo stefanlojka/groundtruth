@@ -73,6 +73,22 @@ def test_a_place_marked_on_most_days_is_fixed_and_a_ship_at_anchor_for_a_while_i
     assert sum(int(f.sum()) for f in fixed) == 19
 
 
+def test_a_platform_is_fixed_though_its_length_is_under_the_limit_on_many_days(tmp_path):
+    days, reports = [], tmp_path / "reports"
+    reports.mkdir()
+    for n in range(20):
+        day = f"2020-01-{n + 1:02d}"
+        # The platform's estimated length is 100 m and more on 12 of 20 days only.
+        ships = [_ship(300, 300, length_m=120.0 if n % 5 < 3 else 80.0), _ship(900 + 30 * n, 50)]
+        (reports / f"{day}.json").write_text(json.dumps({"detections": ships}))
+        days.append({"day": day, "clear": 1.0, "counted": True})
+    index = {"bbox": [0, 0, 1, 1], "threshold": 0.3, "floor": 0.05, "days": days}
+    (tmp_path / "days.json").write_text(json.dumps(index))
+    rows = count_days(tmp_path)
+    assert [r["count"] for r in rows] == [1] * 20
+    assert sum(r["fixed"] for r in rows) == 12
+
+
 def test_a_few_days_cannot_show_a_fixed_place():
     days = [np.array([[300.0, 300.0]])] * (ship_counts.FIXED_DAYS - 1)
     assert not any(f.any() for f in at_fixed_places(days))

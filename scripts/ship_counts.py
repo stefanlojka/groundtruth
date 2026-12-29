@@ -14,11 +14,12 @@ stopped.
 `report` counts, for each day, the detections with an estimated length of at least
 --length: small boats mostly don't report by AIS, so they can't be checked, and waves and
 foam are small too. Of two detections within 200 m only the better counts, and places with
-a detection on most days (platforms, moles) are left out. With --usual it sets the usual
-range on the days of that period and marks the months whose median count lies above it.
+a detection of any length on most days (platforms, moles) are left out. With --usual it
+sets the usual range on the days of that period and marks the months whose median count
+lies above it.
 
-The count is not a number of ships: on two days off Los Angeles it ran 4 and 12 above the
-ships of that length reporting by AIS, and lengths are estimates.
+The count is not a number of ships: on two days off Los Angeles it was 22 and 22 where 24
+and 18 ships of that length reported by AIS, and lengths are estimates.
 """
 
 from __future__ import annotations
@@ -193,15 +194,25 @@ def large(report: dict, threshold: float, length_m: float = LENGTH_M) -> np.ndar
     return points[once(points, scores)]
 
 
-def at_fixed_places(days: list[np.ndarray], share: float = FIXED_SHARE) -> list[np.ndarray]:
-    """For each day's points, which lie at a fixed place: one with a point within
-    ``FIXED_M`` on at least ``share`` of the days. Fewer than ``FIXED_DAYS`` days can't
-    show that."""
+def marks(report: dict, threshold: float) -> np.ndarray:
+    """A report's detections of every length: ``(N, 2)`` x and y in pixels."""
+    found = [[d["x"], d["y"]] for d in report["detections"] if d["score"] >= threshold]
+    return np.array(found, float).reshape(-1, 2)
+
+
+def at_fixed_places(
+    days: list[np.ndarray], marked: list[np.ndarray] | None = None, share: float = FIXED_SHARE
+) -> list[np.ndarray]:
+    """For each day's points, which lie at a fixed place: one with a mark within
+    ``FIXED_M`` on at least ``share`` of the days. ``marked`` are each day's marks, the
+    points themselves if not given: a platform's estimated length is over the count's limit
+    on some days and under it on others, so detections of every length show it. Fewer than
+    ``FIXED_DAYS`` days can't show a fixed place."""
     from scipy.spatial import cKDTree
 
     if len(days) < FIXED_DAYS:
         return [np.zeros(len(points), bool) for points in days]
-    trees = [cKDTree(points) if len(points) else None for points in days]
+    trees = [cKDTree(m) if len(m) else None for m in (days if marked is None else marked)]
     fixed = []
     for points in days:
         seen = np.zeros(len(points))
@@ -240,9 +251,8 @@ def count_days(out: Path, length_m: float = LENGTH_M) -> list[dict]:
     reports = [json.loads((out / "reports" / f"{r['day']}.json").read_text()) for r in rows]
     limit = index["threshold"]
     points = [large(report, limit, length_m) for report in reports]
-    for row, report, ships, fixed in zip(
-        rows, reports, points, at_fixed_places(points), strict=True
-    ):
+    fixed_places = at_fixed_places(points, [marks(report, limit) for report in reports])
+    for row, report, ships, fixed in zip(rows, reports, points, fixed_places, strict=True):
         row |= {
             "detections": sum(d["score"] >= limit for d in report["detections"]),
             "large": len(ships),
