@@ -47,6 +47,36 @@ def test_copies_the_scenes_and_counts_planes_and_ignored_objects(tmp_path):
     assert "{" not in card.split("---", 2)[2]
 
 
+def test_more_days_go_into_their_own_folder_and_out_of_the_counts(tmp_path):
+    scenes, out, days = tmp_path / "3m", tmp_path / "out", tmp_path / "series"
+    _scene(scenes, "test", "HND_20221112", "Tokyo Haneda", [30.0, 0.0])
+    _scene(scenes, "train", "ATL_20221121", "Atlanta", [30.0])
+    for image_id, lengths, labeled in (
+        ("HND_20221215", [30.0, 30.0, 0.0], "checked"),
+        ("HND_20221229", [], None),
+    ):
+        _scene(days, "test", image_id, "Tokyo Haneda", lengths)
+        path = days / "test" / f"{image_id}.json"
+        record = json.loads(path.read_text()) | {"acquired": f"2022-12-{image_id[-2:]}"}
+        path.write_text(json.dumps(record | ({"labeled": labeled} if labeled else {})))
+
+    numbers = build(scenes, out, days / "test")
+
+    assert numbers["scenes"] == 2 and numbers["planes"] == 2 and numbers["ignored"] == 1
+    assert len(list((out / "days").iterdir())) == 6
+    card = (out / "README.md").read_text(encoding="utf-8")
+    assert "holds Tokyo Haneda on 2 more days" in card
+    assert "| `HND_20221215` | 2022-12-15 | 90% | checked detections: 2 planes, 1 ignored |" in card
+    assert "| `HND_20221229` | 2022-12-29 | 90% | none |" in card
+    assert "{" not in card.split("---", 2)[2]
+
+    build(scenes, out)
+    assert not (out / "days").exists()
+    assert "days/" not in (out / "README.md").read_text(encoding="utf-8")
+    with pytest.raises(SystemExit):
+        build(scenes, out, tmp_path / "3m" / "extra")
+
+
 def test_replaces_its_own_output_but_no_other_folder(tmp_path):
     scenes, out = tmp_path / "3m", tmp_path / "out"
     _scene(scenes, "test", "DEN_20221109", "Denver", [30.0])

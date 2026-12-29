@@ -2,9 +2,11 @@
 
 Copies every test and training scene under data/earthview/3m (the 3 m picture, the 1 m
 picture the labels were made on and the record with the labels) and writes a dataset card
-that counts what is in them. Run after `scripts/earthview.py prepare` and the labeling:
+that counts what is in them. With --days, the scenes of that folder go into `days/`: more
+days of an airport, for counting over time, which are not labeled as the others are. Run
+after `scripts/earthview.py prepare` and the labeling:
 
-    uv run python scripts/build_dataset.py
+    uv run python scripts/build_dataset.py --days data/earthview_series/3m/test
     hf upload <user>/<dataset> dist/airports . --repo-type dataset --exclude .groundtruth-dataset
 """
 
@@ -75,7 +77,7 @@ The record's fields:
 | Airport | Scene | Split | Planes | Ignored | Covered |
 | --- | --- | --- | --- | --- | --- |
 {table}
-
+{days}
 ## How the scenes were labeled
 
 **The rule.** A plane counts from about 26 m, the larger of its length and wingspan, since
@@ -120,8 +122,55 @@ joined from the capture's tiles, rescaled in brightness and shrunk to 3 m and 1 
 labels are licensed under CC BY 4.0 as well.
 """
 
+DAYS = """
+## More days of one airport
 
-def build(scenes_root: Path, out: Path) -> dict:
+`days/` holds Tokyo Haneda on {count} more days, on the grid of its test scene
+`HND_20221112`, for counting planes over time. Each day's capture covers a different part
+of the scene. These scenes are not labeled as the ones above are:
+
+- A scene without a `labeled` field is not labeled at all: its empty `planes` list says
+  nothing about the planes in it.
+- A scene with one holds a check of the detections of groundtruth's plane detector (release
+  0.5.0, at its own threshold), and no labels made from nothing. Each detection was looked
+  at on the 1 m picture, and the airfield searched for planes without one. `planes` lists
+  the detections on aircraft (`30.0` for a plane, `0.0` for a smaller one) and the planes
+  found without a detection; `check` lists the detections that are no plane or on a smaller
+  aircraft, and the planes missed. A box is a square of 14 pixels around the detection's
+  center and no outline. Only the ground that the test scene and all these days but
+  15 August show was checked, 86% of the scene. A plane the detector missed is easier to
+  overlook this way than in a scene labeled from nothing.
+
+The scene of 15 August is under cloud and haze.
+
+| Scene | Day | Covered | Labels |
+| --- | --- | --- | --- |
+{table}
+"""
+
+
+def days_section(days_root: Path, out: Path) -> str:
+    """Copy the scenes of ``days_root`` to ``out`` and describe them for the card."""
+    out.mkdir(parents=True)
+    rows = []
+    for record in sorted(days_root.glob("*.json")):
+        for suffix in SUFFIXES:
+            shutil.copy2(record.with_name(record.stem + suffix), out)
+        scene = json.loads(record.read_text())
+        labels = "none"
+        if "labeled" in scene:
+            planes = sum(p["length_m"] >= 20 for p in scene["planes"])
+            ignored = len(scene["planes"]) - planes
+            labels = f"checked detections: {planes} planes, {ignored} ignored"
+        rows.append(
+            f"| `{scene['image_id']}` | {scene['acquired']} | {scene['covered']:.0%} | {labels} |"
+        )
+    if not rows:
+        raise SystemExit(f"no scenes in {days_root}")
+    return DAYS.format(count=len(rows), table="\n".join(rows))
+
+
+def build(scenes_root: Path, out: Path, days_root: Path | None = None) -> dict:
     """Copy the scenes to ``out`` and write the card; returns the card's numbers."""
     if out.exists() and any(out.iterdir()):
         if not (out / MARKER).exists():
@@ -163,7 +212,9 @@ def build(scenes_root: Path, out: Path) -> dict:
         "held": ", ".join(held[:-1]) + (" and " if len(held) > 1 else "") + "".join(held[-1:]),
     }
     table = "\n".join(f"| {a} | `{i}` | {s} | {p} | {g} | {c:.0%} |" for a, i, s, p, g, c in rows)
-    (out / "README.md").write_text(CARD.format(table=table, **numbers), encoding="utf-8")
+    days = days_section(days_root, out / "days") if days_root else ""
+    card = CARD.format(table=table, days=days, **numbers)
+    (out / "README.md").write_text(card, encoding="utf-8")
     return numbers
 
 
@@ -171,8 +222,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--scenes", type=Path, default=ROOT / "data" / "earthview" / "3m")
     parser.add_argument("--out", type=Path, default=ROOT / "dist" / "airports")
+    parser.add_argument("--days", type=Path, help="scenes of more days of one airport")
     args = parser.parse_args(argv)
-    numbers = build(args.scenes, args.out)
+    numbers = build(args.scenes, args.out, args.days)
     print(
         f"{numbers['scenes']} scenes, {numbers['planes']} planes, "
         f"{numbers['ignored']} ignored, in {args.out}"
