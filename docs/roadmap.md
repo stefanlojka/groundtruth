@@ -231,6 +231,8 @@ threshold are chosen on held-back scenes of training airports, never on test air
   the ship reports can label them without hand work (123 reporting ships lying still
   within 50 m of the shoreline), but the Sentinel-2 detector marks none of the 123, against
   98 of 116 on the open sea of the same windows. By eye, ships under some 50 m can't be
-  told from the quay at 10 m. Still open: training on the shore strip with those labels
-  (the training windows hold 167 sightings of 103 different ships of 60 m and more), and
-  quays in 3 m images, where smaller ships show.
+  told from the quay at 10 m. Training on the shore strip with those labels (208 reporting
+  ships of 50 m and more in the training windows, two runs) did not work: on the validation
+  windows it finds 4 and 5 of the 14 quay ships of 60 m and more, and loses 11 to 12 of the
+  107 ships the detector finds on the open sea at as many detections without a ship. The
+  detector stays as it is. Still open: quays in 3 m images, where smaller ships show.
