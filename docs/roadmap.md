@@ -164,6 +164,17 @@ Optional goals, as time allows, each with its own evaluation published:
   [seven days at Tokyo Haneda](../README.md#seven-days-at-tokyo-haneda)). Nothing is flagged
   yet: that needs more days per airport than EarthView's half-year has, a check for clouds,
   and scenes taken at the same time of day.
+  For ships a count over years is done, and it flags a known change: on the 127 clear
+  Sentinel-2 passes over San Pedro Bay from July 2019 to December 2022, the large ships
+  counted have a median of 18 a day in the first year, 53 from January to October 2021,
+  when ships queued at anchor for Los Angeles and Long Beach, and 21 in 2022. Every month
+  of the queue with two clear days is marked unusual by a rule written before any image was
+  read, and none before it (see
+  [ships in a bay over three and a half years](../README.md#ships-in-a-bay-over-three-and-a-half-years)).
+  `scripts/ship_counts.py` reads only the window of each pass from the Planetary Computer,
+  so this also scans an area and time range without keeping imagery, though not yet next to
+  the data. Still open: why some ships underway get low scores, a place whose change is
+  small or not known beforehand, and telling kinds of ship apart.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

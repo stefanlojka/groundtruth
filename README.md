@@ -635,7 +635,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 251 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 260 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1297,6 +1297,104 @@ August, was left out for clouds over 11% of its sea; with it, it would be 64 of 
 
 ```sh
 $S2D reports data/sentinel2/piraeus/*   # needs each scene's image and reports, not `prepare`
+```
+
+### Ships in a bay over three and a half years
+
+Does a count over time show a change that is known to have happened? From late 2020 to 2022
+ships waited at anchor in San Pedro Bay for a berth in Los Angeles or Long Beach.
+`scripts/ship_counts.py` takes a window and a period, reads only that window from the
+[Planetary Computer](https://planetarycomputer.microsoft.com/dataset/sentinel-2-l2a) for
+each pass, the cloud map first and the bands only if at least 90% of the open sea is clear,
+and has `groundtruth optical` search it. It keeps each day's report and deletes the image.
+Here the window is 32 × 30 km with 763 km² of open sea, and the period July 2019 to
+December 2022: 242 passes, of which 127 were clear, about 48 MB of image a day and 6 GB in
+all.
+
+The count of a day is the detections of an estimated 100 m and more, one of any two within
+200 m. Smaller detections are left out: small boats mostly don't report their positions, so
+nothing checks them, and with them a day has 16 to 504 detections. The usual range is set on
+the 27 days from July 2019 to June 2020, counts of 10 to 35 with a median of 18. A month
+with two or more clear days is unusual if its median count is above 31.3: that median plus
+three times 1.4826 times the median distance from it, here 3. These rules were written down
+before any image was read.
+
+Median count of each month, with its clear days in brackets, unusual months in bold:
+
+| Month     | 2019     | 2020       | 2021         | 2022     |
+| --------- | -------- | ---------- | ------------ | -------- |
+| January   |          | 16 (2)     | **53.5** (2) | 25 (4)   |
+| February  |          | 18 (1)     | **53** (5)   | 26 (4)   |
+| March     |          | 21 (1)     | **51.5** (4) | 23 (5)   |
+| April     |          | 31 (3)     | **45.5** (2) | 26 (4)   |
+| May       |          | 26.5 (4)   | **37** (3)   | 24 (1)   |
+| June      |          | 10 (1)     | **36** (2)   | 15 (1)   |
+| July      | 16 (2)   | 12 (3)     | 38 (1)       | 20 (4)   |
+| August    | 15.5 (2) | 14 (5)     | **66** (2)   | 21.5 (4) |
+| September | 16 (3)   | 14 (5)     | **69** (5)   | 24 (4)   |
+| October   | 23 (4)   | 14.5 (2)   | **64.5** (2) | 23.5 (2) |
+| November  | 23 (1)   | 24 (6)     | **51** (3)   | 17.5 (6) |
+| December  | 17 (3)   | **39** (4) | 44 (1)       | 19.5 (4) |
+
+- **The count shows the queue.** Every month from December 2020 to November 2021 with two
+  clear days is unusual, and none before. The rule asked for January to October 2021, and
+  for at most one unusual month in the first year. The highest day is 15 September 2021
+  with 71, and the nine days from August to October 2021 have 62 to 71.
+- **It follows the published counts in shape, not in number.** The Marine Exchange of
+  Southern California counted container ships: 40 at anchor in February 2021, nine some
+  months later, 37 in mid-August, and 73 waiting on a Sunday in mid-September, 36 of them
+  drifting because the anchorages were full
+  ([FreightWaves](https://www.freightwaves.com/news/record-shattered-61-container-ships-stuck-waiting-off-california),
+  [Fresh Fruit Portal](https://www.freshfruitportal.com/news/2021/08/19/number-of-container-ships-anchored-off-southern-california-close-to-breaking-2021-record/)).
+  The count here is of large ships of every kind inside one window, with some 18 on a usual
+  day, so the two can't be set against each other ship for ship. Its low in 2021 is 27 on
+  12 June.
+- **The fall at the end of 2021 is the queue moving, not ending.** Under a new queuing
+  process ships waited outside the region's air basin, and the Port of Long Beach gave 30
+  ships at anchor off the coast on 9 December 2021, after more than 80 the month before
+  ([NBC Los Angeles](https://www.nbclosangeles.com/news/local/with-change-in-queuing-process-port-complex-reduces-ships-off-coast-to-30/2776173)).
+  The count falls from 60 on 24 November to 44 on 19 December and 20 to 33 in January 2022.
+  Ships waiting beyond the window are not in it.
+- **A smaller rise shows as days, not as a month.** In late April 2020 the Coast Guard
+  counted 27 oil tankers at anchor off Los Angeles and Long Beach
+  ([MarineLink](https://marinelink.com/amp/news/surge-oil-tankers-anchor-off-california-477901),
+  24 April 2020). The count on 23 April is 35, the highest of the first year, but April's
+  median of 31 stays under the limit: those weeks are part of the year the usual range was
+  set on.
+
+What the count is, checked three ways:
+
+- **Against ship reports,** on the two days of 2024 used in [other seas](#in-other-seas),
+  from the detections saved then: the count in this window is 22 and 22, and 21 and 20 of
+  those lie within 200 m of a reporting ship. Of the 24 and 18 reporting ships of 100 m and
+  more, 17 and 18 are counted.
+- **By eye,** on the highest day: in the part of the picture looked at, with 42 of the 71
+  marks, each lies on a ship at anchor but one, on a platform, and two ships have two marks.
+  In all 3,698 counted marks, 132 pairs lie 200 to 350 m apart, which a long ship marked at
+  both ends would give, or two ships side by side.
+- **By repeating a search.** The image of 15 September 2021 read again has the same
+  checksums as in its report, and `groundtruth verify` finds its 259 detections again.
+
+What it doesn't show:
+
+- **Ships underway may be missed.** On 3 July 2019 the ships at anchor are marked, but four
+  bright ships underway farther out, three of them some 150 to 250 m long by eye, score
+  0.09 to 0.18, under the threshold of 0.3. Why is not known, nor how often it happens.
+- **Fixed objects are counted.** No place had a large detection on 80% of the days, the rule
+  for a fixed place, so none was left out. Three places are marked on 80% of the days when
+  detections of every length count, the one looked at a platform, and they add 0 to 3 to a
+  day's count, 1 on most. Without them the same months are unusual. This was seen after the
+  count.
+- **Cloudy weeks.** 115 passes were left out, and in three months of 2021 only one day is
+  clear. Nothing is known of a day without a clear pass.
+- **Kinds of ship, and one place.** The count doesn't tell a container ship from a tanker,
+  and this is one bay with a large and well-reported change.
+
+```sh
+S="uv run --group sentinel1 python scripts/ship_counts.py"
+$S fetch 2019-07-01 2022-12-31 --bbox -118.30 33.50 -117.95 33.77 \
+    --out data/sentinel2/counts/san_pedro_bay    # about 75 minutes; goes on where it stopped
+$S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30 --days
 ```
 
 ## License
