@@ -4,9 +4,12 @@ Prepare the scenes first (see scripts/rareplanes.py), then:
 
     uv run python scripts/evaluate_scenes.py --classifier models          # models/planes.pt
     uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt
+    uv run python scripts/evaluate_scenes.py --onnx models/plane_detector.onnx
 
 A classifier is slid over each scene as `groundtruth scan` does it, a quarter tile at a
 time, and overlapping windows are merged the same way; the detector reports boxes itself.
+With --onnx, the exported detector runs in ONNX Runtime on the CPU, as the command-line tool
+and the web demo run it.
 Each detection is paired with at most one plane (see groundtruth.scenes.match). The report
 gives recall and precision at the model's threshold, and average precision over all scores,
 for every test scene and again for the test scenes of airports with no training scene.
@@ -34,7 +37,7 @@ sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(ROOT / "demo"))
 from groundtruth.scenes import Scene, SceneResult, load_scenes, match, summarize  # noqa: E402
 from groundtruth.train import load_checkpoint, pick_device, predict  # noqa: E402
-from scanner import axis_origins, detect  # noqa: E402
+from scanner import Detector, axis_origins, detect  # noqa: E402
 
 PLANESNET_PLANE_PX = 12  # a plane's box in a PlanesNet scene: the middle of its 20 px tile
 
@@ -90,6 +93,7 @@ def main(argv: list[str] | None = None) -> None:
     kind = parser.add_mutually_exclusive_group(required=True)
     kind.add_argument("--classifier", type=Path, metavar="MODELS_DIR", help="holds planes.pt")
     kind.add_argument("--detector", type=Path, metavar="CHECKPOINT")
+    kind.add_argument("--onnx", type=Path, metavar="MODEL", help="an exported plane detector")
     parser.add_argument("--scenes", type=Path, default=ROOT / "data" / "rareplanes" / "3m")
     parser.add_argument("--split", default="test")
     parser.add_argument(
@@ -104,7 +108,15 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     device = pick_device(args.device)
-    if args.classifier:
+    if args.onnx:
+        exported = Detector(args.onnx)
+        threshold = exported.threshold
+
+        def find(scene):
+            peaks = exported.peaks(scene.image, SCORE_FLOOR)
+            return peaks[:, :2].astype(np.float64), peaks[:, 4].astype(np.float64)
+
+    elif args.classifier:
         model, checkpoint = load_checkpoint(args.classifier, "planes")
         model = model.to(device)
         size = 20

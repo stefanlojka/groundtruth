@@ -548,6 +548,66 @@ Scan times on an Apple M1 Pro:
   at lower precision: scores of borderline tiles shift by up to 0.03. Across all 36,000
   dataset tiles, this changed 3 verdicts, all in the planes dataset.
 
+### On one processor core
+
+A step toward low-power hardware: how fast the detectors run on a single core without a
+GPU, and whether the plane detector can compute in 8 bits. `scripts/small_models.py time`
+runs one tile, as the commands cut scenes into them, in ONNX Runtime with one thread.
+
+| Detector                 | File    | One tile covers | Performance core | Efficiency core |
+| ------------------------ | ------- | --------------- | ---------------- | --------------- |
+| Plane detector           | 11.4 MB | 1.8 km² at 3 m  | 0.86 s           | 5.5 s           |
+| Plane detector, 8-bit    | 2.9 MB  | 1.8 km² at 3 m  | 0.25 s           | 1.5 s           |
+| Radar ship detector      | 2.7 MB  | 105 km² at 10 m | 1.9 s            | 12.6 s          |
+| Sentinel-2 ship detector | 2.7 MB  | 105 km² at 10 m | 1.9 s            | 14.2 s          |
+
+The cores are an Apple M1 Pro's. The efficiency column is the same run under `taskpolicy -b`,
+which keeps a program on the efficiency cores at low priority. The computer was in use, and
+repeated runs differed by up to a quarter. An airport scene of 5 × 5 km is 16 tiles: 14 s on
+one performance core, and 4 s in 8 bits. A ship detector covers about 55 km² of sea a second.
+
+`scripts/small_models.py shrink` makes the 8-bit plane detector. The convolutions, the
+additions between them and the pooling compute in 8 bits. The upscaling and color
+normalization before them stay in 32 bits, and so does the last layer: with only 256
+possible scores, neighboring cells would tie and one plane would be marked twice. 324 crops
+of the 169 training scenes show it the range of the numbers in each layer, and the 40
+held-back scenes pick its threshold by the rule that picked the first one's.
+
+|        | Threshold | Held-back scenes (1,110 planes) | Eight test airports (625) | RarePlanes test scenes (1,677) |
+| ------ | --------- | ------------------------------- | ------------------------- | ------------------------------ |
+| 32-bit | 0.526     | 1,047 found, 18 other, AP 0.978 | 614 found, 5 other, AP 0.997 | 1,596 found, 69 other, AP 0.980 |
+| 8-bit  | 0.552     | 1,042 found, 11 other, AP 0.978 | 607 found, 5 other, AP 0.997 | 1,583 found, 44 other, AP 0.981 |
+
+Average precision is the same in all three sets, so the 8-bit detector ranks its detections
+as well. Its threshold comes out higher, and at it it finds 7 planes fewer at the test
+airports, and in RarePlanes 13 planes fewer with 25 fewer other detections.
+
+`groundtruth planes -m models/plane_detector_8bit.onnx` runs it as it is. On the Haneda
+test scene the Rust tool and the Python code find the same 110 detections, `groundtruth
+verify` repeats them, and the search takes 2.4 s on all cores where the 32-bit one takes 6.3 s.
+
+What this doesn't show:
+
+- **A low-power computer.** Nothing was run on one, and no power was measured: these are
+  two kinds of core of a laptop.
+- **The ship detectors in 8 bits.** Their training scenes, which the calibration needs, are
+  no longer on disk.
+- **Other processors.** 8-bit arithmetic can differ between kinds of processor. These numbers
+  are from an ARM processor; on others the scores may differ, which is not checked, and then
+  `verify` would not repeat an 8-bit search made elsewhere.
+- **A first look.** Which layers compute in 8 bits was chosen between two variants on the
+  held-back scenes, but an earlier trial of both was also run on the test airports (608 and
+  614 found, at the 32-bit threshold).
+
+The 8-bit model is not in the releases or the web demo.
+
+```sh
+uv run python scripts/small_models.py shrink models/plane_detector.onnx    # models/plane_detector_8bit.onnx
+uv run python scripts/evaluate_scenes.py --onnx models/plane_detector_8bit.onnx --scenes data/earthview/3m
+uv run python scripts/small_models.py time models/plane_detector.onnx models/plane_detector_8bit.onnx \
+    models/radar/ships.onnx models/sentinel2/ships.onnx
+```
+
 ## Engineering decisions
 
 - **Split by scene.** Tiles cut from the same satellite pass are near-duplicates. A random
@@ -571,7 +631,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 246 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 251 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -629,7 +689,7 @@ demo/                   static web demo for Hugging Face Spaces (ONNX Runtime We
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
                         PlanetScope import, EarthView airport scenes, hand-labeling page,
-                        plane counts over days;
+                        plane counts over days, 8-bit plane detector and timing;
                         xView3 scoring and baseline;
                         Sentinel-1 detections compared with AIS, radar ship detector;
                         Sentinel-2 images compared with AIS, Sentinel-2 ship detector

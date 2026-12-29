@@ -165,7 +165,12 @@ Optional goals, as time allows, each with its own evaluation published:
   yet: that needs more days per airport than EarthView's half-year has, a check for clouds,
   and scenes taken at the same time of day.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
-  step toward running them on board satellites.
+  step toward running them on board satellites. A first measurement is done, on a laptop's
+  cores: on one core the plane detector covers 2 km² a second and the ship detectors about
+  55, and an 8-bit plane detector is a quarter the size and over three times as fast at the
+  same average precision (see [on one processor core](../README.md#on-one-processor-core)).
+  Still open: a run on a low-power computer with its power measured, and the ship
+  detectors in 8 bits.
 
 ## Schedule
 
