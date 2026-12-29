@@ -188,10 +188,11 @@ that both the detector and the correction missed are labeled as ground.
 A second, blind pass over the training scenes later changed 43 of these labels: three marks
 on jet bridges and a building were removed, and 40 aircraft that read under about 22 m or
 are unclear, half of them business jets at Las Vegas, were set aside. A detector trained
-again on the changed labels, with the same seed, is no better: it finds 604 of the 625
-planes at the test airports with 7 other detections, at an average precision of 0.997 as
-before. The published detector therefore stays the one trained on the labels as they were;
-the published labels carry the changes.
+again on the changed labels is no better: with the two seeds used before it finds 604 and
+610 of the 625 planes at the test airports, with 7 and 5 other detections, where the
+trainings on the labels as they were find 614 and 612, with 5 and 7. Average precision is
+0.997 for both, as for the published detector. The published detector therefore stays the
+one trained on the labels as they were; the published labels carry the changes.
 
 This is the detector that [`groundtruth planes`](#command-line) and the web demo run:
 `plane_detector.onnx` in the demo's models, and in releases from 0.5.0. In the eight test
