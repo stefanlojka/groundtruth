@@ -137,8 +137,12 @@ whether the aircraft reaches 26 m. Three labels changed, which gives the table a
 stored aircraft at São Paulo that the first pass lacked is a plane now, an aircraft of
 about 21 m at Lisbon is no longer one, and a business jet at Dubai was added as an object
 to ignore. Both passes are by the same labeler.
-Planes that both the labeling and the detector missed are in neither count, so recall may be
-lower than measured. The labels are not published yet.
+Planes that the labeling, the detector and the second pass all missed are in neither count,
+so recall may be lower than measured.
+
+The 30 scenes and their labels are published as the
+[groundtruth-airports](https://huggingface.co/datasets/stefanlojka/groundtruth-airports) dataset;
+`scripts/build_dataset.py` assembles it from `data/earthview/3m`.
 
 ```sh
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --scenes data/earthview/3m
@@ -504,7 +508,7 @@ Scan times on an Apple M1 Pro:
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 238 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 240 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a

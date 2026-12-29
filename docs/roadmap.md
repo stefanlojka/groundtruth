@@ -134,7 +134,8 @@ five of Denver's (see [trained on 22 more
 airports](../README.md#trained-on-22-more-airports)). Its average precision on the
 RarePlanes test scenes stays at 0.98, with 24 more other detections there, and a second
 seed agrees. The success criteria are met, and the detector is in the command-line tool
-(`groundtruth planes`) and the web demo. What is left is to publish the labels.
+(`groundtruth planes`) and the web demo. The scenes and their labels are published as the
+[groundtruth-airports](https://huggingface.co/datasets/stefanlojka/groundtruth-airports) dataset.
 
 All the images are from one half-year, and they are sharper than PlanetScope's, so the
 results won't show how the detector does there or in other seasons.
