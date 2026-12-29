@@ -227,3 +227,10 @@ threshold are chosen on held-back scenes of training airports, never on test air
 ## Also open
 
 - Labeled examples of ships moored along quays, to find the ships the model misses there.
+  A first look at Sentinel-2 (four Danish validation windows, the open-sea filter off):
+  the ship reports can label them without hand work (123 reporting ships lying still
+  within 50 m of the shoreline), but the Sentinel-2 detector marks none of the 123, against
+  98 of 116 on the open sea of the same windows. By eye, ships under some 50 m can't be
+  told from the quay at 10 m. Still open: training on the shore strip with those labels
+  (the training windows hold 167 sightings of 103 different ships of 60 m and more), and
+  quays in 3 m images, where smaller ships show.
