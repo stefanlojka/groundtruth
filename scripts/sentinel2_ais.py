@@ -120,55 +120,55 @@ def pick_pass(items: list[dict], bbox: list[float]) -> tuple[dict, float]:
     return passes[best], shares[best]
 
 
-def fetch_scene(day: str, bbox: list[float], out_root: Path, name: str = "") -> Path:
-    """Write the day's image of ``bbox`` (degrees), a cloud mask and a water mask into
-    ``out_root``/<day>, or <day>_<name> for a named window; returns that folder."""
-    import rasterio
+def window_grid(bbox: list[float]):
+    """The 10 m grid of ``bbox`` (degrees) in its UTM zone: the zone, its CRS, the grid's
+    transform and its shape."""
     from rasterio.transform import from_origin
-    from rasterio.warp import Resampling, reproject, transform_bounds
-
-    query = {"collections": ["sentinel-2-l2a"], "bbox": bbox, "limit": 100}
-    query["datetime"] = f"{day}T00:00:00Z/{day}T23:59:59Z"
-    tiles, share = pick_pass(_get_json(f"{STAC}/search", query)["features"], bbox)
-    if not tiles:
-        sys.exit(f"no Sentinel-2 image of {bbox} on {day}")
+    from rasterio.warp import transform_bounds
 
     zone = int(((bbox[0] + bbox[2]) / 2 + 180) // 6) + 1
     crs = f"EPSG:{32600 + zone}"
     west, south, east, north = transform_bounds("EPSG:4326", crs, *bbox)
     west, north = np.floor(west / PIXEL_M) * PIXEL_M, np.ceil(north / PIXEL_M) * PIXEL_M
     shape = int(np.ceil((north - south) / PIXEL_M)), int(np.ceil((east - west) / PIXEL_M))
-    transform = from_origin(west, north, PIXEL_M, PIXEL_M)
-    out = out_root / (f"{day}_{name}" if name else day)
-    out.mkdir(parents=True, exist_ok=True)
+    return zone, crs, from_origin(west, north, PIXEL_M, PIXEL_M), shape
+
+
+def read_layers(tiles: dict, bands: tuple[str, ...], zone: int, crs: str, transform, shape):
+    """Each of ``bands`` of a pass's ``tiles`` on a grid: uint16, or uint8 for the scene
+    classification (SCL), 0 where the pass shows nothing. Run it inside
+    ``rasterio.Env(**HTTP_OPTIONS)``."""
+    import rasterio
+    from rasterio.warp import Resampling, reproject
 
     # Tiles overlap and repeat the same pixels: those already on the grid go on top.
     # A tile's name starts with its UTM zone, as in T32VPJ.
     order = sorted(tiles, key=lambda name: int(name[1:3]) == zone)
-    image = np.zeros((len(BANDS), *shape), np.uint16)
-    classes = np.zeros(shape, np.uint8)
-    with rasterio.Env(**HTTP_OPTIONS):
-        for tile_name in order:
-            tile, same = tiles[tile_name], int(tile_name[1:3]) == zone
-            for band, layer in zip((*BANDS, "SCL"), (*image, classes), strict=True):
-                part = np.zeros(shape, layer.dtype)
-                smooth = Resampling.nearest if same or band == "SCL" else Resampling.bilinear
-                href = _signed(tile["assets"][band]["href"], "sentinel-2-l2a")
-                with rasterio.open(href) as src:
-                    reproject(
-                        rasterio.band(src, 1),
-                        part,
-                        dst_transform=transform,
-                        dst_crs=crs,
-                        src_nodata=0,
-                        dst_nodata=0,
-                        resampling=smooth,
-                    )
-                layer[part > 0] = part[part > 0]
-        water = water_mask(bbox, shape, transform, crs)[0]
+    layers = [np.zeros(shape, np.uint8 if band == "SCL" else np.uint16) for band in bands]
+    for tile_name in order:
+        tile, same = tiles[tile_name], int(tile_name[1:3]) == zone
+        for band, layer in zip(bands, layers, strict=True):
+            part = np.zeros(shape, layer.dtype)
+            smooth = Resampling.nearest if same or band == "SCL" else Resampling.bilinear
+            href = _signed(tile["assets"][band]["href"], "sentinel-2-l2a")
+            with rasterio.open(href) as src:
+                reproject(
+                    rasterio.band(src, 1),
+                    part,
+                    dst_transform=transform,
+                    dst_crs=crs,
+                    src_nodata=0,
+                    dst_nodata=0,
+                    resampling=smooth,
+                )
+            layer[part > 0] = part[part > 0]
+    return layers
 
-    # The satellite flies south: from the tile nearest the window's middle, the time at the
-    # window's northern and southern edge.
+
+def pass_times(tiles: dict, zone: int, transform, shape: tuple[int, int]):
+    """When a pass saw a grid's northern and its southern edge. The satellite flies south:
+    counted from the tile nearest the grid's middle."""
+    west, north = transform.c, transform.f
     token = _get_json(f"{TOKENS}/sentinel-2-l2a")["token"]
     middle = west + shape[1] * PIXEL_M / 2, north - shape[0] * PIXEL_M / 2
     times = []
@@ -180,17 +180,49 @@ def fetch_scene(day: str, bbox: list[float], out_root: Path, name: str = "") -> 
         times, key=lambda t: np.hypot(t[1] + TILE_M / 2 - middle[0], t[2] - TILE_M / 2 - middle[1])
     )
     first = when + timedelta(seconds=(y - TILE_M / 2 - north) / GROUND_SPEED)
-    last = first + timedelta(seconds=shape[0] * PIXEL_M / GROUND_SPEED)
+    return first, first + timedelta(seconds=shape[0] * PIXEL_M / GROUND_SPEED)
 
-    profile = {"driver": "GTiff", "width": shape[1], "height": shape[0], "crs": crs}
+
+def clear_mask(classes: np.ndarray) -> np.ndarray:
+    """1 where the scene classification shows neither cloud, shadow nor a defect."""
+    return (~np.isin(classes, CLOUD_CLASSES)).astype(np.uint8)
+
+
+def write_scene(out: Path, image: np.ndarray, clear: np.ndarray, water: np.ndarray, crs, transform):
+    """Write a scene folder's image.tif, clear.tif and water.tif."""
+    import rasterio
+
+    out.mkdir(parents=True, exist_ok=True)
+    profile = {"driver": "GTiff", "width": image.shape[2], "height": image.shape[1], "crs": crs}
     profile |= {"transform": transform, "compress": "deflate", "tiled": True}
     with rasterio.open(out / "image.tif", "w", count=4, dtype="uint16", nodata=0, **profile) as f:
         f.write(image)
         f.descriptions = BANDS
-    clear = (~np.isin(classes, CLOUD_CLASSES)).astype(np.uint8)
     for file, mask in (("clear.tif", clear), ("water.tif", water)):
         with rasterio.open(out / file, "w", count=1, dtype="uint8", **profile) as f:
             f.write(mask, 1)
+
+
+def fetch_scene(day: str, bbox: list[float], out_root: Path, name: str = "") -> Path:
+    """Write the day's image of ``bbox`` (degrees), a cloud mask and a water mask into
+    ``out_root``/<day>, or <day>_<name> for a named window; returns that folder."""
+    import rasterio
+
+    query = {"collections": ["sentinel-2-l2a"], "bbox": bbox, "limit": 100}
+    query["datetime"] = f"{day}T00:00:00Z/{day}T23:59:59Z"
+    tiles, share = pick_pass(_get_json(f"{STAC}/search", query)["features"], bbox)
+    if not tiles:
+        sys.exit(f"no Sentinel-2 image of {bbox} on {day}")
+
+    zone, crs, transform, shape = window_grid(bbox)
+    out = out_root / (f"{day}_{name}" if name else day)
+    with rasterio.Env(**HTTP_OPTIONS):
+        *bands, classes = read_layers(tiles, (*BANDS, "SCL"), zone, crs, transform, shape)
+        water = water_mask(bbox, shape, transform, crs)[0]
+    image = np.stack(bands)
+    first, last = pass_times(tiles, zone, transform, shape)
+    clear = clear_mask(classes)
+    write_scene(out, image, clear, water, crs, transform)
     info = {
         "items": sorted(t["id"] for t in tiles.values()),
         "covered": round(share, 3),
