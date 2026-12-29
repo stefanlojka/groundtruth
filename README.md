@@ -599,7 +599,11 @@ What this doesn't show:
   held-back scenes, but an earlier trial of both was also run on the test airports (608 and
   614 found, at the 32-bit threshold).
 
-The 8-bit model is not in the releases or the web demo.
+The 8-bit model is not in the releases or the web demo. In the browser it is no faster: on
+one thread of ONNX Runtime Web's WebAssembly, which the demo uses where there is no WebGPU,
+a tile of the Haneda test scene took 1.7 s with the 8-bit model and 1.6 s with the 32-bit one
+(Chrome on the same M1 Pro, three runs each). Both found the same 110 planes there as in
+Python, with scores within 3e-7. On WebGPU it was not tried.
 
 ```sh
 uv run python scripts/small_models.py shrink models/plane_detector.onnx    # models/plane_detector_8bit.onnx

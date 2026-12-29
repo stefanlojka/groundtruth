@@ -88,9 +88,11 @@ def quantize(source: Path, target: Path, crops: list[np.ndarray]) -> None:
             return None if crop is None else {name: crop}
 
     with tempfile.TemporaryDirectory() as folder:
-        # Folds each batch normalization into the convolution before it.
+        # Folds each batch normalization into the convolution before it. Without the symbolic
+        # shape step, which ONNX Runtime 1.22 fails on for this network: the result computes
+        # the same without it.
         prepared = Path(folder) / "prepared.onnx"
-        quant_pre_process(str(source), str(prepared))
+        quant_pre_process(str(source), str(prepared), skip_symbolic_shape=True)
         convolutions = [n.name for n in onnx.load(str(prepared)).graph.node if n.op_type == "Conv"]
         part = Path(folder) / "part.onnx"
         quantize_static(
