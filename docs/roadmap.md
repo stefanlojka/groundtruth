@@ -174,7 +174,7 @@ Optional goals, as time allows, each with its own evaluation published:
   `scripts/ship_counts.py` reads only the window of each pass from the Planetary Computer,
   so this also scans an area and time range without keeping imagery, though not yet next to
   the data. Large ships underway are found less often than ships at anchor (15 of 22
-  against 124 of 140 in the US windows), and fast boats with wakes on a rough sea can be
+  against 124 of 140 in the US windows), and fast boats with wakes on a rough sea are
   missed. Still open: a place whose change is small or not known beforehand, training on
   rougher seas, and telling kinds of ship apart.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a

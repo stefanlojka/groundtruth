@@ -635,7 +635,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 261 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 262 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1390,18 +1390,20 @@ What it doesn't show:
   stand out little from the sea. A queue at anchor is the easy case.
 - **Fast boats on a rough sea are missed, and some count as large.** On 3 July 2019 the
   ships at anchor are marked, but four bright streaks farther out are not: three score 0.09
-  to 0.18, under the threshold of 0.3, and one has no detection at all. Each is thin, with
-  a wake and a colored tip as moving things have, since the bands are taken a moment apart.
-  What they were is not known, as no ship reports were read for that day. Off Los Angeles in
-  2024 the reporting vessels of that look were ferries of 33 to 42 m at 25 to 28 knots, found
-  each of four times, with estimated lengths of 68 to 100 m. Changing one thing at a time in
-  the image of 2019 points to the sea and the wake: the sea there varies by some 95 digital
-  numbers, against the 30 or so the detector's input was scaled for. On a quiet sea and
-  without the wake, all four score 0.46 to 0.60, and with either alone, one of the four
-  reaches 0.3. With blue and green lowered to the red of the hulls at anchor they score 0.31
-  to 0.76. The two ships at anchor tried keep 0.50 and more under every change. And the
-  length of a fast boat takes in its wake: of 34 reporting boats under 50 m at 15 knots and
-  more in those 12 windows, 23 are found and 5 have a detection of 100 m and more.
+  to 0.18, under the threshold of 0.3, and one has no detection at all. By eye they pass for
+  ships of 150 m and more. By that day's ship reports they are a ferry of 41 m, a yacht of
+  34 m, a boat of 11 m and one of unknown length, at 20 to 26 knots: most of each streak is
+  wake. None of the 17 reporting vessels that day that are under 50 m, or moving and of
+  unknown length, is found, where in the 12 windows of 2024 two thirds of the reporting
+  vessels under 30 m are, and ferries like this one off Los Angeles each of four times.
+  Changing one thing at a time in the image points to the sea and the wake: the sea there
+  varies by some 95 digital numbers, against the 30 or so the detector's input was scaled
+  for. On a quiet sea and without the wake, all four score 0.46 to 0.60, and with either
+  alone, one of the four reaches 0.3. With blue and green lowered to the red of the hulls at
+  anchor they score 0.31 to 0.76. The two ships at anchor tried keep 0.50 and more under
+  every change. And the length of a fast boat takes in its wake: of 34 reporting boats under
+  50 m at 15 knots and more in those 12 windows, 23 are found and 5 have a detection of
+  100 m and more.
 - **Cloudy weeks.** 115 passes were left out, and in July and December 2021 only one day
   is clear. Nothing is known of a day without a clear pass.
 - **Kinds of ship, and one place.** The count doesn't tell a container ship from a tanker,

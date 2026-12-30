@@ -17,7 +17,8 @@ with no ship nearby, which are false alarms or ships not reporting (the interest
 Microsoft's Planetary Computer, without an account, and the WorldCover land-cover map's
 water class for the same window as the water mask; only the window is downloaded. `ais`
 keeps the reports from 15 minutes either side of each scene's pass, reading the day's file
-once; it also takes the daily files of US waters (https://marinecadastre.gov/ais, GeoParquet).
+once; it also takes the daily files of US waters (https://marinecadastre.gov/ais), as
+GeoParquet (ais-YYYY-MM-DD.parquet) or the earlier years' AIS_YYYY_MM_DD.zip.
 `compare` runs the CFAR detector of scripts/xview3.py, writes the result as GeoJSON
 beside each scene, and sums up several scenes.
 
@@ -277,6 +278,30 @@ def _us_reports(archive: Path, windows: list[tuple]):
             yield at, values
 
 
+def _us_table_reports(archive: Path, windows: list[tuple]):
+    """The same from MarineCadastre's daily files of the years before the GeoParquet ones,
+    AIS_YYYY_MM_DD.zip: a table as text, with times in UTC."""
+    with zipfile.ZipFile(archive) as z:
+        (member,) = [n for n in z.namelist() if n.endswith(".csv")]
+        reader = csv.reader(io.TextIOWrapper(z.open(member), encoding="utf-8", errors="replace"))
+        header = next(reader)
+        col = {name: header.index(name) for name in header}
+        spans = [(first.isoformat()[:19], last.isoformat()[:19]) for first, last, _, _ in windows]
+        for row in reader:
+            text = row[col["BaseDateTime"]]
+            # Compared as text first: a day has millions of rows, most from other hours.
+            if not any(first <= text <= last for first, last in spans):
+                continue
+            if row[col["TransceiverClass"]] not in ("A", "B"):
+                continue
+            when = datetime.fromisoformat(text).replace(tzinfo=UTC)
+            values = [when.isoformat(), row[col["MMSI"]]]
+            values += [_number(row[col[c]]) for c in ("LAT", "LON", "SOG", "COG", "Heading")]
+            values += [_number(row[col["Length"]]), _ship_type(_number(row[col["VesselType"]]))]
+            values += [row[col["VesselName"]], *[float("nan")] * 4]
+            yield when, values
+
+
 def _piraeus_reports(archive: Path, windows: list[tuple]):
     """The same from a year of the Piraeus AIS dataset, a file per month, not in order of time.
     It names ships by a made-up number and holds neither their length nor their type."""
@@ -367,6 +392,8 @@ def extract_ais(archive: Path, folders: list[Path]) -> None:
         reports = _piraeus_reports
     elif archive.name.startswith("aisstream_positions"):
         reports = _port_reports
+    elif archive.name.startswith("AIS_"):
+        reports = _us_table_reports
     for when, values in reports(archive, windows):
         lat, lon = values[2:4]
         for k, (first, last, (west, south, east, north), _) in enumerate(windows):

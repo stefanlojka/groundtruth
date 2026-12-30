@@ -286,6 +286,31 @@ def test_us_reports_are_read_like_danish_ones(tmp_path):
     assert ships["3"]["length"] == 120.0
 
 
+def test_older_us_reports_come_as_a_zipped_table(tmp_path):
+    folder = tmp_path / "scene"
+    folder.mkdir()
+    (folder / "scene.json").write_text(json.dumps(INFO))
+    header = "MMSI,BaseDateTime,LAT,LON,SOG,COG,Heading,VesselName,IMO,CallSign,VesselType,"
+    header += "Status,Length,Width,Draft,Cargo,TransceiverClass"
+    rows = [
+        "1,2026-12-13T01:00:00,56.0,11.0,1.0,90.0,90.0,NIGHT,,,70,0,100,,,,A",
+        "3,2026-12-13T05:30:00,56.0,11.01,10.5,88.0,88.0,ONE,IMO1,CALL,70,0,120,20,,,A",
+        "4,2026-12-13T05:30:00,58.0,11.0,1.0,90.0,90.0,ELSEWHERE,,,70,0,100,,,,B",
+        "6,2026-12-13T05:47:10,56.0,11.0,,,511.0,,,,,,,,,,B",
+    ]
+    archive = tmp_path / "AIS_2026_12_13.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("AIS_2026_12_13.csv", "\n".join([header, *rows]) + "\n")
+    extract_ais(archive, [folder])
+    first, last = csv.DictReader((folder / "ais.csv").open())
+    assert (first["mmsi"], first["lat"], first["lon"]) == ("3", "56.0", "11.01")
+    assert (first["time"], first["sog"]) == ("2026-12-13T05:30:00+00:00", "10.5")
+    assert (first["name"], first["type"], first["length"]) == ("ONE", "Cargo", "120.0")
+    assert (last["mmsi"], last["sog"], last["type"], last["name"]) == ("6", "nan", "Undefined", "")
+    ships = {ship["mmsi"]: ship for ship in ships_at_pass(folder)}
+    assert ships["3"]["length"] == 120.0
+
+
 def test_reports_of_port_areas_are_read_like_danish_ones(tmp_path):
     pa = pytest.importorskip("pyarrow")
     import pyarrow.parquet as pq
