@@ -15,10 +15,12 @@ from ship_counts import (
     by_month,
     check_days,
     count_days,
+    is_long,
     large,
     once,
     passes,
     scattered_clouds,
+    shapes_in,
     usual_limit,
 )
 
@@ -460,8 +462,8 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
     found = [_ship(102, 102), _ship(202, 202, score=0.2)]  # the second is under the threshold
     (tmp_path / "reports" / "2020-01-05.json").write_text(json.dumps({"detections": found}))
     days = [
-        {"day": "2020-01-05", "clear": 0.95, "counted": True},
-        {"day": "2020-01-10", "clear": 0.3, "counted": False},
+        {"day": "2020-01-05", "clear": 0.95, "counted": True, "items": ["S2A_1"]},
+        {"day": "2020-01-10", "clear": 0.3, "counted": False, "items": ["S2A_2"]},
     ]
     index = {"bbox": [-94.80, 29.05, -94.77, 29.08], "threshold": 0.3, "floor": 0.05, "days": days}
     (tmp_path / "days.json").write_text(json.dumps(index))
@@ -483,14 +485,39 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
             raise OSError("no answer")
         return clear
 
+    # The image again: a ship of 280 m at the first detection, nothing at the second.
+    nir = np.full(shape, 1000, np.uint16)
+    nir[101:104, 90:118] = 1400
+    classes = np.full(shape, 6, np.uint8)  # water
+    classes[100:104, 100:104] = 9  # the cloud map takes the ship's middle for a cloud
+    read = []
+
+    def layers_of(day, bbox, grid, bands):
+        read.append((day, bands))
+        return ["S2A_1"], [classes, nir]
+
     monkeypatch.setattr(ship_counts, "clear_of", clear_of)
+    monkeypatch.setattr(ship_counts, "layers_of", layers_of)
     monkeypatch.setattr(ship_counts, "passes", lambda start, end, bbox: {})
     monkeypatch.setattr(ship_counts.time, "sleep", lambda seconds: None)
     command = ["fetch", "2020-01-01", "2020-01-31", "--bbox", *map(str, index["bbox"])]
     command += ["--out", str(tmp_path), "--model", str(tmp_path / "ships.onnx")]
     ship_counts.main(command)
-    assert "1 searched passes get their scattered clouds counted" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "1 searched passes get their scattered clouds counted" in out
+    assert "1 searched passes get their shapes measured" in out and "anew" not in out
     assert asked == ["2020-01-05", "2020-01-05"]  # asked again after the failure
+    assert read == [("2020-01-05", ("SCL", "B08"))]  # only a searched pass, only two layers
+    kept = json.loads((tmp_path / "shapes" / "2020-01-05.json").read_text())
+    assert kept == {
+        "items": ["S2A_1"],
+        "shapes": [
+            # Its middle: columns 90 to 117 and rows 101 to 103, at the pixels' centers.
+            {"x": 102, "y": 102, "at": [104.0, 102.5], "length_m": 280.0, "width_m": 30.0}
+            | {"beyond_m": 0.0},
+            {"x": 202, "y": 202, "length_m": None},
+        ],
+    }
     saved = json.loads((tmp_path / "days.json").read_text())
     assert saved["sea_km2"] == 9.0
     # Three patches; the one at the detection above the threshold is a ship.
@@ -498,7 +525,15 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
     ship_counts.main(["report", str(tmp_path)])
     assert "2 passes, 0 counted" in capsys.readouterr().out  # 2 clouds on 9 km²: too many
     ship_counts.main(command)
-    assert asked == ["2020-01-05", "2020-01-05"]  # nothing is read twice
+    assert asked == ["2020-01-05", "2020-01-05"] and len(read) == 1  # nothing is read twice
+    # Products processed anew since the search are named: the shapes are of other pixels.
+    (tmp_path / "shapes" / "2020-01-05.json").unlink()
+    monkeypatch.setattr(ship_counts, "layers_of", lambda *a: (["S2A_1_N0500"], [classes, nir]))
+    ship_counts.main(command)
+    assert "2020-01-05: measured in S2A_1_N0500, processed anew" in capsys.readouterr().out
+    assert json.loads((tmp_path / "shapes" / "2020-01-05.json").read_text())["items"] == [
+        "S2A_1_N0500"
+    ]
 
 
 def test_lengths_are_set_side_by_side_by_class_of_reported_length():
@@ -511,3 +546,61 @@ def test_lengths_are_set_side_by_side_by_class_of_reported_length():
         (300.0, np.inf, 1, 185.0),
     ]
     assert ship_counts.by_length([]) == []
+
+
+def test_a_shape_is_measured_along_its_long_axis_and_a_wake_reaches_beyond_it():
+    nir = np.full((300, 300), 1000, np.uint16)
+    sea = np.ones((300, 300), bool)
+    nir[100:104, 100:130] = 1200  # a hull of 300 m by 40 m, lying west to east
+    nir[200:204, 100:128] = 1400  # one of 280 m underway,
+    nir[200:204, 128:148] = 1050  # with 200 m of wake behind it, an eighth as bright
+    for k in range(20):
+        nir[20 + k, 220 + k] = 1300  # a hull lying aslant: 20 pixels from corner to corner
+    nir[260:262, 20:63] = 1300  # 430 m: longer than any ship
+    nir[280:283, 200:226] = 1300  # 260 m: a tanker
+    sea[250:, 250:] = False  # land,
+    nir[270:274, 255:285] = 1300  # with a bright roof on it
+    nir[120:190, 0:90] = 0  # where the pass shows nothing,
+    nir[150:160, 40:50] = 1000  # but for a little sea
+    found = [_ship(115, 102), _ship(110, 201), _ship(230, 30), _ship(40, 260), _ship(210, 281)]
+    # On no shape: 40 m off the first hull's end, 80 m off it, on the dark sea, on the roof,
+    # outside the image, where the pass shows nothing, and on the little sea within that.
+    found += [_ship(133, 102), _ship(137, 102), _ship(200, 150), _ship(270, 271), _ship(400, 10)]
+    found += [_ship(60, 130), _ship(45, 155)]
+    # Off the hull's corner: 50 m is near enough, 57 m is not.
+    found += [_ship(133, 106), _ship(133, 107)]
+    shapes = shapes_in(nir, sea, {"detections": found})
+    assert [(s["x"], s["y"]) for s in shapes] == [(d["x"], d["y"]) for d in found]
+    hull = {"at": [115.0, 102.0], "length_m": 300.0, "width_m": 40.0, "beyond_m": 0.0}
+    assert shapes[0] == {"x": 115, "y": 102} | hull
+    # The wake is not in the middle, the length or the width: it lies beyond the shape.
+    assert shapes[1] == {"x": 110, "y": 201} | {"at": [114.0, 202.0], "length_m": 280.0} | {
+        "width_m": 40.0,
+        "beyond_m": 200.0,
+    }
+    assert shapes[2]["at"] == [230.0, 30.0]
+    # 19 pixels along the diagonal, and one pixel's width: 19 x 14.14 + 10 m.
+    assert shapes[2]["length_m"] == pytest.approx(278.7, abs=0.05)
+    assert (shapes[3]["length_m"], shapes[4]["length_m"]) == (430.0, 260.0)
+    assert shapes[5] == {"x": 133, "y": 102} | hull  # the hull within 50 m: the same shape
+    assert [s["length_m"] for s in shapes[6:12]] == [None] * 6
+    assert shapes[12] == {"x": 133, "y": 106} | hull and shapes[13]["length_m"] is None
+    assert [is_long(s) for s in shapes[:6]] == [True, False, True, False, False, True]
+    # What the pixel beside a hull holds of it makes it longer, if it is bright enough.
+    nir[100:104, 130] = 1049  # under a quarter of the hull's 200 above the sea: beyond it
+    assert shapes_in(nir, sea, {"detections": found[:1]})[0] == {"x": 115, "y": 102} | hull | {
+        "beyond_m": 10.0
+    }
+    nir[100:104, 130] = 1050
+    assert shapes_in(nir, sea, {"detections": found[:1]})[0]["length_m"] == 310.0
+    # A shape counts from 10 of the sea's standard deviations: under that there is none.
+    faint = np.full((300, 300), 1000, np.uint16)
+    faint[100:104, 100:130] = 1009
+    assert shapes_in(faint, sea, {"detections": found[:1]})[0]["length_m"] is None
+    faint[100:104, 100:130] = 1010
+    assert shapes_in(faint, sea, {"detections": found[:1]})[0]["length_m"] == 300.0
+    # Limits of a long ship's shape: 262 to 420 m, and at most 40 m of area beyond it.
+    shape = {"length_m": 262.0, "width_m": 40.0, "beyond_m": 40.0}
+    assert is_long(shape) and is_long(shape | {"length_m": 420.0})
+    assert not is_long(shape | {"length_m": 261.9}) and not is_long(shape | {"length_m": 420.1})
+    assert not is_long(shape | {"beyond_m": 40.1}) and not is_long({"length_m": None})

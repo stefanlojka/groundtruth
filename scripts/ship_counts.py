@@ -21,6 +21,12 @@ those patches, also for passes it searched before it did (their cloud maps are r
 The limit is a cautious choice and leaves out days that were right; --cloud-km2 sets
 another, and with 0 every searched day is counted.
 
+`fetch` also measures, at each detection, the bright shape in the image: its length along
+its long axis, and how far the bright area around it reaches beyond it, as a wake does. For
+passes it searched before it did, it reads the near-infrared band again. The detector's own
+estimate of a length stops rising near 190 m, so it can't tell a ship of 300 m from one of
+200 m; the measured length can.
+
 `report` counts, for each day, the detections with an estimated length of at least
 --length: small boats mostly don't report by AIS, so they can't be checked, and waves and
 foam are small too. Of two detections within 200 m only the better counts, and places with
@@ -79,6 +85,7 @@ from sentinel1_ais import (  # noqa: E402
 from sentinel2_ais import (  # noqa: E402
     BANDS,
     PIXEL_M,
+    brightness,
     clear_mask,
     pass_times,
     pick_pass,
@@ -94,6 +101,11 @@ COVERED = 0.99  # a pass has to show this share of the window
 CLEAR = 0.9  # and this share of its open sea has to be clear
 SEA_KM2_A_CLOUD = 10.0  # a day counts with at most one scattered cloud to this much open sea
 LENGTH_EDGES_M = (150.0, 200.0, 250.0, 300.0)  # classes of reported length
+SHAPE_SIGMAS = 10.0  # a shape is the area this many of the sea's standard deviations above it,
+SHAPE_SHARE = 0.25  # and of it the part this bright against its brightest tenth is measured
+SHAPE_M = 50.0  # a detection's shape lies on it or this close
+LONG_M = (262.0, 420.0)  # a long ship's shape measures this: one of 260 m and more, and no more
+WAKE_M = 40.0  # than this of the area lies beyond the shape along it: farther is a wake
 LENGTH_M = 100.0  # the shortest estimated length that is counted
 TWICE_M = 200.0  # two detections this close are one ship
 FIXED_M = 50.0  # a fixed place has a detection this close
@@ -259,6 +271,81 @@ def scattered_clouds(clear: np.ndarray, sea: np.ndarray, marked: np.ndarray) -> 
     return int(alone.sum())
 
 
+def shape_at(areas: np.ndarray, boxes: list, sigmas: np.ndarray, x: float, y: float):
+    """The bright shape at a detection, measured in the image: of the area of ``areas`` that the
+    detection lies on or within ``SHAPE_M`` of, the largest joined part at least
+    ``SHAPE_SHARE`` as bright as the area's brightest tenth. Its middle (``at``, x and y in
+    pixels), its length along its long axis and its mean width, and how far the area reaches
+    beyond it along that axis, in meters: a ship's wake is fainter than its hull and trails
+    behind it. None where there is no area."""
+    from scipy import ndimage
+
+    row, col, reach = int(y), int(x), int(SHAPE_M / PIXEL_M)
+    if not (0 <= row < areas.shape[0] and 0 <= col < areas.shape[1]):
+        return None
+    top, left = max(row - reach, 0), max(col - reach, 0)
+    near = areas[top : row + reach + 1, left : col + reach + 1]
+    there = np.argwhere(near)
+    if not len(there):
+        return None
+    away = np.hypot(*(there - np.array([row - top, col - left])).T)
+    if away.min() > reach:
+        return None
+    area = near[tuple(there[away.argmin()])]
+    box = boxes[area - 1]
+    inside = np.where(areas[box] == area, sigmas[box], 0)
+    peak = np.percentile(inside[inside > 0], 90)
+    parts, _ = ndimage.label(inside >= SHAPE_SHARE * peak, np.ones((3, 3)))
+    pixels = np.argwhere(parts == np.bincount(parts.ravel())[1:].argmax() + 1)
+    middle = pixels.mean(0)
+    at = [
+        round(float(middle[1] + box[1].start + 0.5), 1),
+        round(float(middle[0] + box[0].start + 0.5), 1),
+    ]
+    if len(pixels) < 2:
+        return {"at": at, "length_m": PIXEL_M, "width_m": PIXEL_M, "beyond_m": 0.0}
+    axis = np.linalg.svd(pixels - middle, full_matrices=False)[2][0]
+    along, whole = (pixels - middle) @ axis, (np.argwhere(inside > 0) - middle) @ axis
+    length = (np.ptp(along) + 1) * PIXEL_M
+    beyond = max(along.min() - whole.min(), whole.max() - along.max()) * PIXEL_M
+    width = len(pixels) * PIXEL_M**2 / length
+    return {
+        "at": at,
+        "length_m": round(float(length), 1),
+        "width_m": round(float(width), 1),
+        "beyond_m": round(float(beyond), 1),
+    }
+
+
+def shapes_in(nir: np.ndarray, sea: np.ndarray, report: dict) -> list[dict]:
+    """For each detection of a report, in its order, its place and what `shape_at` measures
+    there in the near-infrared band ``nir``, on the clear open sea ``sea``."""
+    from scipy import ndimage
+
+    sigmas = brightness(nir, sea & (nir > 0))
+    areas, _ = ndimage.label(sigmas >= SHAPE_SIGMAS, np.ones((3, 3)))
+    boxes = ndimage.find_objects(areas)
+    found = []
+    for d in report["detections"]:
+        shape = shape_at(areas, boxes, sigmas, d["x"], d["y"])
+        found.append({"x": d["x"], "y": d["y"]} | (shape or {"length_m": None}))
+    return found
+
+
+def write_shapes(out: Path, row: dict, items: list[str], nir, clear, sea, report: dict) -> None:
+    """Keep the shapes of a searched pass in ``out``/shapes/<day>.json, with the products
+    they were measured in: those of the search, unless they were processed anew since."""
+    (out / "shapes").mkdir(exist_ok=True)
+    kept = {"items": items, "shapes": shapes_in(nir, sea & clear_sky(clear), report)}
+    (out / "shapes" / f"{row['day']}.json").write_text(json.dumps(kept))
+
+
+def is_long(shape: dict) -> bool:
+    """Whether a measured shape is a long ship's: as long as one, without a wake."""
+    length = shape.get("length_m")
+    return bool(length and LONG_M[0] <= length <= LONG_M[1] and shape["beyond_m"] <= WAKE_M)
+
+
 def patiently(what: str, look):
     """``look()``, tried three times: the server or the network fails now and then. None if
     it failed each time."""
@@ -299,6 +386,7 @@ def fetch_day(day, tiles, share, grid, water, out: Path, args, threshold: float)
     (out / "reports").mkdir(exist_ok=True)
     (out / "reports" / f"{day}.json").write_text(json.dumps(report))
     row["scattered"] = scattered_clouds(clear, sea, marks(report, threshold))
+    write_shapes(out, row, row["items"], image[3], clear, sea, report)
     row["megabytes"] = round(sum(f.stat().st_size for f in scene.iterdir()) / 1e6, 1)
     if not args.keep:
         shutil.rmtree(scene)
@@ -339,6 +427,24 @@ def fetch(args) -> None:
         found = json.loads((out / "reports" / f"{day}.json").read_text())
         row["scattered"] = scattered_clouds(clear, sea, marks(found, threshold))
         index.write_text(json.dumps(known, indent=1))
+    # Passes searched before shapes were measured: their near-infrared band is read again.
+    shapeless = [
+        row
+        for row in known["days"]
+        if row["counted"] and not (out / "shapes" / f"{row['day']}.json").exists()
+    ]
+    if shapeless:
+        print(f"{len(shapeless)} searched passes get their shapes measured", flush=True)
+    for row in shapeless:
+        day = row["day"]
+        read = patiently(day, partial(layers_of, day, args.bbox, grid, ("SCL", "B08")))
+        if read is None:
+            continue
+        items, (classes, nir) = read
+        if items != row["items"]:
+            print(f"{day}: measured in {', '.join(items)}, processed anew since the search")
+        found = json.loads((out / "reports" / f"{day}.json").read_text())
+        write_shapes(out, row, items, nir, clear_mask(classes), sea, found)
     for day in list(todo)[: args.most]:
         tiles, share = todo[day]
         look = partial(fetch_day, day, tiles, share, grid, water, out, args, threshold)
@@ -528,15 +634,21 @@ def check_days(rows: list[dict], most: int = CHECK_DAYS) -> list[str]:
     return [ordered[place]["day"] for place in sorted(places)]
 
 
-def clear_of(day: str, bbox: list[float], grid) -> np.ndarray:
-    """A day's cloud mask, read again: the series doesn't keep it."""
+def layers_of(day: str, bbox: list[float], grid, bands: tuple[str, ...]) -> tuple[list, list]:
+    """The products of a day's pass and their ``bands``, read again: the series keeps no
+    image."""
     import rasterio
 
     tiles, _ = passes(day, day, bbox)[day]
     zone, crs, transform, shape = grid
     with rasterio.Env(**HTTP_OPTIONS):
-        (classes,) = read_layers(tiles, ("SCL",), zone, crs, transform, shape)
-    return clear_mask(classes)
+        layers = read_layers(tiles, bands, zone, crs, transform, shape)
+    return sorted(t["id"] for t in tiles.values()), layers
+
+
+def clear_of(day: str, bbox: list[float], grid) -> np.ndarray:
+    """A day's cloud mask, read again."""
+    return clear_mask(layers_of(day, bbox, grid, ("SCL",))[1][0])
 
 
 def reporting(out: Path, row: dict, archive: Path, index: dict) -> list[dict]:
