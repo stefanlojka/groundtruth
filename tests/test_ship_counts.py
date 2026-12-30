@@ -330,7 +330,8 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     # The day's detections: two on ship 1, on ships 3 and 5, one where no ship reports, and
     # one at the cloud's edge, on the bow of ship 4.
     found = [_ship(100, 100), _ship(300, 100, length_m=120.0), _ship(100, 300), _ship(400, 400)]
-    found += [_ship(300, 255), _ship(121, 100)]
+    found += [_ship(300, 255), _ship(121, 100, length_m=230.0)]
+    found += [_ship(105, 100, length_m=400.0, score=0.1)]  # under the threshold
     (tmp_path / "reports").mkdir()
     (tmp_path / "reports" / "2020-01-05.json").write_text(json.dumps({"detections": found}))
     seen = ["2020-01-05T17:05:30+00:00", "2020-01-05T17:05:31+00:00"]
@@ -374,9 +375,16 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
         "ships": 4,
         "of_unknown_length": 1,
         "lengths_from_another_file": 0,
+        "cloud_km2": 10.0,
+        # Ship 1 with the longer of its two detections; ship 2 has none, ship 4 is under cloud.
+        "lengths": [[250.0, 230.0]],
     }
     assert json.loads((tmp_path / "check.json").read_text()) == [first]
-    assert "2020-01-05      6         2" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "2020-01-05      6         2" in out
+    assert out.endswith(
+        "reported length  ships  estimated length, median\n250 to 300 m         1      230 m\n"
+    )
     # Ship 5 gives its length the next morning, far away: that day's file is looked into too.
     other = tmp_path / "AIS_2020_01_06.zip"
     with zipfile.ZipFile(other, "w") as z:
@@ -388,7 +396,7 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     assert json.loads((tmp_path / "check.json").read_text()) == [
         first
         | {"reported": 3, "reported_counted": 2, "on_large_ship": 4, "of_unknown_length": 0}
-        | {"lengths_from_another_file": 1}
+        | {"lengths_from_another_file": 1, "lengths": [[250.0, 230.0], [150.0, 200.0]]}
     ]
     # A file with a gap at the pass says nothing about the day.
     with zipfile.ZipFile(archive, "w") as z:
@@ -403,7 +411,17 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     with pytest.raises(SystemExit, match="2020-01-05 is not a counted day"):
         ship_counts.main(["check", str(tmp_path), str(archive)])
     ship_counts.main(["check", str(tmp_path), str(archive), "--cloud-km2", "0"])
-    assert json.loads((tmp_path / "check.json").read_text()) == [first]
+    without = first | {"cloud_km2": 0.0}
+    assert json.loads((tmp_path / "check.json").read_text()) == [without]
+    # Days checked by another rule are counted otherwise: the correlation leaves them out.
+    more = [without | {"day": f"2019-01-0{n}", "count": n, "reported": n} for n in (1, 2, 3)]
+    more[2]["cloud_km2"] = 10.0
+    (tmp_path / "check.json").write_text(json.dumps([*more, without]))
+    capsys.readouterr()
+    ship_counts.main(["check", str(tmp_path), str(archive), "--cloud-km2", "0"])
+    out = capsys.readouterr().out
+    assert "rank correlation of count and reported ships over 3 days: 0.87" in out
+    assert "250 to 300 m         4      230 m" in out
     with pytest.raises(SystemExit, match="2020-01-07 is not a counted day"):
         ship_counts.main(["check", str(tmp_path), str(tmp_path / "AIS_2020_01_07.zip")])
 
@@ -481,3 +499,15 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
     assert "2 passes, 0 counted" in capsys.readouterr().out  # 2 clouds on 9 km²: too many
     ship_counts.main(command)
     assert asked == ["2020-01-05", "2020-01-05"]  # nothing is read twice
+
+
+def test_lengths_are_set_side_by_side_by_class_of_reported_length():
+    pairs = [[100.0, 90.0], [149.0, 130.0], [150.0, 170.0], [260.0, 180.0], [270.0, 200.0]]
+    pairs += [[299.0, 190.0], [366.0, 185.0]]
+    assert ship_counts.by_length(pairs) == [
+        (100.0, 150.0, 2, 110.0),
+        (150.0, 200.0, 1, 170.0),
+        (250.0, 300.0, 3, 190.0),
+        (300.0, np.inf, 1, 185.0),
+    ]
+    assert ship_counts.by_length([]) == []
