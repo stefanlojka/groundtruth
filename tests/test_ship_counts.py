@@ -253,6 +253,9 @@ def test_a_dataset_holds_the_reports_without_this_computers_paths(tmp_path, caps
     _series(tmp_path / "bay", days=4)
     _series(tmp_path / "roads", days=2)
     (tmp_path / "bay" / "check.json").write_text('[{"day": "2020-01-06", "count": 2}]')
+    (tmp_path / "bay" / "shapes").mkdir()
+    (tmp_path / "bay" / "shapes" / "2020-01-06.json").write_text('{"shapes": [1]}')
+    (tmp_path / "bay" / "shapes" / "2020-02-01.json").write_text("{}")  # not a searched day
     out = tmp_path / "out"
     ship_counts.main(["dataset", str(tmp_path / "bay"), str(tmp_path / "roads"), "--out", str(out)])
     assert "6 reports, 13 detections" in capsys.readouterr().out
@@ -263,7 +266,9 @@ def test_a_dataset_holds_the_reports_without_this_computers_paths(tmp_path, caps
         "2020-01-16.json",
     ]
     assert json.loads((out / "bay" / "check.json").read_text())[0]["count"] == 2
-    assert not (out / "roads" / "check.json").exists()
+    assert not (out / "roads" / "check.json").exists() and not (out / "roads" / "shapes").exists()
+    assert [p.name for p in (out / "bay" / "shapes").iterdir()] == ["2020-01-06.json"]
+    assert json.loads((out / "bay" / "shapes" / "2020-01-06.json").read_text()) == {"shapes": [1]}
     everything = "".join(p.read_text() for p in out.rglob("*.json"))
     assert "someone" not in everything
     report = json.loads((out / "bay" / "reports" / "2020-01-06.json").read_text())
@@ -315,7 +320,15 @@ def test_check_days_are_spread_over_the_counts():
     assert check_days(same) == ["2020-02-01", "2020-02-02"]
 
 
-def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkeypatch, capsys):
+HEADER = (
+    "MMSI,BaseDateTime,LAT,LON,SOG,COG,Heading,VesselName,IMO,CallSign,VesselType,"
+    "Status,Length,Width,Draft,Cargo,TransceiverClass"
+)
+
+
+def _checked_window(tmp_path, monkeypatch, lengths=(250, 180, 40, 200, "")):
+    """A `fetch` folder with a day of detections and the file of the ships that reported
+    that day, of ``lengths``; returns the two days' rows, the window, the file and its lines."""
     from rasterio.transform import xy
     from rasterio.warp import transform as to_degrees
 
@@ -353,8 +366,7 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
         (4, place(300, 240), 200),  # large, under the cloud: the detector doesn't look there
         (5, place(110, 300), ""),  # of unknown length, with a detection
     ]
-    header = "MMSI,BaseDateTime,LAT,LON,SOG,COG,Heading,VesselName,IMO,CallSign,VesselType,"
-    header += "Status,Length,Width,Draft,Cargo,TransceiverClass"
+    ships = [(mmsi, at, length) for (mmsi, at, _), length in zip(ships, lengths, strict=True)]
     lines = [
         f"{mmsi},2020-01-05T17:{minute}:00,{lat:.6f},{lon:.6f},0.0,0.0,511.0,S{mmsi},,,70,1,{m},,,,A"
         for mmsi, (lat, lon), m in ships
@@ -362,8 +374,13 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     ]
     archive = tmp_path / "AIS_2020_01_05.zip"
     with zipfile.ZipFile(archive, "w") as z:
-        z.writestr("AIS_2020_01_05.csv", "\n".join([header, *lines]) + "\n")
+        z.writestr("AIS_2020_01_05.csv", "\n".join([HEADER, *lines]) + "\n")
+    return day, later, bbox, archive, lines
 
+
+def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkeypatch, capsys):
+    day, later, bbox, archive, lines = _checked_window(tmp_path, monkeypatch)
+    header = HEADER
     ship_counts.main(["check", str(tmp_path)])
     assert capsys.readouterr().out == "2020-01-06  count 0\n2020-01-05  count 6\n"
     ship_counts.main(["check", str(tmp_path), str(archive)])
@@ -426,6 +443,85 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     assert "250 to 300 m         4      230 m" in out
     with pytest.raises(SystemExit, match="2020-01-07 is not a counted day"):
         ship_counts.main(["check", str(tmp_path), str(tmp_path / "AIS_2020_01_07.zip")])
+
+
+def test_long_shapes_are_compared_with_the_long_ships_that_reported(tmp_path, monkeypatch, capsys):
+    # Ships 1 and 4 are long, and 4 lies under the cloud; ship 5 doesn't say.
+    lengths = (280, 180, 40, 300, "")
+    archive = _checked_window(tmp_path, monkeypatch, lengths)[3]
+    with pytest.raises(SystemExit, match="has no shapes: `fetch` measures them"):
+        ship_counts.main(["check", str(tmp_path), "--kept"])
+    found = json.loads((tmp_path / "reports" / "2020-01-05.json").read_text())["detections"]
+    # Long shapes on ship 1, on ship 5, where no ship reports and at the cloud's edge on the
+    # bow of ship 4; a wake on the boat, a second detection on ship 1 that has no shape, and
+    # a long shape under the threshold.
+    shapes = [_shape(290.0), _shape(300.0, 150.0), _shape(275.0), _shape(280.0), _shape(310.0)]
+    shapes += [None, _shape()]
+    (tmp_path / "shapes").mkdir()
+    (tmp_path / "shapes" / "2020-01-05.json").write_text(json.dumps(_shapes(found, shapes)))
+    (tmp_path / "shapes" / "2020-01-06.json").write_text(json.dumps({"shapes": []}))
+
+    ship_counts.main(["check", str(tmp_path), str(archive)])
+    row = json.loads((tmp_path / "check.json").read_text())[0]
+    # Ship 4 is not one of the reporting long ships: the detector doesn't look under cloud.
+    long = {
+        "long": 4,
+        "reported_long": 1,
+        "reported_long_marked": 1,
+        "long_on_long_ship": 2,
+        "long_on_any_ship": 3,
+        "measured": [[280.0, 290.0]],
+    }
+    assert row == row | long and row["lengths"] == [[280.0, 230.0]]
+    assert (row["count"], row["reported"], row["of_unknown_length"]) == (6, 2, 1)
+    out = capsys.readouterr().out
+    assert "day         long  reported, 260 m and more  of them marked  long on such a ship" in out
+    assert "2020-01-05     4                         1               1" in out
+    assert out.endswith(
+        "reported length  ships  measured length, median\n250 to 300 m         1      290 m\n"
+    )
+
+    # Later, without the day's file: from the reports kept of it. Ship 5 says its length on
+    # another kept day, and what the check wrote before stays as it is.
+    archive.unlink()
+    other = tmp_path / "ais" / "2020-01-02"
+    other.mkdir()
+    columns = "time,mmsi,lat,lon,sog,cog,heading,length,type,name"
+    (other / "ais.csv").write_text(
+        f"{columns}\n2020-01-02T03:00:00+00:00,5,10,10,0,0,511,270.0,Cargo,S5\n"
+        "2020-01-02T03:00:00+00:00,2,10,10,0,0,511,nan,Cargo,S2\n"
+    )
+    known = {"1": 280.0, "2": 180.0, "3": 40.0, "4": 300.0, "5": 270.0}
+    assert ship_counts.kept_lengths(tmp_path) == known
+    ship_counts.main(["check", str(tmp_path), "--kept"])
+    again = json.loads((tmp_path / "check.json").read_text())[0]
+    assert again == row | {
+        "reported_long": 2,
+        "reported_long_marked": 2,
+        "long_on_long_ship": 3,
+        "measured": [[280.0, 290.0], [270.0, 275.0]],
+    }
+    out = capsys.readouterr().out
+    assert "2020-01-05     4                         2               2" in out
+    # A day checked by another limit for scattered clouds is compared by that limit only.
+    (tmp_path / "check.json").write_text(json.dumps([row]))
+    ship_counts.main(["check", str(tmp_path), "--kept", "--cloud-km2", "0"])
+    assert json.loads((tmp_path / "check.json").read_text()) == [row]
+    rows = [row | {"cloud_km2": 0.0}]
+    rows += [
+        rows[0]
+        | {"day": f"2019-01-0{n}", "count": n, "reported": n}
+        | {"long": n}
+        | {"reported_long": 4 - n}
+        for n in (1, 2, 3)
+    ]
+    rows[3]["cloud_km2"] = 10.0  # and is not in the rank correlation of the others
+    (tmp_path / "check.json").write_text(json.dumps(rows))
+    capsys.readouterr()
+    ship_counts.main(["check", str(tmp_path), "--kept", "--cloud-km2", "0"])
+    out = capsys.readouterr().out
+    assert "rank correlation of long and reported long ships over 3 days: -0.87" in out
+    assert json.loads((tmp_path / "check.json").read_text())[-1] == again | {"cloud_km2": 0.0}
 
 
 def test_scattered_clouds_are_the_small_patches_at_sea_without_a_detection():
@@ -604,3 +700,96 @@ def test_a_shape_is_measured_along_its_long_axis_and_a_wake_reaches_beyond_it():
     assert is_long(shape) and is_long(shape | {"length_m": 420.0})
     assert not is_long(shape | {"length_m": 261.9}) and not is_long(shape | {"length_m": 420.1})
     assert not is_long(shape | {"beyond_m": 40.1}) and not is_long({"length_m": None})
+
+
+def _shape(length_m=300.0, beyond_m=0.0, at=None):
+    return {"at": at, "length_m": length_m, "width_m": 45.0, "beyond_m": beyond_m}
+
+
+def _shapes(found, shapes):
+    """What `fetch` keeps of a day's shapes: each at its detection, unless it says where."""
+    kept = []
+    for d, shape in zip(found, shapes, strict=True):
+        shape = shape or {"length_m": None}
+        kept.append(
+            {"x": d["x"], "y": d["y"]} | shape | {"at": shape.get("at") or [d["x"], d["y"]]}
+        )
+    return {"items": [], "shapes": kept}
+
+
+def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(tmp_path, capsys):
+    days = []
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "shapes").mkdir()
+    for n in range(12):
+        day = f"2020-{1 + n // 3:02d}-{1 + 5 * (n % 3):02d}"
+        # A mole that measures long on every day, a tanker, a boat with a wake, something
+        # too long for a ship, a long shape under the threshold, and a detection on no shape.
+        found = [_ship(300, 300), _ship(600, 300), _ship(900, 300), _ship(1200, 300)]
+        found += [_ship(1500, 300, score=0.2), _ship(1800, 300)]
+        shapes = [_shape(), _shape(240.0), _shape(310.0, 150.0), _shape(900.0), _shape(), None]
+        # From March on, n - 4 long ships with estimated lengths of 60 m, each marked at both
+        # ends, 250 m apart: one shape.
+        for k in range(n - 4 if n >= 6 else 0):
+            found += [_ship(100 * k, 1000, 60.0), _ship(100 * k + 25, 1000, 60.0, score=0.5)]
+            shapes += [_shape(330.0, at=[100 * k + 12, 1000])] * 2
+        (tmp_path / "reports" / f"{day}.json").write_text(json.dumps({"detections": found}))
+        kept = _shapes(found, shapes)
+        (tmp_path / "shapes" / f"{day}.json").write_text(json.dumps(kept))
+        days.append({"day": day, "clear": 0.95, "counted": True, "scattered": 0})
+    (tmp_path / "days.json").write_text(json.dumps(_index(days)))
+    rows = count_days(tmp_path)
+    assert [r["long"] for r in rows] == [0, 0, 0, 0, 0, 0, 2, 3, 4, 5, 6, 7]
+    # What lies in the same place every day is fixed, and the short estimates are not large.
+    assert {(r["large"], r["fixed"], r["count"]) for r in rows} == {(5, 5, 0)}
+
+    command = ["report", str(tmp_path), "--usual", "2020-01-01", "2020-04-30", "--days"]
+    ship_counts.main([*command, "--usual-long", "2020-01-01", "2020-02-28"])
+    out = capsys.readouterr().out
+    long = out[out.index("long ships: shapes of 262 to 420 m without a wake") :]
+    # Usual: 0 on six days; a month is unusual above 5, and April's median is 6.
+    assert "usual, on 6 days from 2020-01-01 to 2020-02-28: median 0; " in long
+    assert "a month is unusual with a median above 5.0" in long
+    assert "2020-03     3     3.0\n2020-04     3     6.0  unusual\n" in long
+    assert "day         clear  clouds  detections  large  fixed  count  long\n" in long
+    assert "2020-04-11    95%       0          19      5      5      0     7\n" in long
+    saved = json.loads((tmp_path / "counts.json").read_text())
+    assert saved["long"]["usual"] == ["2020-01-01", "2020-02-28"] and saved["long"]["limit"] == 5
+    assert (saved["long"]["from_m"], saved["long"]["to_m"], saved["long"]["wake_m"]) == (
+        262,
+        420,
+        40,
+    )
+    assert [m["median"] for m in saved["long"]["months"]] == [0, 0, 3, 6]
+    assert [m["unusual"] for m in saved["long"]["months"]] == [False, False, False, True]
+    assert [r["long"] for r in saved["days"]] == [r["long"] for r in rows]
+    # Without days of their own, the long ships take the count's usual days: with January to
+    # April the median is 1 and the limit 6, and April is not above it.
+    ship_counts.main(command)
+    out = capsys.readouterr().out
+    assert "usual, on 12 days from 2020-01-01 to 2020-04-30: median 1; " in out
+    assert "median above 6.0" in out and "2020-04     3     6.0\n" in out
+    # Without usual days there is no limit, and --low is the count's alone.
+    ship_counts.main(["report", str(tmp_path), "--usual-long", "2020-01-01", "2020-02-28"])
+    assert "2020-04     3     6.0  unusual\n" in capsys.readouterr().out
+    ship_counts.main(["report", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "2020-04     3     6.0\n" in out and "usual" not in out
+    assert json.loads((tmp_path / "counts.json").read_text())["long"]["limit"] is None
+    ship_counts.main(["report", str(tmp_path), "--usual", "2020-01-01", "2020-01-31", "--low"])
+    assert "low" not in capsys.readouterr().out.split("long ships")[1]
+    with pytest.raises(SystemExit, match="no counted day from 2021-01-01"):
+        ship_counts.main(["report", str(tmp_path), "--usual-long", "2021-01-01", "2021-02-28"])
+
+    capsys.readouterr()
+    # Shapes of another report are an error; without all its shapes a folder has no long count.
+    wrong = json.loads((tmp_path / "shapes" / "2020-01-01.json").read_text())
+    wrong["shapes"][0]["x"] += 1
+    (tmp_path / "shapes" / "2020-01-01.json").write_text(json.dumps(wrong))
+    with pytest.raises(SystemExit, match="not those of this report"):
+        count_days(tmp_path)
+    (tmp_path / "shapes" / "2020-01-01.json").unlink()
+    assert all("long" not in r for r in count_days(tmp_path))
+    ship_counts.main(command)
+    out = capsys.readouterr().out
+    assert "long" not in out and "long" not in json.loads((tmp_path / "counts.json").read_text())

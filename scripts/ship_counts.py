@@ -32,7 +32,10 @@ estimate of a length stops rising near 190 m, so it can't tell a ship of 300 m f
 foam are small too. Of two detections within 200 m only the better counts, and places with
 a detection of any length on most days (platforms, moles) are left out. With --usual it
 sets the usual range on the days of that period and marks the months whose median count
-lies above it, and with --low those as far under the usual median too.
+lies above it, and with --low those as far under the usual median too. Where the shapes
+were measured it counts the long ships as well: the shapes of 262 to 420 m without a wake,
+each once, which stand for ships of 260 m and more lying still or moving slowly. Their
+months are set against their own usual range, of the days --usual-long names.
 
 `check` compares the count of a counted day with the ships that reported by AIS that day (a
 daily file as `scripts/sentinel1_ais.py ais` takes it): those on the clear open sea of the
@@ -43,7 +46,10 @@ around the pass is left out: the files have gaps. A ship without a length in its
 takes the one it reports in another of the files given. It also sets the length estimated
 for each reporting ship beside the one it reports, by class of reported length. With
 --cloud-km2 0 a day that the rule for scattered clouds leaves out can be checked too; days
-checked by different rules are kept apart in the rank correlation.
+checked by different rules are kept apart in the rank correlation. Where the shapes were
+measured, the long ships are compared with the reporting ships of 260 m and more, and the
+measured lengths are set beside the reported ones. --kept does that for the days checked
+before, from the ship reports kept of them, without their files.
 
 `dataset` puts the reports, passes and counts of one or more places into dist/ship-counts
 with a dataset card, without this computer's paths:
@@ -106,6 +112,7 @@ SHAPE_SHARE = 0.25  # and of it the part this bright against its brightest tenth
 SHAPE_M = 50.0  # a detection's shape lies on it or this close
 LONG_M = (262.0, 420.0)  # a long ship's shape measures this: one of 260 m and more, and no more
 WAKE_M = 40.0  # than this of the area lies beyond the shape along it: farther is a wake
+LONG_SHIP_M = 260.0  # the reported length the long shapes are compared with
 LENGTH_M = 100.0  # the shortest estimated length that is counted
 TWICE_M = 200.0  # two detections this close are one ship
 FIXED_M = 50.0  # a fixed place has a detection this close
@@ -162,9 +169,17 @@ One folder per place:
   estimated length in meters and its score. The detector's threshold is {threshold:g}; the reports
   also hold what scored under it, down to {floor:g}. `provenance` holds the checksums of the
   files it read and of the model.
+- `shapes/<day>.json`, where a place has them: for each detection of the day's report, in its
+  order and with its `x` and `y`, the bright shape measured at it in the image's near-infrared
+  band. `at` is the shape's middle, `length_m` its length along its long axis, `width_m` its
+  mean width, and `beyond_m` how far the bright area around it reaches beyond it along that
+  axis: a wake is fainter than a hull and trails behind it. `length_m` is null where there
+  is no shape, and detections on the same shape have the same entry.
+  `items` are the products the shapes were measured in.
 - `counts.json`: the count of each counted day and the median of each month, as
   `scripts/ship_counts.py report` wrote them, and the searched days left out for their
-  scattered clouds.
+  scattered clouds. Where a place has shapes, each day also has its count of long ships
+  (`long`), and `long` holds their months.
 - `check.json`, where a place has one: for some days, the count beside the ships that
   reported by AIS on the clear open sea when the satellite passed, as `scripts/ship_counts.py
   check` wrote it. `reported` are those of {length:g} m and more, `reported_counted` those of
@@ -172,7 +187,11 @@ One folder per place:
   close to a reporting ship of any length. `lengths` holds, for each of the `reported` ships
   with a detection that close, the length it reports and the longest estimated there. A day
   that `counts.json` leaves out for its scattered clouds was checked with every searched day
-  counted (`cloud_km2` of 0).
+  counted (`cloud_km2` of 0). Where a place has shapes: `long` is the day's count of long ships,
+  `reported_long` the ships of {long_ship:g} m and more that reported, `reported_long_marked`
+  those of them with a long shape within {twice:g} m, `long_on_long_ship` and `long_on_any_ship`
+  the long shapes that close to such a ship and to any reporting ship, and `measured` holds,
+  like `lengths`, the length each ship reports and the longest measured there.
 
 ## What a count is
 
@@ -184,6 +203,13 @@ other only the better counts, and places with a detection of any length within {
 It is not a number of ships. Lengths are estimates, large ships underway are found less often
 than ships at anchor, a fast boat's wake can make it count as large, and ships at quays are not
 looked for.
+
+The estimated length is far too short for ships of 250 m and more. The count of long ships
+takes the measured shapes instead: the detections with a score of {threshold:g} and more whose
+shape measures {long_from:g} to {long_to:g} m, with at most {wake:g} m of bright area beyond it,
+each shape once, without fixed places. It stands for the ships of {long_ship:g} m and more that
+lie still or move slowly: a long ship underway with a wake is left out, like a shorter ship
+whose wake makes its shape long.
 
 ## Repeating a day
 
@@ -480,6 +506,32 @@ def large(report: dict, threshold: float, length_m: float = LENGTH_M) -> np.ndar
     return points[once(points, scores)]
 
 
+def measured(out: Path, days: list[str]) -> dict[str, list[dict]] | None:
+    """The shapes `fetch` measured on each of ``days``, None unless it did on all of them."""
+    files = [out / "shapes" / f"{day}.json" for day in days]
+    if not all(file.exists() for file in files):
+        return None
+    return {d: json.loads(f.read_text())["shapes"] for d, f in zip(days, files, strict=True)}
+
+
+def with_shapes(report: dict, shapes: list[dict], threshold: float) -> list[tuple[dict, dict]]:
+    """A report's detections at the threshold, each with its measured shape."""
+    found = report["detections"]
+    if [(d["x"], d["y"]) for d in found] != [(s["x"], s["y"]) for s in shapes]:
+        sys.exit("the shapes are not those of this report: `fetch` measures them")
+    return [(d, s) for d, s in zip(found, shapes, strict=True) if d["score"] >= threshold]
+
+
+def long_ships(report: dict, shapes: list[dict], threshold: float) -> np.ndarray:
+    """A report's long ships by their measured shapes: ``(N, 2)`` x and y in pixels of each
+    long shape's middle. A shape counts once, however many detections lie on it: on a long
+    hull two can lie farther apart than ``TWICE_M``. The estimated length plays no part: it
+    is far too short for long ships."""
+    found = with_shapes(report, shapes, threshold)
+    middles = dict.fromkeys(tuple(shape["at"]) for _, shape in found if is_long(shape))
+    return np.array(list(middles), float).reshape(-1, 2)
+
+
 def marks(report: dict, threshold: float) -> np.ndarray:
     """A report's detections of every length: ``(N, 2)`` x and y in pixels."""
     found = [[d["x"], d["y"]] for d in report["detections"] if d["score"] >= threshold]
@@ -517,12 +569,14 @@ def usual_limit(counts: list[float]) -> tuple[float, float]:
     return middle, max(middle + SPREADS * spread, middle + AT_LEAST)
 
 
-def by_month(rows: list[dict], limit: float | None, low: float | None = None) -> list[dict]:
+def by_month(
+    rows: list[dict], limit: float | None, low: float | None = None, of: str = "count"
+) -> list[dict]:
     """Each month's days, median count and whether that is unusual: it takes two days. With
-    ``low``, a month is also marked if its median lies under that."""
+    ``low``, a month is also marked if its median lies under that. ``of`` names the count."""
     months: dict[str, list[int]] = {}
     for row in rows:
-        months.setdefault(row["day"][:7], []).append(row["count"])
+        months.setdefault(row["day"][:7], []).append(row[of])
     table = []
     for month, counts in sorted(months.items()):
         middle = float(np.median(counts))
@@ -549,16 +603,19 @@ def searched(index: dict, out: Path, cloud_km2: float = SEA_KM2_A_CLOUD) -> list
 
 def counted(
     out: Path, length_m: float = LENGTH_M, cloud_km2: float = SEA_KM2_A_CLOUD
-) -> tuple[list[dict], list[np.ndarray]]:
+) -> tuple[list[dict], list[np.ndarray], list[np.ndarray] | None]:
     """The counted days of a `fetch` folder with their counts, and each day's counted
     detections as ``(N, 2)`` x and y. A searched day with too many scattered clouds is not
-    counted, and fixed places are those of the counted days."""
+    counted, and fixed places are those of the counted days. Where `fetch` measured the
+    shapes, each day also has its count of long ships (``long``), and their places are
+    given third; None otherwise."""
     index = json.loads((out / "days.json").read_text())
     rows = [dict(row) for row in searched(index, out, cloud_km2) if not row["cloudy"]]
     reports = [json.loads((out / "reports" / f"{r['day']}.json").read_text()) for r in rows]
     limit = index["threshold"]
     points = [large(report, limit, length_m) for report in reports]
-    fixed_places = at_fixed_places(points, [marks(report, limit) for report in reports])
+    marked = [marks(report, limit) for report in reports]
+    fixed_places = at_fixed_places(points, marked)
     for row, report, ships, fixed in zip(rows, reports, points, fixed_places, strict=True):
         del row["cloudy"]
         row |= {
@@ -567,7 +624,15 @@ def counted(
             "fixed": int(fixed.sum()),
             "count": int((~fixed).sum()),
         }
-    return rows, [ships[~fixed] for ships, fixed in zip(points, fixed_places, strict=True)]
+    kept = [ships[~fixed] for ships, fixed in zip(points, fixed_places, strict=True)]
+    shapes = measured(out, [row["day"] for row in rows])
+    if shapes is None:
+        return rows, kept, None
+    long = [long_ships(r, shapes[row["day"]], limit) for r, row in zip(reports, rows, strict=True)]
+    long = [ships[~fixed] for ships, fixed in zip(long, at_fixed_places(long, marked), strict=True)]
+    for row, ships in zip(rows, long, strict=True):
+        row["long"] = len(ships)
+    return rows, kept, long
 
 
 def count_days(
@@ -605,20 +670,46 @@ def report(args) -> None:
     for m in months:
         what = "  unusual" if m["unusual"] else "  unusually low" if m.get("low") else ""
         print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}{what}")
+    long = long_report(rows, args.usual_long or args.usual) if rows and "long" in rows[0] else None
     if args.days:
-        print("day         clear  clouds  detections  large  fixed  count")
+        print("day         clear  clouds  detections  large  fixed  count" + "  long" * bool(long))
         for r in rows:
             clouds = r.get("scattered", "")  # not there in a window fetched before
             print(
                 f"{r['day']}  {r['clear']:5.0%}  {clouds:>6}  {r['detections']:10d}  "
                 f"{r['large']:5d}  {r['fixed']:5d}  {r['count']:5d}"
+                + (f"  {r['long']:4d}" if long else "")
             )
     result = {"length_m": args.length, "usual": args.usual, "usual_median": middle}
     result |= {"limit": limit, "months": months, "days": rows, "left_out": left_out}
     result |= {"cloud_km2": args.cloud_km2, "scattered_clouds": cloudy}
     if args.low:
         result["low_limit"] = low
+    if long:
+        result["long"] = long
     (args.folder / "counts.json").write_text(json.dumps(result, indent=1))
+
+
+def long_report(rows: list[dict], usual: list[str] | None) -> dict:
+    """Print the long ships of each month, by the rule the count has, and return what
+    counts.json keeps of them."""
+    middle = limit = None
+    print(f"long ships: shapes of {LONG_M[0]:g} to {LONG_M[1]:g} m without a wake")
+    if usual:
+        days = [r["long"] for r in rows if usual[0] <= r["day"] <= usual[1]]
+        if not days:
+            sys.exit(f"no counted day from {usual[0]} to {usual[1]}")
+        middle, limit = usual_limit(days)
+        print(
+            f"usual, on {len(days)} days from {usual[0]} to {usual[1]}: median {middle:g}; "
+            f"a month is unusual with a median above {limit:.1f}"
+        )
+    months = by_month(rows, limit, of="long")
+    print("month    days  median")
+    for m in months:
+        print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}" + "  unusual" * m["unusual"])
+    shape = {"from_m": LONG_M[0], "to_m": LONG_M[1], "wake_m": WAKE_M}
+    return shape | {"usual": usual, "usual_median": middle, "limit": limit, "months": months}
 
 
 # --- against ship reports -------------------------------------------------------------
@@ -656,15 +747,21 @@ def reporting(out: Path, row: dict, archive: Path, index: dict) -> list[dict]:
     with its ``x`` and ``y`` in the window and whether that is on the clear open sea
     (``sea``), where the detector looks. Their reports around the pass are kept in
     ``out``/ais/<day>."""
-    from rasterio.transform import rowcol
-    from rasterio.warp import transform as to_grid
-
     folder = out / "ais" / row["day"]
     folder.mkdir(parents=True, exist_ok=True)
     bbox = index["bbox"]
     scene = {"start": row["seen"][0], "end": row["seen"][1], "orbit_state": "descending"}
     (folder / "scene.json").write_text(json.dumps(scene | {"bbox": bbox, "item_bbox": bbox}))
     extract_ais(archive, [folder])
+    return placed(out, row, index)
+
+
+def placed(out: Path, row: dict, index: dict) -> list[dict]:
+    """The ships of `reporting`, from the reports kept of a day checked before."""
+    from rasterio.transform import rowcol
+    from rasterio.warp import transform as to_grid
+
+    folder, bbox = out / "ais" / row["day"], index["bbox"]
     grid = window_grid(bbox)
     _, crs, transform, shape = grid
     sea = open_sea(np.load(out / "water.npy"), COAST_M) & clear_sky(
@@ -718,6 +815,38 @@ def estimated(found: list[dict], ships: list[dict], length_m: float = LENGTH_M) 
     return pairs
 
 
+def compare_long(marks: np.ndarray, ships: list[dict]) -> dict:
+    """A day's long ships by their shapes against the ships of ``LONG_SHIP_M`` and more
+    reporting on the clear open sea: how many those are, how many of them have a long shape
+    within ``TWICE_M``, and how many long shapes lie that close to a ship that long, or to
+    any reporting ship."""
+    places = np.array([[s["x"], s["y"]] for s in ships], float).reshape(-1, 2)
+    long = np.array([s["length"] for s in ships], float) >= LONG_SHIP_M
+    sea = np.array([s["sea"] for s in ships], bool)
+    apart = np.hypot(*(marks[:, None, :] - places[None, :, :]).transpose(2, 0, 1)) * PIXEL_M
+    near = apart <= TWICE_M
+    return {
+        "long": len(marks),
+        "reported_long": int((long & sea).sum()),
+        "reported_long_marked": int(near[:, long & sea].any(axis=0).sum()),
+        "long_on_long_ship": int(near[:, long].any(axis=1).sum()),
+        "long_on_any_ship": int(near.any(axis=1).sum()),
+    }
+
+
+def kept_lengths(out: Path) -> dict[str, float]:
+    """The length of each ship that reports one on a day whose ship reports are kept."""
+    import csv
+
+    lengths = {}
+    for file in sorted((out / "ais").glob("*/ais.csv")):
+        with file.open(newline="") as rows:
+            for row in csv.DictReader(rows):
+                if float(row["length"] or 0) > 0:  # not one that is missing or not a number
+                    lengths[row["mmsi"]] = float(row["length"])
+    return lengths
+
+
 def by_length(pairs: list[list], edges: tuple = LENGTH_EDGES_M) -> list[tuple]:
     """Reported and estimated lengths by class of reported length: ``(from, to, ships,
     median estimate)`` for each class that has a ship."""
@@ -730,12 +859,31 @@ def by_length(pairs: list[list], edges: tuple = LENGTH_EDGES_M) -> list[tuple]:
     return table
 
 
+def check_long(out: Path, day: str, long: np.ndarray, ships: list[dict], index: dict) -> dict:
+    """What `check` keeps of a day's long ships: `compare_long`, and for each reporting ship
+    of the counted length with a detection within ``TWICE_M`` the length it reports and the
+    longest measured there (``measured``)."""
+    report = json.loads((out / "reports" / f"{day}.json").read_text())
+    shapes = json.loads((out / "shapes" / f"{day}.json").read_text())["shapes"]
+    found = [s for _, s in with_shapes(report, shapes, index["threshold"]) if s["length_m"]]
+    return compare_long(long, ships) | {"measured": estimated(found, ships)}
+
+
+def print_lengths(results: list[dict], of: str, name: str) -> None:
+    lengths = [pair for r in results for pair in r.get(of, [])]
+    if lengths:
+        print(f"reported length  ships  {name} length, median")
+        for low, high, ships, median in by_length(lengths):
+            span = f"{low:g} to {high:g} m" if np.isfinite(high) else f"{low:g} m and more"
+            print(f"{span:15s}  {ships:5d}  {median:7.0f} m")
+
+
 def check(args) -> None:
     from scipy.stats import spearmanr
 
     index = json.loads((args.folder / "days.json").read_text())
-    rows, kept = counted(args.folder, args.length, args.cloud_km2)
-    if not args.archives:
+    rows, kept, long = counted(args.folder, args.length, args.cloud_km2)
+    if not args.archives and not args.kept:
         for day in check_days(rows):
             count = next(row["count"] for row in rows if row["day"] == day)
             print(f"{day}  count {count}")
@@ -743,6 +891,19 @@ def check(args) -> None:
     saved = args.folder / "check.json"
     results = {r["day"]: r for r in (json.loads(saved.read_text()) if saved.exists() else [])}
     marks = {row["day"]: (row, points) for row, points in zip(rows, kept, strict=True)}
+    long = dict(zip(marks, long, strict=True)) if long else {}
+    # Days checked by another rule for scattered clouds are counted otherwise: not mixed.
+    same = lambda r: r.get("cloud_km2", SEA_KM2_A_CLOUD) == args.cloud_km2  # noqa: E731
+    if args.kept:
+        if not long:
+            sys.exit(f"{args.folder} has no shapes: `fetch` measures them")
+        lengths = kept_lengths(args.folder)
+        for day in [d for d, r in results.items() if same(r) and d in marks]:
+            ships = placed(args.folder, marks[day][0], index)
+            for ship in ships:
+                if np.isnan(ship["length"]) and ship["mmsi"] in lengths:
+                    ship["length"] = lengths[ship["mmsi"]]
+            results[day] |= check_long(args.folder, day, long[day], ships, index)
     files = {"-".join(re.findall(r"\d+", a.stem)[:3]): a for a in args.archives}
     for day, archive in files.items():
         if day not in marks:
@@ -766,6 +927,8 @@ def check(args) -> None:
         found = json.loads((args.folder / "reports" / f"{day}.json").read_text())["detections"]
         found = [d for d in found if d["score"] >= index["threshold"]]
         results[day] |= {"cloud_km2": args.cloud_km2, "lengths": estimated(found, ships)}
+        if long:
+            results[day] |= check_long(args.folder, day, long[day], ships, index)
     saved.write_text(json.dumps([results[d] for d in sorted(results)], indent=1))
     print(
         "day         count  reported  of them counted  count on a large ship  on any ship  unknown"
@@ -776,18 +939,32 @@ def check(args) -> None:
             f"{day}  {r['count']:5d}  {r['reported']:8d}  {r['reported_counted']:15d}  "
             f"{r['on_large_ship']:21d}  {r['on_any_ship']:11d}  {r['of_unknown_length']:7d}"
         )
-    # Days checked by another rule for scattered clouds are counted otherwise: not mixed.
-    alike = [r for r in results.values() if r.get("cloud_km2", SEA_KM2_A_CLOUD) == args.cloud_km2]
+    alike = [r for r in results.values() if same(r)]
     if len(alike) >= 3:
         pairs = [(r["count"], r["reported"]) for r in alike]
         rank = spearmanr(*zip(*pairs, strict=True)).statistic
         print(f"rank correlation of count and reported ships over {len(pairs)} days: {rank:.2f}")
-    lengths = [pair for r in results.values() for pair in r.get("lengths", [])]
-    if lengths:
-        print("reported length  ships  estimated length, median")
-        for low, high, ships, median in by_length(lengths):
-            span = f"{low:g} to {high:g} m" if np.isfinite(high) else f"{low:g} m and more"
-            print(f"{span:15s}  {ships:5d}  {median:7.0f} m")
+    print_lengths(list(results.values()), "lengths", "estimated")
+    with_long = [results[day] for day in sorted(results) if "long" in results[day]]
+    if with_long:
+        print(
+            f"day         long  reported, {LONG_SHIP_M:g} m and more  of them marked  "
+            "long on such a ship  on any ship"
+        )
+    for r in with_long:
+        print(
+            f"{r['day']}  {r['long']:4d}  {r['reported_long']:24d}  "
+            f"{r['reported_long_marked']:14d}  {r['long_on_long_ship']:19d}  "
+            f"{r['long_on_any_ship']:11d}"
+        )
+    alike = [r for r in with_long if same(r)]
+    if len(alike) >= 3:
+        pairs = [(r["long"], r["reported_long"]) for r in alike]
+        rank = spearmanr(*zip(*pairs, strict=True)).statistic
+        print(
+            f"rank correlation of long and reported long ships over {len(pairs)} days: {rank:.2f}"
+        )
+    print_lengths(with_long, "measured", "measured")
 
 
 def portable(report: dict, day: str) -> dict:
@@ -828,6 +1005,9 @@ def dataset(folders: list[Path], out: Path) -> dict:
             here += sum(d["score"] >= index["threshold"] for d in report["detections"])
             text = json.dumps(portable(report, day), indent=1)
             (out / folder.name / "reports" / f"{day}.json").write_text(text)
+            if (folder / "shapes" / f"{day}.json").exists():
+                (out / folder.name / "shapes").mkdir(exist_ok=True)
+                shutil.copy(folder / "shapes" / f"{day}.json", out / folder.name / "shapes")
         every = [row["day"] for row in index["days"]]
         box = ", ".join(f"{v:g}" for v in index["bbox"])
         rows.append(
@@ -851,6 +1031,10 @@ def dataset(folders: list[Path], out: Path) -> dict:
         clear=CLEAR,
         sea=SEA_KM2_A_CLOUD,
         cloud=CLOUD_PX * PIXEL_M**2 / 1e6,
+        long_ship=LONG_SHIP_M,
+        long_from=LONG_M[0],
+        long_to=LONG_M[1],
+        wake=WAKE_M,
         years=years[0] if len(years) == 1 else f"{years[0]} to {years[-1]}",
     )
     (out / "README.md").write_text(card)
@@ -876,6 +1060,8 @@ def main(argv: list[str] | None = None) -> None:
     show.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
     show.add_argument("--usual", nargs=2, metavar=("FROM", "TO"), help="the days that are usual")
     show.add_argument("--low", action="store_true", help="mark months far under the usual too")
+    usual_long = "the days that are usual for the long ships, if other than --usual"
+    show.add_argument("--usual-long", nargs=2, metavar=("FROM", "TO"), help=usual_long)
     show.add_argument("--days", action="store_true", help="list each day too")
     clouds = "open sea to one scattered cloud, km²; with 0 every searched day is counted"
     show.add_argument("--cloud-km2", type=float, default=SEA_KM2_A_CLOUD, help=clouds)
@@ -884,6 +1070,8 @@ def main(argv: list[str] | None = None) -> None:
     test.add_argument("archives", type=Path, nargs="*", help="AIS files, each of a counted day")
     test.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
     test.add_argument("--cloud-km2", type=float, default=SEA_KM2_A_CLOUD, help=clouds)
+    again = "compare the long ships of the days checked before, from their kept ship reports"
+    test.add_argument("--kept", action="store_true", help=again)
     share = commands.add_parser("dataset", help="reports and counts as a dataset to publish")
     share.add_argument("folders", type=Path, nargs="+", help="`fetch` folders with their counts")
     share.add_argument("--out", type=Path, default=ROOT / "dist" / "ship-counts")
