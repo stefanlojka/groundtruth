@@ -643,8 +643,8 @@ What this doesn't show:
   held-back scenes, but an earlier trial of both was also run on the test airports (608 and
   614 found, at the 32-bit threshold).
 
-The 8-bit Sentinel-2 ship detector is with the models in the Space, and releases after
-0.6.0 include it; the web demo doesn't use it. The 8-bit plane detector is in neither. In
+The 8-bit Sentinel-2 ship detector is with the models in the Space, and releases from
+0.6.1 include it; the web demo doesn't use it. The 8-bit plane detector is in neither. In
 the browser it is no faster: on
 one thread of ONNX Runtime Web's WebAssembly, which the demo uses where there is no WebGPU,
 a tile of the Haneda test scene took 1.7 s with the 8-bit model and 1.6 s with the 32-bit one
