@@ -204,10 +204,13 @@ Optional goals, as time allows, each with its own evaluation published:
   predictions: only 18 of 33 reporting long ships were marked. With the cut moved from 270
   to 262 m, a second check on eight fresh days the count uses held in all four, with 33 of
   37 marked and 6 of 39 marks off a long ship. Long ships underway are left out by design,
-  and on cloudy days some hulls stand out only in part. Still open: a check of the long
-  ships at San Pedro Bay against ship reports in the months of the queue; a sign of a
-  cloudy day that orders days better than the cloud map's small clouds; and training on
-  rougher seas.
+  and some measure short. At San Pedro Bay a third check on eight days held in all four,
+  with 102 of 115 reporting long ships marked and 11 of 113 marks off one. Looked at
+  afterwards, the ships measuring short off Galveston are mostly reports whose name and
+  size don't fit the ship in the image, and at San Pedro Bay decks that don't stand 10
+  spreads over a sea with glint or waves. Still open: whether the sea's spread tells a day
+  the measure fails on, better than the cloud map's small clouds; the measure at a seam of
+  two image tiles; and training on rougher seas.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
