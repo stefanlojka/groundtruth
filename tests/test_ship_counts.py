@@ -437,6 +437,16 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     ship_counts.main(["check", str(tmp_path), str(archive)])
     assert "2020-01-05: no ship reported in the window around the pass" in capsys.readouterr().out
     assert json.loads((tmp_path / "check.json").read_text()) == []
+    # Nor does one with a gap of two hours there, though its ships lie still on either side.
+    apart = "\n".join([header, *lines]).replace("T17:04", "T16:04").replace("T17:07", "T18:07")
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("AIS_2020_01_05.csv", apart + "\n")
+    index = json.loads((tmp_path / "days.json").read_text())
+    assert len(ship_counts.reporting(tmp_path, day, archive, index)) == 5  # placed all the same
+    capsys.readouterr()
+    ship_counts.main(["check", str(tmp_path), str(archive)])
+    assert "2020-01-05: no ship reported in the window around the pass" in capsys.readouterr().out
+    assert json.loads((tmp_path / "check.json").read_text()) == []
     index = _index([day | {"scattered": 9}, later], bbox)  # 30 km² of sea: three clouds pass
     (tmp_path / "days.json").write_text(json.dumps(index | {"sea_km2": 30.0}))
     with zipfile.ZipFile(archive, "w") as z:

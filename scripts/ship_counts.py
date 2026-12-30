@@ -78,10 +78,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 from sentinel1_ais import (  # noqa: E402
+    AIS_WINDOW,
     COAST_M,
     HTTP_OPTIONS,
     STAC,
     _get_json,
+    _time,
     extract_ais,
     lengths_in,
     open_sea,
@@ -793,6 +795,19 @@ def reporting(out: Path, row: dict, archive: Path, index: dict) -> list[dict]:
     return placed(out, row, index)
 
 
+def reports_at_pass(folder: Path) -> int:
+    """How many of a checked day's kept reports were sent when the satellite passed, within
+    ``AIS_WINDOW`` of it. With none, the day's file has a gap there: the ships are placed
+    from reports up to two hours off, which says where those lying still were and too
+    little of the others."""
+    import csv
+
+    scene = json.loads((folder / "scene.json").read_text())
+    first, last = _time(scene["start"]) - AIS_WINDOW, _time(scene["end"]) + AIS_WINDOW
+    with (folder / "ais.csv").open(newline="") as rows:
+        return sum(first <= _time(row["time"]) <= last for row in csv.DictReader(rows))
+
+
 def placed(out: Path, row: dict, index: dict) -> list[dict]:
     """The ships of `reporting`, from the reports kept of a day checked before."""
     from rasterio.transform import rowcol
@@ -959,7 +974,8 @@ def check(args) -> None:
         before = json.loads(looked_up.read_text()) if looked_up.exists() else {}
         looked_up.write_text(json.dumps(before | elsewhere))
     for day, ships in there.items():
-        if not ships:  # a gap in the file, not an empty sea
+        # A gap in the file, not an empty sea: no ship at all, or none reporting at the pass.
+        if not ships or not reports_at_pass(args.folder / "ais" / day):
             print(f"{day}: no ship reported in the window around the pass; left out")
             results.pop(day, None)
             continue
