@@ -183,11 +183,22 @@ Optional goals, as time allows, each with its own evaluation published:
   correlation of count and reporting large ships is 0.87, and the count is within a quarter
   of that number on seven of the eight (see
   [a rule for scattered clouds](../README.md#a-rule-for-scattered-clouds)). The rule costs
-  half the searched days off Galveston and 48 of 127 at San Pedro Bay. No month off
-  Galveston is unusual, though the container ships at anchor for Houston rose from about 5
-  to 28 in 2022: tankers are most of the ships there and vary by more. Still open: telling
-  kinds of ship apart, a limit for scattered clouds that is measured and not chosen,
-  and training on rougher seas.
+  half the searched days off Galveston and 48 of 127 at San Pedro Bay, and a third check
+  didn't show what it buys: on eight of the days it leaves out the count is within the same
+  margin on seven, and the detections on no ship don't rise with the number of small clouds.
+  Those days have more errors of both kinds, which cancel. No month off Galveston is
+  unusual, though the container ships at anchor for Houston rose from about 5 to 28 in
+  2022: tankers are most of the ships there and vary by more. The saved reports can't tell
+  the kinds apart: the detector's estimated length stops rising near 190 m, so ships of
+  300 m are estimated like ships of 200 m, and the container ships don't lie in a place of
+  their own. A length measured from the bright shape in the image does: on eight days
+  it wasn't developed on, its median error is 5%, and 34 of 38 reporting ships of 260 m
+  and more measure 270 m and more, with 3 of 361 shorter ones. A day's count of such
+  shapes is within 3 of the reporting long ships on seven of the eight days, though it
+  orders the days less well than predicted, as the wakes of ships underway count into
+  the length. Still open: that measure in the count, with a rule for wakes, and the
+  series of long ships at both places; a sign of a cloudy day that orders days better
+  than the cloud map's small clouds; and training on rougher seas.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
