@@ -286,12 +286,14 @@ def test_us_reports_are_read_like_danish_ones(tmp_path):
     assert ships["3"]["length"] == 120.0
 
 
-def test_older_us_reports_come_as_a_zipped_table(tmp_path):
+# The files of early 2021 spell the last heading wrongly.
+@pytest.mark.parametrize("heading", ["TransceiverClass", "TranscieverClass"])
+def test_older_us_reports_come_as_a_zipped_table(tmp_path, heading):
     folder = tmp_path / "scene"
     folder.mkdir()
     (folder / "scene.json").write_text(json.dumps(INFO))
     header = "MMSI,BaseDateTime,LAT,LON,SOG,COG,Heading,VesselName,IMO,CallSign,VesselType,"
-    header += "Status,Length,Width,Draft,Cargo,TransceiverClass"
+    header += f"Status,Length,Width,Draft,Cargo,{heading}"
     rows = [
         "1,2026-12-13T01:00:00,56.0,11.0,1.0,90.0,90.0,NIGHT,,,70,0,100,,,,A",
         "3,2026-12-13T05:30:00,56.0,11.01,10.5,88.0,88.0,ONE,IMO1,CALL,70,0,120,20,,,A",

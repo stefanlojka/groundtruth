@@ -286,13 +286,15 @@ def _us_table_reports(archive: Path, windows: list[tuple]):
         reader = csv.reader(io.TextIOWrapper(z.open(member), encoding="utf-8", errors="replace"))
         header = next(reader)
         col = {name: header.index(name) for name in header}
+        # The files of early 2021 spell this heading "TranscieverClass".
+        (kind,) = [n for n in header if n in ("TransceiverClass", "TranscieverClass")]
         spans = [(first.isoformat()[:19], last.isoformat()[:19]) for first, last, _, _ in windows]
         for row in reader:
             text = row[col["BaseDateTime"]]
             # Compared as text first: a day has millions of rows, most from other hours.
             if not any(first <= text <= last for first, last in spans):
                 continue
-            if row[col["TransceiverClass"]] not in ("A", "B"):
+            if row[col[kind]] not in ("A", "B"):
                 continue
             when = datetime.fromisoformat(text).replace(tzinfo=UTC)
             values = [when.isoformat(), row[col["MMSI"]]]
