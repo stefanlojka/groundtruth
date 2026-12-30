@@ -635,7 +635,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 270 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 273 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1423,12 +1423,14 @@ What it doesn't show:
   and this is one bay with a large and well-reported change.
   [Off Galveston](#the-same-count-off-galveston), where nothing was known beforehand, the
   count first failed its check, and a change among container ships there doesn't show
-  in it.
+  in it. [A count of long ships](#a-count-of-long-ships) by their measured shapes shows
+  a rise there and the queue here. Its first check, on cloudy days, held in one of four
+  predictions, and its second, with the cut moved, in all four.
 
 The reports of the searched days at both places, 228 in all, the lists of all passes, the
-counts and the checks are published as the
+counts, the checks and the shapes measured at each detection are published as the
 [groundtruth-ship-counts](https://huggingface.co/datasets/stefanlojka/groundtruth-ship-counts)
-dataset, 21 MB, so the count can be made again without reading an image. Each report holds
+dataset, 32 MB, so the count can be made again without reading an image. Each report holds
 the checksums of what the detector read, and `groundtruth verify` repeats a day from its
 report and the image read again: for 20 September 2021, with the report downloaded from the
 dataset, all 517 detections were found again with the same scores.
@@ -1708,17 +1710,190 @@ marks on no ship on 13 January 2022 lie in that day's gap in the ship reports. T
 have 1 to 8 long ships, so a wake or two changes their order. Over the 15 days the long
 count goes from 2, 4 and 1 on the three days of 2019 and 2020 to 11, 8 and 11 on the three
 of late 2022, where 1, 1 and 2 and then 11, 8 and 9 reported. That is the rise the port's
-reports describe, which the count of all large ships doesn't show. It isn't a series yet:
-the measure is not in `fetch`, it has no rule for wakes, and every counted day's image
-would have to be read again.
+reports describe, which the count of all large ships doesn't show. With a rule for wakes
+this became a count of its own.
+
+### A count of long ships
+
+`fetch` now measures the shape at every detection and keeps it beside the day's report. For
+the 228 passes searched before at both places, it read the near-infrared band and the cloud
+map again. `report` counts a day's long ships from them: the shapes of 262 to 420 m with no
+wake, each once however many detections lie on it, without fixed places. The lower limit
+was 270 m at first and moved to 262 m after two checks.
+
+**The rule for wakes.** A wake is fainter than the hull and trails behind it, so it stays
+out of the measured shape but belongs to the bright area around it. A long ship's area may
+reach at most 40 m beyond its shape along the shape's axis. On the 15 days with images, of
+256 shapes of 200 m and more on ships lying still, 3 reach farther; of 50 on ships at 5
+knots and more, 32 do. The upper limit of 420 m leaves out streaks: one of 710 m lay on no
+ship. On those 15 days, with the lower limit at 270 m, set against the 75 reporting ships
+of 260 m and more:
+
+| | Long shapes | of the 75 marked | On a shorter or unknown ship | On no ship | Rank correlation over the days |
+| --- | --- | --- | --- | --- | --- |
+| By length alone | 86 | 64 | 16 | 6 | 0.81 |
+| With the rule for wakes | 64 | 60 | 4 | 0 | 0.93 |
+
+The rule was built on these days, so that is no test of it. Its price is known: a long ship
+underway with a wake isn't counted. This is a count of long ships lying still or moving
+slowly, and of a class of length, not a kind of ship.
+
+**On eight cloudier days, with the cut at 270 m, one of four predictions held.** The test
+days are the eight that the rule for scattered clouds leaves out and whose ship reports
+were kept, so they are cloudier than the days the count uses. The predictions were written
+down before their images were measured:
+
+| Day | Long shapes | Reporting, 260 m and more | of them marked | Long shapes on such a ship | On any reporting ship |
+| --- | --- | --- | --- | --- | --- |
+| 18 January 2021 | 0 | 2 | 0 | 0 | 0 |
+| 22 February 2021 | 2 | 1 | 0 | 0 | 1 |
+| 8 May 2021 | 0 | 1 | 0 | 0 | 0 |
+| 12 July 2021 | 2 | 0 | 0 | 0 | 1 |
+| 29 December 2021 | 2 | 7 | 2 | 2 | 2 |
+| 7 February 2022 | 5 | 5 | 5 | 5 | 5 |
+| 13 April 2022 | 4 | 7 | 4 | 4 | 4 |
+| 28 April 2022 | 8 | 10 | 7 | 7 | 8 |
+
+- **The day's number is within the margin.** Within 3 or 25% of the reporting long ships on
+  seven of the eight days, where six were predicted. This held.
+- **More marks are wrong than predicted.** 5 of the 23 long shapes, 22%, lie on a shorter
+  or unknown ship or on none, where 15% or fewer was predicted. This failed.
+- **Fewer long ships are marked than predicted.** 18 of 33, 55%, where 70% and more was
+  predicted. This failed.
+- **The days are ordered less well than predicted.** Rank correlation 0.64, where 0.7 and
+  more was predicted. This failed.
+
+Looked at afterwards, the 15 long ships without a mark are of three kinds. Four are
+underway at 10 to 17 knots, which the rule leaves out on purpose. Five are ships of 260 to
+275 m lying still whose shape measures 260 to 267 m: measured right, and under the cut. The
+class starts at 260 m and the cut was at 270 m, so a ship at the class's edge was lost when
+its measure was exact. And six lie still but measure 88 to 144 m where they report 288 to
+301 m: only a part of the hull stands out from the sea. Why wasn't looked into, as the
+images aren't kept; thin cloud is a guess. Of the 5 other marks, 2 are on no reporting
+ship, 2 at ships that report no length, and 1 on a tanker of 228 m at 10 knots whose wake
+is as bright as its hull. The measured length itself holds on these days: the reporting
+ships of 250 to 300 m measure a median of 265 m and those of 300 m and more 318 m, where
+the detector estimates 199 and 201 m.
+
+**With the cut at 262 m, all four held on eight fresh days.** The cut was set again on all
+23 days with ship reports. At 262 m, 86 of their 108 reporting long ships are marked and 14
+of 100 long shapes lie off one; at 270 m, 78 are marked and 9 of 87 lie off one; at 260 m
+and under, the marks on ships of some 250 m rise fast. With every day seen, that is no
+test. So eight more days were picked from the 38 counted days without ship reports, by the
+long count alone, spread evenly from the lowest to the highest, and their daily files were
+downloaded. Written down before the days were picked: the four predictions again, with 20%
+for the wrong marks, and that the tool's cut moves to 262 m only if the second and the
+third hold.
+
+| Day | Long shapes, 262 m | Reporting, 260 m and more | of them marked | Long shapes on such a ship | On any reporting ship |
+| --- | --- | --- | --- | --- | --- |
+| 6 September 2019 | 1 | 0 | 0 | 0 | 1 |
+| 24 January 2020 | 3 | 3 | 2 | 2 | 3 |
+| 15 September 2020 | 2 | 0 | 0 | 0 | 2 |
+| 3 January 2021 | 1 | 1 | 1 | 1 | 1 |
+| 6 August 2021 | 4 | 5 | 4 | 4 | 4 |
+| 14 November 2021 | 7 | 8 | 7 | 7 | 7 |
+| 8 April 2022 | 12 | 10 | 10 | 10 | 12 |
+| 26 August 2022 | 9 | 10 | 9 | 9 | 9 |
+
+- **The day's number is within the margin** on all eight days, at most 2 off. Six were
+  predicted. This held.
+- **Wrong marks:** 6 of the 39 long shapes, 15%, lie on a shorter or unknown ship, none on
+  no ship. 20% or fewer was predicted. This held.
+- **Long ships marked:** 33 of 37, 89%. 70% and more was predicted. This held.
+- **Order of the days:** rank correlation 0.94. 0.7 and more was predicted. This held.
+
+Looked at afterwards: these are days the count uses, less cloudy than those of the check
+before, and at 270 m they would have passed as well, with 28 of the 37 marked and 3 of 31
+long shapes off a long ship. So the new cut marks five more long ships here for three more
+wrong marks, and what failed before was mostly the cloudier days. On those, seen now and so
+no test, 262 m marks 22 of the 33 where 270 m marked 18, with 6 of 28 shapes off a long
+ship. Of the 6 wrong marks on the fresh days, 2 are on ships lying still that report no
+length, 1 on a tanker of 256 m, 2 on tankers at 10 knots and 1 beside a tug. Of the 4 long
+ships not marked, 2 are underway with a wake and 2 lie still and measure short. A
+by-product nobody predicted: on these eight days the count of all large ships is within
+25% or 5 of the reporting ships of 100 m and more on five, and above it on three of the
+four earliest, where 46 to 55 of its 50 to 58 detections lie on a reporting ship of some
+length.
+
+**Off Galveston the series shows the rise, though not in the months predicted.** The usual
+range is set on the long counts of the 21 counted days to the end of 2020, a period chosen
+knowing the 15 days: a median of 2 long ships, and a month with two or more counted days
+unusual above 7. Predicted for the days the count uses, with the cut then at 270 m: no
+month before July 2021 is unusual, and at least one from July to November 2022 is. The
+first held and the second failed, and at 262 m it is the same: August and September 2022
+have one counted day each, with 9 and 10, and October's three have 11, 7 and 7. Median long
+ships of each month at 262 m, with its counted days in brackets, unusual months in bold:
+
+| Month | 2019 | 2020 | 2021 | 2022 |
+| --- | --- | --- | --- | --- |
+| January |  | 3 (3) | 1 (2) | 2.5 (2) |
+| February |  |  | 1 (1) |  |
+| March |  |  | 2 (3) | **11** (3) |
+| April |  | 4.5 (2) |  | **11.5** (2) |
+| May |  | 2 (1) |  | 9 (1) |
+| June |  | 1 (1) | 6 (2) | 9 (1) |
+| July |  |  |  |  |
+| August | 4 (1) |  | 4 (1) | 9 (1) |
+| September | 1.5 (2) | 3 (2) | 6 (1) | 10 (1) |
+| October |  | 1 (1) | 4 (2) | 7 (3) |
+| November | 2 (3) | 2 (1) | 6.5 (2) |  |
+| December | 2 (1) | 2 (3) |  | **9** (2) |
+
+Every counted day to the end of 2020 has 1 to 6 long ships, and every one from 14 March to
+10 October 2022 has 8 to 12. The port's reports give 15 container ships at anchor at the
+end of March 2022, 28 on 5 September and 8 by 19 December. The counted days nearest to 5
+September, 26 August and 30 September, have 9 and 10, so the count shows the rise and not
+that peak. With every searched day counted, a second reading named beforehand, both
+predictions hold: no month before 2022 is unusual, and March, April, May, July, August,
+September, October and December 2022 are, September with a median of 12. That reading uses
+the cloudier days, on which two thirds of the long ships were marked at best.
+
+**At San Pedro Bay the long ships show the queue, as predicted.** Three predictions were
+written down before any shape there was measured, for the rule as it then stood, with the
+count's own usual year: no month from July 2019 to October 2020 is unusual; of the ten
+months unusual by the count of all large ships, eight or more are unusual by the long
+ships; and the months' medians of the two follow each other with a rank correlation of 0.8
+and more. All three held, at 270 m and at 262 m: no early month is unusual, all ten are,
+and the rank correlation over the 25 months with two counted days is 0.89, and 0.93 at
+262 m. The usual year has 2 to 7 long ships a day with a median of 4, and a month is
+unusual above 9. At 262 m:
+
+| Month | 2019 | 2020 | 2021 | 2022 |
+| --- | --- | --- | --- | --- |
+| January |  | 6 (1) | 39 (1) | 6.5 (2) |
+| February |  | 3 (1) | **32** (4) | 9 (2) |
+| March |  |  | **29** (4) | 6 (2) |
+| April |  |  | **20** (2) | 8.5 (4) |
+| May |  | 7 (3) | **22** (3) | 5 (1) |
+| June |  |  | **13.5** (2) |  |
+| July | 3 (1) | 1 (2) | 22 (1) | 2.5 (2) |
+| August |  | 5 (2) | **30.5** (2) | 5 (4) |
+| September | 3 (3) | 5.5 (2) | **31** (3) | 5 (3) |
+| October | 4 (3) | 5 (1) | **30** (2) | 9 (1) |
+| November | 6 (1) | **13** (5) | **24.5** (2) | 4 (1) |
+| December | 3 (2) | **20** (3) | 10 (1) |  |
+
+November 2020 is unusual too, with 14, 10, 3, 13 and 17 on its five days, a month the count
+of all large ships didn't mark. The highest day is 17 February 2021 with 40, the seven days
+from August to October 2021 have 26 to 34, and every day from 19 December 2021 on has 10
+or fewer. The Marine Exchange counted container ships of any length, 40 at anchor in
+February 2021, and the long shapes are ships of any kind, so the two still can't be set
+against each other ship for ship. Ship reports were
+kept for one day only, 3 July 2019, so the long ships here have no check of their own: that
+day 2 long shapes lie on 2 of the 3 reporting ships of 260 m and more, and the third, of
+274 m, measures 258 m.
 
 ```sh
 $S fetch 2019-07-01 2022-12-31 --bbox -94.80 29.05 -94.45 29.35 --out data/sentinel2/counts/galveston
-$S report data/sentinel2/counts/galveston --usual 2019-07-01 2022-12-31 --low --days
+$S report data/sentinel2/counts/galveston --usual 2019-07-01 2022-12-31 --low --days \
+    --usual-long 2019-07-01 2020-12-31     # the long ships have a usual period of their own
 $S check data/sentinel2/counts/galveston                      # the days to check
 $S check data/sentinel2/counts/galveston data/ais/AIS_*.zip   # against their daily files
 # Days the rule leaves out, counted as before the rule:
 $S check data/sentinel2/counts/galveston data/ais/left_out/AIS_*.zip --cloud-km2 0
+# The long ships of the days checked before, from the ship reports kept of them:
+$S check data/sentinel2/counts/galveston --kept --cloud-km2 0
 $S dataset data/sentinel2/counts/san_pedro_bay data/sentinel2/counts/galveston   # to publish
 ```
 

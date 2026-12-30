@@ -196,9 +196,18 @@ Optional goals, as time allows, each with its own evaluation published:
   and more measure 270 m and more, with 3 of 361 shorter ones. A day's count of such
   shapes is within 3 of the reporting long ships on seven of the eight days, though it
   orders the days less well than predicted, as the wakes of ships underway count into
-  the length. Still open: that measure in the count, with a rule for wakes, and the
-  series of long ships at both places; a sign of a cloudy day that orders days better
-  than the cloud map's small clouds; and training on rougher seas.
+  the length. The measure is in the count now, with a rule that leaves out shapes with a
+  wake. Off Galveston the long ships go from a median of 2 a day to the end of 2020 to 8 to
+  12 on every counted day from March to October 2022, the rise the port describes, and at
+  San Pedro Bay they show the queue in every month the count of all large ships does, and
+  in November 2020 too. A first check on eight cloudier days held in one of four
+  predictions: only 18 of 33 reporting long ships were marked. With the cut moved from 270
+  to 262 m, a second check on eight fresh days the count uses held in all four, with 33 of
+  37 marked and 6 of 39 marks off a long ship. Long ships underway are left out by design,
+  and on cloudy days some hulls stand out only in part. Still open: a check of the long
+  ships at San Pedro Bay against ship reports in the months of the queue; a sign of a
+  cloudy day that orders days better than the cloud map's small clouds; and training on
+  rougher seas.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
