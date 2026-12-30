@@ -317,12 +317,19 @@ def whole(blocks: np.ndarray, shape: tuple[int, int], fill: float) -> np.ndarray
     return out
 
 
+def above_sea(nir: np.ndarray, sea: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """How far each pixel of the sea stands above the sea around it, in the band's units, and
+    the standard deviation of that sea, at least 1; NaN elsewhere."""
+    level, spread = sea_level(nir, sea)
+    above = np.where(sea, nir, np.nan).astype(np.float32) - whole(level, nir.shape, np.nan)
+    return above, np.maximum(whole(spread, nir.shape, np.nan), 1)
+
+
 def brightness(nir: np.ndarray, sea: np.ndarray) -> np.ndarray:
     """How far each pixel of the sea stands above the sea around it, in standard deviations of
     that sea; -inf elsewhere."""
-    level, spread = sea_level(nir, sea)
-    sigmas = np.where(sea, nir, np.nan).astype(np.float32) - whole(level, nir.shape, np.nan)
-    sigmas /= np.maximum(whole(spread, nir.shape, np.nan), 1)
+    above, spread = above_sea(nir, sea)
+    sigmas = above / spread
     sigmas[~np.isfinite(sigmas)] = -np.inf
     return sigmas
 

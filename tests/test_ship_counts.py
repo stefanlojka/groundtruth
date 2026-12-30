@@ -30,8 +30,10 @@ def _ship(x, y, length_m=200.0, score=0.6):
 
 
 def _index(days, bbox=(0, 0, 1, 1)):
-    """What `fetch` keeps of a window with 100 km² of open sea: 10 scattered clouds pass."""
+    """What `fetch` keeps of a window of 20 km by 20 km with 100 km² of open sea: 10
+    scattered clouds pass."""
     index = {"bbox": list(bbox), "threshold": 0.3, "floor": 0.05, "sea_km2": 100.0}
+    index["size"] = [2000, 2000]
     return index | {"days": days}
 
 
@@ -287,6 +289,8 @@ def test_a_dataset_holds_the_reports_without_this_computers_paths(tmp_path, caps
         in card
     )
     assert "at most one to 10 km² of open sea" in card and "up to 0.04 km²" in card
+    assert "its middle 210 m and more inside the window" in card
+    assert "what stands 10 of them above the sea" in card
     assert "| `roads` |" in card and "Copernicus Sentinel data (2020)" in card
     assert "{" not in card.split("---", 2)[2]
 
@@ -469,7 +473,7 @@ def test_long_shapes_are_compared_with_the_long_ships_that_reported(tmp_path, mo
     shapes += [None, _shape()]
     (tmp_path / "shapes").mkdir()
     (tmp_path / "shapes" / "2020-01-05.json").write_text(json.dumps(_shapes(found, shapes)))
-    (tmp_path / "shapes" / "2020-01-06.json").write_text(json.dumps({"shapes": []}))
+    (tmp_path / "shapes" / "2020-01-06.json").write_text(json.dumps(_shapes([], [])))
 
     ship_counts.main(["check", str(tmp_path), str(archive)])
     row = json.loads((tmp_path / "check.json").read_text())[0]
@@ -617,23 +621,27 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
     kept = json.loads((tmp_path / "shapes" / "2020-01-05.json").read_text())
     assert kept == {
         "items": ["S2A_1"],
+        "measure": 2,
+        "spread": 1.0,  # a sea without any: the least the measure takes
         "shapes": [
             # Its middle: columns 90 to 117 and rows 101 to 103, at the pixels' centers.
             {"x": 102, "y": 102, "at": [104.0, 102.5], "length_m": 280.0, "width_m": 30.0}
-            | {"beyond_m": 0.0},
+            | {"beyond_m": 0.0, "spread": 1.0},
             {"x": 202, "y": 202, "length_m": None},
         ],
     }
     saved = json.loads((tmp_path / "days.json").read_text())
-    assert saved["sea_km2"] == 9.0
+    assert saved["sea_km2"] == 9.0 and saved["size"] == [338, 299]  # the window's own grid
     # Three patches; the one at the detection above the threshold is a ship.
     assert [row.get("scattered") for row in saved["days"]] == [2, None]
     ship_counts.main(["report", str(tmp_path)])
     assert "2 passes, 0 counted" in capsys.readouterr().out  # 2 clouds on 9 km²: too many
     ship_counts.main(command)
     assert asked == ["2020-01-05", "2020-01-05"] and len(read) == 1  # nothing is read twice
-    # Products processed anew since the search are named: the shapes are of other pixels.
-    (tmp_path / "shapes" / "2020-01-05.json").unlink()
+    # Shapes of an earlier measure are measured anew. Products processed anew since the
+    # search are named: the shapes are of other pixels.
+    del kept["measure"]
+    (tmp_path / "shapes" / "2020-01-05.json").write_text(json.dumps(kept))
     monkeypatch.setattr(ship_counts, "layers_of", lambda *a: (["S2A_1_N0500"], [classes, nir]))
     ship_counts.main(command)
     assert "2020-01-05: measured in S2A_1_N0500, processed anew" in capsys.readouterr().out
@@ -675,14 +683,18 @@ def test_a_shape_is_measured_along_its_long_axis_and_a_wake_reaches_beyond_it():
     found += [_ship(60, 130), _ship(45, 155)]
     # Off the hull's corner: 50 m is near enough, 57 m is not.
     found += [_ship(133, 106), _ship(133, 107)]
-    shapes = shapes_in(nir, sea, {"detections": found})
+    measured = shapes_in(nir, sea, {"detections": found})
+    assert measured["spread"] == 1.0  # the sea is all alike: the least spread there is
+    shapes = measured["shapes"]
     assert [(s["x"], s["y"]) for s in shapes] == [(d["x"], d["y"]) for d in found]
     hull = {"at": [115.0, 102.0], "length_m": 300.0, "width_m": 40.0, "beyond_m": 0.0}
+    hull["spread"] = 1.0
     assert shapes[0] == {"x": 115, "y": 102} | hull
     # The wake is not in the middle, the length or the width: it lies beyond the shape.
     assert shapes[1] == {"x": 110, "y": 201} | {"at": [114.0, 202.0], "length_m": 280.0} | {
         "width_m": 40.0,
         "beyond_m": 200.0,
+        "spread": 1.0,
     }
     assert shapes[2]["at"] == [230.0, 30.0]
     # 19 pixels along the diagonal, and one pixel's width: 19 x 14.14 + 10 m.
@@ -694,22 +706,79 @@ def test_a_shape_is_measured_along_its_long_axis_and_a_wake_reaches_beyond_it():
     assert [is_long(s) for s in shapes[:6]] == [True, False, True, False, False, True]
     # What the pixel beside a hull holds of it makes it longer, if it is bright enough.
     nir[100:104, 130] = 1049  # under a quarter of the hull's 200 above the sea: beyond it
-    assert shapes_in(nir, sea, {"detections": found[:1]})[0] == {"x": 115, "y": 102} | hull | {
-        "beyond_m": 10.0
-    }
+    first = lambda image: shapes_in(image, sea, {"detections": found[:1]})["shapes"][0]  # noqa: E731
+    assert first(nir) == {"x": 115, "y": 102} | hull | {"beyond_m": 10.0}
     nir[100:104, 130] = 1050
-    assert shapes_in(nir, sea, {"detections": found[:1]})[0]["length_m"] == 310.0
+    assert first(nir)["length_m"] == 310.0
     # A shape counts from 10 of the sea's standard deviations: under that there is none.
     faint = np.full((300, 300), 1000, np.uint16)
     faint[100:104, 100:130] = 1009
-    assert shapes_in(faint, sea, {"detections": found[:1]})[0]["length_m"] is None
+    assert first(faint)["length_m"] is None
     faint[100:104, 100:130] = 1010
-    assert shapes_in(faint, sea, {"detections": found[:1]})[0]["length_m"] == 300.0
+    assert first(faint)["length_m"] == 300.0
+    assert shapes_in(faint, sea & False, {"detections": []}) == {"spread": None, "shapes": []}
     # Limits of a long ship's shape: 262 to 420 m, and at most 40 m of area beyond it.
     shape = {"length_m": 262.0, "width_m": 40.0, "beyond_m": 40.0}
     assert is_long(shape) and is_long(shape | {"length_m": 420.0})
     assert not is_long(shape | {"length_m": 261.9}) and not is_long(shape | {"length_m": 420.1})
     assert not is_long(shape | {"beyond_m": 40.1}) and not is_long({"length_m": None})
+
+
+def test_a_hull_is_measured_whole_where_the_seas_spread_jumps_under_it():
+    # West of column 250 the sea is all alike, as where a dark sea reads as 1; east of it,
+    # as across the seam of two image tiles, it goes up and down by 6.
+    nir = np.full((300, 400), 1000, np.int32)
+    rows, cols = np.indices(nir.shape)
+    nir[:, 250:] += np.where((rows + cols)[:, 250:] % 2, 6, -6)
+    nir[100:104, 235:265] = 1400  # a hull of 300 m across the jump
+    nir[200:204, 240:250] = 1400  # a boat of 100 m on the still sea,
+    nir[200:204, 250:290] = 1095  # with a wake of 400 m on the other, under a quarter as bright
+    nir[250:254, 300:330] = 1050  # and something 50 above the other sea: under 10 spreads
+    nir, sea = nir.astype(np.uint16), np.ones(nir.shape, bool)
+    found = [_ship(240, 102), _ship(260, 102), _ship(245, 202), _ship(315, 252)]
+    measured = shapes_in(nir, sea, {"detections": found})
+    # The east half stands 400 above the sea like the west half, though by nine times fewer
+    # of the sea's spreads: the shape is the whole hull, from either end.
+    assert [s["at"] for s in measured["shapes"][:2]] == [[250.0, 102.0]] * 2
+    assert [s["length_m"] for s in measured["shapes"][:2]] == [300.0] * 2
+    assert [s["beyond_m"] for s in measured["shapes"][:2]] == [0.0] * 2
+    # The spread under the hull is that of both seas, and the day's that of the larger one.
+    assert measured["shapes"][0]["spread"] == pytest.approx((1 + 12 / 1.349) / 2, abs=0.06)
+    assert measured["spread"] == 1.0
+    # A shape's spread is that under its measured part, not under its wake.
+    assert measured["shapes"][2] == {"x": 245, "y": 202, "at": [245.0, 202.0]} | {
+        "length_m": 100.0,
+        "width_m": 40.0,
+        "beyond_m": 400.0,
+        "spread": 1.0,
+    }
+    assert measured["shapes"][3] == {"x": 315, "y": 252, "length_m": None}
+
+
+def test_a_long_ship_counts_where_a_whole_one_fits_into_the_window():
+    size = [1000, 2000]  # rows and columns: 10 km by 20 km
+    # 210 m from an edge is far enough, 209 m is not, at each of the four.
+    places = np.array([[21, 500], [20.9, 500], [1979, 500], [1979.1, 500]], float)
+    assert ship_counts.whole_inside(places, size).tolist() == [True, False, True, False]
+    places = np.array([[500, 21], [500, 20.9], [500, 979], [500, 979.1]], float)
+    assert ship_counts.whole_inside(places, size).tolist() == [True, False, True, False]
+    assert ship_counts.whole_inside(np.zeros((0, 2)), size).tolist() == []
+    # A long shape at the edge is not counted, and a reporting long ship there is not one of
+    # those the long shapes are compared with: the shape of a hull across the edge is cut.
+    found = [_ship(500, 500), _ship(15, 500), _ship(500, 990)]
+    shapes = _shapes(found, [_shape(), _shape(), _shape()])["shapes"]
+    long = ship_counts.long_ships({"detections": found}, shapes, 0.3, size)
+    assert long.tolist() == [[500.0, 500.0]]
+    ships = [{"x": 500.0, "y": 500.0, "length": 300.0, "sea": True}]
+    ships += [{"x": 10.0, "y": 500.0, "length": 300.0, "sea": True}]
+    ships += [{"x": 500.0, "y": 510.0, "length": 40.0, "sea": True}]
+    assert ship_counts.compare_long(long, ships, size) == {
+        "long": 1,
+        "reported_long": 1,
+        "reported_long_marked": 1,
+        "long_on_long_ship": 1,
+        "long_on_any_ship": 1,
+    }
 
 
 def _shape(length_m=300.0, beyond_m=0.0, at=None):
@@ -724,7 +793,7 @@ def _shapes(found, shapes):
         kept.append(
             {"x": d["x"], "y": d["y"]} | shape | {"at": shape.get("at") or [d["x"], d["y"]]}
         )
-    return {"items": [], "shapes": kept}
+    return {"items": [], "measure": 2, "shapes": kept}
 
 
 def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(tmp_path, capsys):
@@ -742,7 +811,9 @@ def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(t
         # ends, 250 m apart: one shape.
         for k in range(n - 4 if n >= 6 else 0):
             found += [_ship(100 * k, 1000, 60.0), _ship(100 * k + 25, 1000, 60.0, score=0.5)]
-            shapes += [_shape(330.0, at=[100 * k + 12, 1000])] * 2
+            shapes += [_shape(330.0, at=[100 * k + 40, 1000])] * 2
+        if n >= 6:  # and one more across the window's edge, which is not counted
+            found, shapes = [*found, _ship(1990, 1500, 60.0)], [*shapes, _shape(270.0)]
         (tmp_path / "reports" / f"{day}.json").write_text(json.dumps({"detections": found}))
         kept = _shapes(found, shapes)
         (tmp_path / "shapes" / f"{day}.json").write_text(json.dumps(kept))
@@ -752,6 +823,12 @@ def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(t
     assert [r["long"] for r in rows] == [0, 0, 0, 0, 0, 0, 2, 3, 4, 5, 6, 7]
     # What lies in the same place every day is fixed, and the short estimates are not large.
     assert {(r["large"], r["fixed"], r["count"]) for r in rows} == {(5, 5, 0)}
+    index = _index(days)
+    del index["size"]  # a window fetched before the edge was left out has to be fetched again
+    (tmp_path / "days.json").write_text(json.dumps(index))
+    with pytest.raises(SystemExit, match="counted inside the edge: `fetch` it again"):
+        count_days(tmp_path)
+    (tmp_path / "days.json").write_text(json.dumps(_index(days)))
 
     command = ["report", str(tmp_path), "--usual", "2020-01-01", "2020-04-30", "--days"]
     ship_counts.main([*command, "--usual-long", "2020-01-01", "2020-02-28"])
@@ -762,7 +839,7 @@ def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(t
     assert "a month is unusual with a median above 5.0" in long
     assert "2020-03     3     3.0\n2020-04     3     6.0  unusual\n" in long
     assert "day         clear  clouds  detections  large  fixed  count  long\n" in long
-    assert "2020-04-11    95%       0          19      5      5      0     7\n" in long
+    assert "2020-04-11    95%       0          20      5      5      0     7\n" in long
     saved = json.loads((tmp_path / "counts.json").read_text())
     assert saved["long"]["usual"] == ["2020-01-01", "2020-02-28"] and saved["long"]["limit"] == 5
     assert (saved["long"]["from_m"], saved["long"]["to_m"], saved["long"]["wake_m"]) == (
@@ -798,6 +875,11 @@ def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(t
     (tmp_path / "shapes" / "2020-01-01.json").write_text(json.dumps(wrong))
     with pytest.raises(SystemExit, match="not those of this report"):
         count_days(tmp_path)
+    # Nor with shapes of an earlier measure, which `fetch` measures anew.
+    del wrong["measure"]
+    wrong["shapes"][0]["x"] -= 1
+    (tmp_path / "shapes" / "2020-01-01.json").write_text(json.dumps(wrong))
+    assert all("long" not in r for r in count_days(tmp_path))
     (tmp_path / "shapes" / "2020-01-01.json").unlink()
     assert all("long" not in r for r in count_days(tmp_path))
     ship_counts.main(command)

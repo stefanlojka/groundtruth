@@ -91,7 +91,7 @@ from sentinel1_ais import (  # noqa: E402
 from sentinel2_ais import (  # noqa: E402
     BANDS,
     PIXEL_M,
-    brightness,
+    above_sea,
     clear_mask,
     pass_times,
     pick_pass,
@@ -107,11 +107,14 @@ COVERED = 0.99  # a pass has to show this share of the window
 CLEAR = 0.9  # and this share of its open sea has to be clear
 SEA_KM2_A_CLOUD = 10.0  # a day counts with at most one scattered cloud to this much open sea
 LENGTH_EDGES_M = (150.0, 200.0, 250.0, 300.0)  # classes of reported length
+MEASURE = 2  # the shape measure's version: `fetch` measures the shapes of an earlier one anew
 SHAPE_SIGMAS = 10.0  # a shape is the area this many of the sea's standard deviations above it,
 SHAPE_SHARE = 0.25  # and of it the part this bright against its brightest tenth is measured
 SHAPE_M = 50.0  # a detection's shape lies on it or this close
 LONG_M = (262.0, 420.0)  # a long ship's shape measures this: one of 260 m and more, and no more
 WAKE_M = 40.0  # than this of the area lies beyond the shape along it: farther is a wake
+EDGE_M = LONG_M[1] / 2  # a long ship counts with its middle this far inside the window: nearer
+# to the edge a whole one doesn't fit, and the shape of a hull across the edge is cut short
 LONG_SHIP_M = 260.0  # the reported length the long shapes are compared with
 LENGTH_M = 100.0  # the shortest estimated length that is counted
 TWICE_M = 200.0  # two detections this close are one ship
@@ -163,7 +166,7 @@ One folder per place:
 - `days.json`: the window (`bbox`) and every pass that covers it, with its day, the Sentinel-2
   products it is made of (`items`), the share of the open sea that was clear (`clear`), whether
   it was searched (`counted`) and how many small clouds were scattered over it (`scattered`).
-  `sea_km2` is the window's open sea.
+  `sea_km2` is the window's open sea and `size` its rows and columns of 10 m.
 - `reports/<day>.json`: the report of `groundtruth optical` for a searched day. `detections` holds,
   for each detection, its place in the window (`x` and `y` in pixels of 10 m, `lon`, `lat`), its
   estimated length in meters and its score. The detector's threshold is {threshold:g}; the reports
@@ -174,8 +177,11 @@ One folder per place:
   band. `at` is the shape's middle, `length_m` its length along its long axis, `width_m` its
   mean width, and `beyond_m` how far the bright area around it reaches beyond it along that
   axis: a wake is fainter than a hull and trails behind it. `length_m` is null where there
-  is no shape, and detections on the same shape have the same entry.
-  `items` are the products the shapes were measured in.
+  is no shape, and detections on the same shape have the same entry. `spread` is the standard
+  deviation of the sea under the shape, in the band's units, and the file's own `spread` the
+  median of it over the clear open sea: a shape is what stands {sigmas:g} of them above the sea,
+  so on a sea with glint or waves a dim deck is measured in part or not at all.
+  `items` are the products the shapes were measured in, and `measure` is the measure's version.
 - `counts.json`: the count of each counted day and the median of each month, as
   `scripts/ship_counts.py report` wrote them, and the searched days left out for their
   scattered clouds. Where a place has shapes, each day also has its count of long ships
@@ -207,7 +213,8 @@ looked for.
 The estimated length is far too short for ships of 250 m and more. The count of long ships
 takes the measured shapes instead: the detections with a score of {threshold:g} and more whose
 shape measures {long_from:g} to {long_to:g} m, with at most {wake:g} m of bright area beyond it,
-each shape once, without fixed places. It stands for the ships of {long_ship:g} m and more that
+each shape once, without fixed places, and with its middle {edge:g} m and more inside the window,
+where a whole long ship fits. It stands for the ships of {long_ship:g} m and more that
 lie still or move slowly: a long ship underway with a wake is left out, like a shorter ship
 whose wake makes its shape long.
 
@@ -297,13 +304,17 @@ def scattered_clouds(clear: np.ndarray, sea: np.ndarray, marked: np.ndarray) -> 
     return int(alone.sum())
 
 
-def shape_at(areas: np.ndarray, boxes: list, sigmas: np.ndarray, x: float, y: float):
+def shape_at(areas: np.ndarray, boxes: list, above: np.ndarray, spread: np.ndarray, x, y):
     """The bright shape at a detection, measured in the image: of the area of ``areas`` that the
     detection lies on or within ``SHAPE_M`` of, the largest joined part at least
     ``SHAPE_SHARE`` as bright as the area's brightest tenth. Its middle (``at``, x and y in
     pixels), its length along its long axis and its mean width, and how far the area reaches
     beyond it along that axis, in meters: a ship's wake is fainter than its hull and trails
-    behind it. None where there is no area."""
+    behind it. Also the sea's ``spread`` under it. None where there is no area.
+
+    Brightness is what ``above`` gives, a pixel's value above the sea around it, and not that
+    in spreads of the sea: the spread is taken per block, and where it jumps from one block
+    to the next, as at the seam of two image tiles, it would cut a hull in two."""
     from scipy import ndimage
 
     row, col, reach = int(y), int(x), int(SHAPE_M / PIXEL_M)
@@ -319,7 +330,7 @@ def shape_at(areas: np.ndarray, boxes: list, sigmas: np.ndarray, x: float, y: fl
         return None
     area = near[tuple(there[away.argmin()])]
     box = boxes[area - 1]
-    inside = np.where(areas[box] == area, sigmas[box], 0)
+    inside = np.where(areas[box] == area, above[box], 0)
     peak = np.percentile(inside[inside > 0], 90)
     parts, _ = ndimage.label(inside >= SHAPE_SHARE * peak, np.ones((3, 3)))
     pixels = np.argwhere(parts == np.bincount(parts.ravel())[1:].argmax() + 1)
@@ -328,8 +339,9 @@ def shape_at(areas: np.ndarray, boxes: list, sigmas: np.ndarray, x: float, y: fl
         round(float(middle[1] + box[1].start + 0.5), 1),
         round(float(middle[0] + box[0].start + 0.5), 1),
     ]
+    sea = {"spread": round(float(np.median(spread[box][tuple(pixels.T)])), 1)}
     if len(pixels) < 2:
-        return {"at": at, "length_m": PIXEL_M, "width_m": PIXEL_M, "beyond_m": 0.0}
+        return {"at": at, "length_m": PIXEL_M, "width_m": PIXEL_M, "beyond_m": 0.0} | sea
     axis = np.linalg.svd(pixels - middle, full_matrices=False)[2][0]
     along, whole = (pixels - middle) @ axis, (np.argwhere(inside > 0) - middle) @ axis
     length = (np.ptp(along) + 1) * PIXEL_M
@@ -340,29 +352,34 @@ def shape_at(areas: np.ndarray, boxes: list, sigmas: np.ndarray, x: float, y: fl
         "length_m": round(float(length), 1),
         "width_m": round(float(width), 1),
         "beyond_m": round(float(beyond), 1),
-    }
+    } | sea
 
 
-def shapes_in(nir: np.ndarray, sea: np.ndarray, report: dict) -> list[dict]:
-    """For each detection of a report, in its order, its place and what `shape_at` measures
-    there in the near-infrared band ``nir``, on the clear open sea ``sea``."""
+def shapes_in(nir: np.ndarray, sea: np.ndarray, report: dict) -> dict:
+    """The ``shapes`` of a report: for each of its detections, in their order, its place and
+    what `shape_at` measures there in the near-infrared band ``nir``, on the clear open sea
+    ``sea``. And that sea's ``spread``, the median of its standard deviation around each
+    pixel: an area is what stands ``SHAPE_SIGMAS`` of them above the sea."""
     from scipy import ndimage
 
-    sigmas = brightness(nir, sea & (nir > 0))
-    areas, _ = ndimage.label(sigmas >= SHAPE_SIGMAS, np.ones((3, 3)))
+    above, spread = above_sea(nir, sea & (nir > 0))
+    areas, _ = ndimage.label(
+        np.nan_to_num(above / spread, nan=-np.inf) >= SHAPE_SIGMAS, np.ones((3, 3))
+    )
     boxes = ndimage.find_objects(areas)
     found = []
     for d in report["detections"]:
-        shape = shape_at(areas, boxes, sigmas, d["x"], d["y"])
+        shape = shape_at(areas, boxes, above, spread, d["x"], d["y"])
         found.append({"x": d["x"], "y": d["y"]} | (shape or {"length_m": None}))
-    return found
+    known = spread[np.isfinite(spread)]
+    return {"spread": round(float(np.median(known)), 1) if len(known) else None, "shapes": found}
 
 
 def write_shapes(out: Path, row: dict, items: list[str], nir, clear, sea, report: dict) -> None:
     """Keep the shapes of a searched pass in ``out``/shapes/<day>.json, with the products
     they were measured in: those of the search, unless they were processed anew since."""
     (out / "shapes").mkdir(exist_ok=True)
-    kept = {"items": items, "shapes": shapes_in(nir, sea & clear_sky(clear), report)}
+    kept = {"items": items, "measure": MEASURE} | shapes_in(nir, sea & clear_sky(clear), report)
     (out / "shapes" / f"{row['day']}.json").write_text(json.dumps(kept))
 
 
@@ -441,6 +458,8 @@ def fetch(args) -> None:
     water = np.load(water_file)
     sea = open_sea(water, COAST_M)
     known["sea_km2"] = round(float(sea.sum()) * PIXEL_M**2 / 1e6, 3)
+    known["size"] = list(grid[3])
+    index.write_text(json.dumps(known, indent=1))
     # Passes searched before scattered clouds were counted: their cloud maps are read again.
     behind = [row for row in known["days"] if row["counted"] and "scattered" not in row]
     if behind:
@@ -453,12 +472,9 @@ def fetch(args) -> None:
         found = json.loads((out / "reports" / f"{day}.json").read_text())
         row["scattered"] = scattered_clouds(clear, sea, marks(found, threshold))
         index.write_text(json.dumps(known, indent=1))
-    # Passes searched before shapes were measured: their near-infrared band is read again.
-    shapeless = [
-        row
-        for row in known["days"]
-        if row["counted"] and not (out / "shapes" / f"{row['day']}.json").exists()
-    ]
+    # Passes searched before shapes were measured, or measured as they no longer are: their
+    # near-infrared band is read again.
+    shapeless = [row for row in known["days"] if row["counted"] and not shapes_of(out, row["day"])]
     if shapeless:
         print(f"{len(shapeless)} searched passes get their shapes measured", flush=True)
     for row in shapeless:
@@ -506,12 +522,25 @@ def large(report: dict, threshold: float, length_m: float = LENGTH_M) -> np.ndar
     return points[once(points, scores)]
 
 
+def shapes_of(out: Path, day: str) -> list[dict] | None:
+    """The shapes `fetch` measured on a day, None if it didn't, or not by today's measure."""
+    file = out / "shapes" / f"{day}.json"
+    kept = json.loads(file.read_text()) if file.exists() else {}
+    return kept["shapes"] if kept.get("measure") == MEASURE else None
+
+
 def measured(out: Path, days: list[str]) -> dict[str, list[dict]] | None:
     """The shapes `fetch` measured on each of ``days``, None unless it did on all of them."""
-    files = [out / "shapes" / f"{day}.json" for day in days]
-    if not all(file.exists() for file in files):
-        return None
-    return {d: json.loads(f.read_text())["shapes"] for d, f in zip(days, files, strict=True)}
+    shapes = {day: shapes_of(out, day) for day in days}
+    return None if any(found is None for found in shapes.values()) else shapes
+
+
+def whole_inside(places: np.ndarray, size: list[int]) -> np.ndarray:
+    """Which of the ``places`` ``(N, 2)``, x and y in pixels, lie where a whole long ship fits
+    into a window of ``size`` (rows and columns): ``EDGE_M`` and more from its edge."""
+    x, y = places.reshape(-1, 2).T
+    edge = EDGE_M / PIXEL_M
+    return (x >= edge) & (x <= size[1] - edge) & (y >= edge) & (y <= size[0] - edge)
 
 
 def with_shapes(report: dict, shapes: list[dict], threshold: float) -> list[tuple[dict, dict]]:
@@ -522,14 +551,15 @@ def with_shapes(report: dict, shapes: list[dict], threshold: float) -> list[tupl
     return [(d, s) for d, s in zip(found, shapes, strict=True) if d["score"] >= threshold]
 
 
-def long_ships(report: dict, shapes: list[dict], threshold: float) -> np.ndarray:
+def long_ships(report: dict, shapes: list[dict], threshold: float, size: list[int]) -> np.ndarray:
     """A report's long ships by their measured shapes: ``(N, 2)`` x and y in pixels of each
-    long shape's middle. A shape counts once, however many detections lie on it: on a long
-    hull two can lie farther apart than ``TWICE_M``. The estimated length plays no part: it
-    is far too short for long ships."""
+    long shape's middle, where a whole long ship fits into the window of ``size``. A shape
+    counts once, however many detections lie on it: on a long hull two can lie farther apart
+    than ``TWICE_M``. The estimated length plays no part: it is far too short for long ships."""
     found = with_shapes(report, shapes, threshold)
     middles = dict.fromkeys(tuple(shape["at"]) for _, shape in found if is_long(shape))
-    return np.array(list(middles), float).reshape(-1, 2)
+    middles = np.array(list(middles), float).reshape(-1, 2)
+    return middles[whole_inside(middles, size)]
 
 
 def marks(report: dict, threshold: float) -> np.ndarray:
@@ -628,7 +658,14 @@ def counted(
     shapes = measured(out, [row["day"] for row in rows])
     if shapes is None:
         return rows, kept, None
-    long = [long_ships(r, shapes[row["day"]], limit) for r, row in zip(reports, rows, strict=True)]
+    if rows and "size" not in index:
+        sys.exit(
+            f"{out} was fetched before long ships were counted inside the edge: `fetch` it again"
+        )
+    long = [
+        long_ships(report, shapes[row["day"]], limit, index.get("size"))
+        for report, row in zip(reports, rows, strict=True)
+    ]
     long = [ships[~fixed] for ships, fixed in zip(long, at_fixed_places(long, marked), strict=True)]
     for row, ships in zip(rows, long, strict=True):
         row["long"] = len(ships)
@@ -815,14 +852,15 @@ def estimated(found: list[dict], ships: list[dict], length_m: float = LENGTH_M) 
     return pairs
 
 
-def compare_long(marks: np.ndarray, ships: list[dict]) -> dict:
+def compare_long(marks: np.ndarray, ships: list[dict], size: list[int]) -> dict:
     """A day's long ships by their shapes against the ships of ``LONG_SHIP_M`` and more
-    reporting on the clear open sea: how many those are, how many of them have a long shape
-    within ``TWICE_M``, and how many long shapes lie that close to a ship that long, or to
-    any reporting ship."""
+    reporting on the clear open sea, where a whole long ship fits into the window of
+    ``size``, as the shapes are counted: how many those are, how many of them have a long
+    shape within ``TWICE_M``, and how many long shapes lie that close to a ship that long,
+    or to any reporting ship."""
     places = np.array([[s["x"], s["y"]] for s in ships], float).reshape(-1, 2)
     long = np.array([s["length"] for s in ships], float) >= LONG_SHIP_M
-    sea = np.array([s["sea"] for s in ships], bool)
+    sea = np.array([s["sea"] for s in ships], bool) & whole_inside(places, size)
     apart = np.hypot(*(marks[:, None, :] - places[None, :, :]).transpose(2, 0, 1)) * PIXEL_M
     near = apart <= TWICE_M
     return {
@@ -866,9 +904,9 @@ def check_long(out: Path, day: str, long: np.ndarray, ships: list[dict], index: 
     of the counted length with a detection within ``TWICE_M`` the length it reports and the
     longest measured there (``measured``)."""
     report = json.loads((out / "reports" / f"{day}.json").read_text())
-    shapes = json.loads((out / "shapes" / f"{day}.json").read_text())["shapes"]
+    shapes = shapes_of(out, day)
     found = [s for _, s in with_shapes(report, shapes, index["threshold"]) if s["length_m"]]
-    return compare_long(long, ships) | {"measured": estimated(found, ships)}
+    return compare_long(long, ships, index["size"]) | {"measured": estimated(found, ships)}
 
 
 def print_lengths(results: list[dict], of: str, name: str) -> None:
@@ -1041,6 +1079,8 @@ def dataset(folders: list[Path], out: Path) -> dict:
         long_from=LONG_M[0],
         long_to=LONG_M[1],
         wake=WAKE_M,
+        edge=EDGE_M,
+        sigmas=SHAPE_SIGMAS,
         years=years[0] if len(years) == 1 else f"{years[0]} to {years[-1]}",
     )
     (out / "README.md").write_text(card)
