@@ -372,6 +372,28 @@ def _port_reports(archive: Path, windows: list[tuple]):
             )
 
 
+def _reader(archive: Path):
+    """What reads the reports of ``archive``, told by its name."""
+    if archive.name.startswith("unipi_ais_dynamic"):
+        return _piraeus_reports
+    if archive.name.startswith("aisstream_positions"):
+        return _port_reports
+    if archive.name.startswith("AIS_"):
+        return _us_table_reports
+    return _us_reports if archive.suffix == ".parquet" else _danish_reports
+
+
+def lengths_in(archive: Path, ships: set[str]) -> dict[str, float]:
+    """The length each of ``ships`` (by MMSI) reports anywhere in ``archive``, at whatever
+    place and hour: a day's file can lack the length of a ship that another day's holds."""
+    always = (datetime(1970, 1, 1, tzinfo=UTC), datetime(2200, 1, 1, tzinfo=UTC), None, None)
+    found = {}
+    for _, values in _reader(archive)(archive, [always]):
+        if values[1] in ships and values[7] > 0:
+            found[values[1]] = values[7]
+    return found
+
+
 def extract_ais(archive: Path, folders: list[Path]) -> None:
     """Each scene's AIS reports, from 15 minutes before to 15 minutes after its pass and
     within its box, as ais.csv in its folder, in one pass over the day's archive. Of each
@@ -389,14 +411,7 @@ def extract_ais(archive: Path, folders: list[Path]) -> None:
     nearest: list[dict] = [{} for _ in windows]  # beyond AIS_WINDOW, by ship and side
     for out in writers:
         out.writerow(AIS_COLUMNS)
-    reports = _us_reports if archive.suffix == ".parquet" else _danish_reports
-    if archive.name.startswith("unipi_ais_dynamic"):
-        reports = _piraeus_reports
-    elif archive.name.startswith("aisstream_positions"):
-        reports = _port_reports
-    elif archive.name.startswith("AIS_"):
-        reports = _us_table_reports
-    for when, values in reports(archive, windows):
+    for when, values in _reader(archive)(archive, windows):
         lat, lon = values[2:4]
         for k, (first, last, (west, south, east, north), _) in enumerate(windows):
             if (

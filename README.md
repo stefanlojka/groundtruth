@@ -635,7 +635,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 267 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 269 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1308,45 +1308,50 @@ ships waited at anchor in San Pedro Bay for a berth in Los Angeles or Long Beach
 each pass, the cloud map first and the bands only if at least 90% of the open sea is clear,
 and has `groundtruth optical` search it. It keeps each day's report and deletes the image.
 Here the window is 32 × 30 km with 763 km² of open sea, and the period July 2019 to
-December 2022: 242 passes, of which 127 were clear, about 48 MB of image a day and 6 GB in
-all.
+December 2022: 242 passes, of which 127 were searched, about 48 MB of image a day and 6 GB
+in all. Of the 127 days, 79 are counted: the other 48 have too many small clouds scattered
+over them, by [a rule](#a-rule-for-scattered-clouds) made later off Galveston.
 
 The count of a day is the detections of an estimated 100 m and more, one of any two within
 200 m, without those at a fixed place: one with a detection of any length within 50 m on
 80% of the days. Smaller detections are left out: small boats mostly don't report their
-positions, so nothing checks them, and with them a day has 16 to 504 detections. The usual
-range is set on the 27 days from July 2019 to June 2020, counts of 10 to 34 with a median of
-17. A month with two or more clear days is unusual if its median count is above 30.3: that
-median plus three times 1.4826 times the median distance from it, here 3.
+positions, so nothing checks them, and with them a day has 19 to 504 detections. The usual
+range is set on the 15 counted days from July 2019 to June 2020, counts of 12 to 29 with a
+median of 17. A month with two or more counted days is unusual if its median count is above
+30.3: that median plus three times 1.4826 times the median distance from it, here 3.
 
-These rules were written down before any image was read, but for one. Fixed places were
-first judged from the large detections alone, and none was found: the three there are, one
-of them looked at and a platform, are estimated at under 100 m on too many days. As first
-counted, the usual median was 18, the limit 31.3 and a day's count 0 to 3 higher, with the
-same months unusual. The rule was changed after that result, and the figures here are by the
-changed rule.
+These rules were written down before any image was read, but for two, and both were changed
+after a result. Fixed places were first judged from the large detections alone, and none
+was found: the three there are, one of them looked at and a platform, are estimated at
+under 100 m on too many days. As first counted, the usual median was 18, the limit 31.3 and
+a day's count 0 to 3 higher, with the same months unusual. And every searched day was first
+a counted day. With all 127, the usual range stood on 27 days with counts of 10 to 34, the
+median and the limit were the same, and the unusual months were the ten below and January
+2021. The figures here are by both changed rules; `--cloud-km2 0` counts every searched day
+again.
 
-Median count of each month, with its clear days in brackets, unusual months in bold:
+Median count of each month, with its counted days in brackets, unusual months in bold:
 
-| Month     | 2019     | 2020         | 2021         | 2022     |
-| --------- | -------- | ------------ | ------------ | -------- |
-| January   |          | 14.5 (2)     | **52.5** (2) | 24 (4)   |
-| February  |          | 18 (1)       | **51** (5)   | 25 (4)   |
-| March     |          | 20 (1)       | **50.5** (4) | 22 (5)   |
-| April     |          | 29 (3)       | **43.5** (2) | 24.5 (4) |
-| May       |          | 25 (4)       | **37** (3)   | 21 (1)   |
-| June      |          | 10 (1)       | **36** (2)   | 14 (1)   |
-| July      | 15.5 (2) | 12 (3)       | 36 (1)       | 20 (4)   |
-| August    | 13.5 (2) | 13 (5)       | **63.5** (2) | 20.5 (4) |
-| September | 15 (3)   | 13 (5)       | **68** (5)   | 22 (4)   |
-| October   | 21 (4)   | 13.5 (2)     | **63.5** (2) | 22.5 (2) |
-| November  | 21 (1)   | 23 (6)       | **50** (3)   | 16.5 (6) |
-| December  | 16 (3)   | **37.5** (4) | 43 (1)       | 18.5 (4) |
+| Month     | 2019   | 2020       | 2021         | 2022     |
+| --------- | ------ | ---------- | ------------ | -------- |
+| January   |        | 12 (1)     | 58 (1)       | 29.5 (2) |
+| February  |        | 17 (1)     | **52** (4)   | 30 (2)   |
+| March     |        |            | **50.5** (4) | 22.5 (2) |
+| April     |        |            | **43.5** (2) | 24.5 (4) |
+| May       |        | 28 (3)     | **37** (3)   | 21 (1)   |
+| June      |        |            | **36** (2)   |          |
+| July      | 17 (1) | 13.5 (2)   | 36 (1)       | 21 (2)   |
+| August    |        | 14.5 (2)   | **63.5** (2) | 20.5 (4) |
+| September | 15 (3) | 12.5 (2)   | **67** (3)   | 22 (3)   |
+| October   | 17 (3) | 19 (1)     | **63.5** (2) | 28 (1)   |
+| November  | 21 (1) | 24 (5)     | **54** (2)   | 18 (1)   |
+| December  | 15 (2) | **41** (3) | 43 (1)       |          |
 
 - **The count shows the queue.** Every month from December 2020 to November 2021 with two
-  clear days is unusual, and none before. The rule asked for January to October 2021, and
-  for at most one unusual month in the first year. The highest day is 20 September 2021
-  with 70, and the nine days from August to October 2021 have 60 to 70.
+  counted days is unusual, ten months, and none before. January and July 2021 have one
+  counted day each, with 58 and 36. The rule asked for January to October 2021, and for at
+  most one unusual month in the first year. The highest day is 15 September 2021 with 69,
+  and the seven days from August to October 2021 have 60 to 69.
 - **It follows the published counts in shape, not in number.** The Marine Exchange of
   Southern California counted container ships: 40 at anchor in February 2021, nine some
   months later, 37 in mid-August, and 73 waiting on a Sunday in mid-September, 36 of them
@@ -1360,14 +1365,15 @@ Median count of each month, with its clear days in brackets, unusual months in b
   process ships waited outside the region's air basin, and the Port of Long Beach gave 30
   ships at anchor off the coast on 9 December 2021, after more than 80 the month before
   ([NBC Los Angeles](https://www.nbclosangeles.com/news/local/with-change-in-queuing-process-port-complex-reduces-ships-off-coast-to-30/2776173)).
-  The count falls from 58 on 24 November to 43 on 19 December and 19 to 32 in January 2022.
-  Ships waiting beyond the window are not in it.
-- **A smaller rise shows as days, not as a month.** In late April 2020 the Coast Guard
-  counted 27 oil tankers at anchor off Los Angeles and Long Beach
+  The count falls from 58 on 24 November to 43 on 19 December, and to 32 and 27 on the two
+  counted days of January 2022. Ships waiting beyond the window are not in it.
+- **A smaller rise isn't marked.** In late April 2020 the Coast Guard counted 27 oil
+  tankers at anchor off Los Angeles and Long Beach
   ([MarineLink](https://marinelink.com/amp/news/surge-oil-tankers-anchor-off-california-477901),
-  24 April 2020). The count on 23 April is 34, the highest of the first year, but April's
-  median of 29 stays under the limit: those weeks are part of the year the usual range was
-  set on.
+  24 April 2020). April 2020 has no counted day: its three searched days, with 19, 29 and
+  34 on 23 April, each have more scattered clouds than the rule allows. The counted days of
+  May have 28, 29 and 20, the first two the highest of the first year, and their median of
+  28 stays under the limit: those weeks are part of the year the usual range was set on.
 
 What the count is, checked three ways:
 
@@ -1375,11 +1381,12 @@ What the count is, checked three ways:
   [other seas](#in-other-seas), from the detections saved then: the count in this window is
   22 and 22, fixed places included, as two days can't show them, and 21 and 20 of those lie
   within 200 m of a reporting ship. Of the 24 and 18 reporting ships of 100 m and more, 17
-  and 18 are counted. On 3 July 2019, a day of the series: each of the 14 counted lies on a
-  reporting ship, and each of the 10 reporting ships of 100 m and more is counted.
+  and 18 are counted. On 3 July 2019, a searched day of the series that the rule for
+  scattered clouds leaves out: each of its 14 large detections away from fixed places lies
+  on a reporting ship, and each of the 10 reporting ships of 100 m and more has one.
 - **By eye,** on 15 September 2021, a day with 69: in the part of the picture looked at,
-  with 41 of them, each lies on a ship at anchor, and two ships have two marks. In all 3,551
-  counted marks, 132 pairs lie 200 to 350 m apart, which a long ship marked at both ends
+  with 41 of them, each lies on a ship at anchor, and two ships have two marks. In all 2,513
+  counted marks, 111 pairs lie 200 to 350 m apart, which a long ship marked at both ends
   would give, or two ships side by side.
 - **By repeating a search.** The image of 15 September 2021 read again has the same
   checksums as in its report, and `groundtruth verify` finds its 259 detections again.
@@ -1406,12 +1413,16 @@ What it doesn't show:
   every change. And the length of a fast boat takes in its wake: of 34 reporting boats under
   50 m at 15 knots and more in those 12 windows, 23 are found and 5 have a detection of
   100 m and more.
-- **Cloudy weeks.** 115 passes were left out, and in July and December 2021 only one day
-  is clear. Nothing is known of a day without a clear pass.
+- **Cloudy weeks.** 163 of the 242 passes are left out, 115 with under 90% of the open sea
+  clear and 48 for their scattered clouds. Six months have no counted day and eleven have
+  one, July and December 2021 among them. Nothing is known of a day that isn't counted, and
+  the rule for scattered clouds is a cautious one: 20 September 2021, with 70 between
+  days of 69 and 61, is left out too.
 - **Kinds of ship, and one place.** The count doesn't tell a container ship from a tanker,
   and this is one bay with a large and well-reported change.
   [Off Galveston](#the-same-count-off-galveston), where nothing was known beforehand, the
-  count fails its check.
+  count first failed its check, and a change among container ships there doesn't show
+  in it.
 
 The 127 reports, the list of all 242 passes and the counts are published as the
 [groundtruth-ship-counts](https://huggingface.co/datasets/stefanlojka/groundtruth-ship-counts)
@@ -1425,8 +1436,9 @@ S="uv run --group sentinel1 python scripts/ship_counts.py"
 $S fetch 2019-07-01 2022-12-31 --bbox -118.30 33.50 -117.95 33.77 \
     --out data/sentinel2/counts/san_pedro_bay    # about 75 minutes; goes on where it stopped
 $S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30 --days
-# A counted day against that day's ship reports, a daily file of marinecadastre.gov/ais:
-$S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip
+# A day against that day's ship reports, a daily file of marinecadastre.gov/ais; with
+# --cloud-km2 0 every searched day is a counted day, as this one was at first:
+$S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip --cloud-km2 0
 $S dataset data/sentinel2/counts/san_pedro_bay    # dist/ship-counts, to publish
 ```
 
@@ -1445,13 +1457,12 @@ ships of 100 m and more that reported by AIS on the clear open sea when the sate
 passed. Two claims: the count follows the reported number, with a rank correlation of 0.8
 and more over the days, and it is about that number, within 25% or 5 on six of the eight.
 
-The count: 246 passes, 101 counted, 5.7 GB read. The median is 56 a day, with days from 28
-to 91. No month is unusual: the months' medians run from 38 to 81, against limits of 20.4
-and 91.6, and the years' medians are 52.5, 57, 56 and 58.
+As first counted, every searched day was a counted day: 246 passes, 101 of them searched,
+5.7 GB read. The median was 56 a day, with days from 28 to 91, and no month was unusual.
 
-**Both claims fail.** One of the eight days can't be checked: the reports of 2 July 2022
-have a gap over the western Gulf from 12:30 to 23:00 UTC, and the pass was at 17:05. No day
-was picked in its place. On the other seven:
+**Both claims failed.** One of the eight days couldn't be checked: the reports of 2 July
+2022 have a gap over the western Gulf from 12:30 to 23:00 UTC, and the pass was at 17:05.
+No day was picked in its place. On the other seven:
 
 | Day | Open sea clear | Count | Reporting, 100 m and more | of them counted | Count on a reporting ship |
 | --- | --- | --- | --- | --- | --- |
@@ -1463,32 +1474,110 @@ was picked in its place. On the other seven:
 | 30 September 2022 | 100% | 54 | 49 | 49 | 50 |
 | 29 December 2022 | 100% | 58 | 57 | 51 | 56 |
 
-The rank correlation is 0.46, and the count is within the margin on four of the seven days.
-So at this place a day's count can't be read as its number of large ships, and that no
-month stands out is not a checked finding.
-
-What went wrong was looked at afterwards, so these are explanations and not tested claims:
+The rank correlation was 0.46, and the count was within the margin on four of the seven
+days. What went wrong was looked at afterwards, so these were explanations and not tested
+claims:
 
 - **Clouds that pass the clear rule.** The two days farthest off are the two least clear,
   both within the rule of 90%. On 13 May 2022 small clouds are scattered over the whole
   window: 55 of the 91 counted lie on no reporting ship, and of six looked at, five are
   clouds and one is a fast boat with its wake. A cloud of up to 0.04 km² counts as clear
   sky, so that a ship the cloud map takes for a cloud isn't lost, and that lets them
-  through. On 26 October 2019 a bank of cloud
-  lies over the anchorage nearest the port: 15 of the 38 reporting ships aren't counted.
-  Here 22 of the 101 counted days are under 95% clear, at San Pedro Bay 11 of 127.
+  through. On 26 October 2019 a bank of cloud lies over the anchorage nearest the port: 15
+  of the 38 reporting ships aren't counted.
 - **Ships without a length in the reports.** On the two days of late 2020, 24 and 20 of the
   reporting ships on the open sea have no length, against 1 to 7 on the other days. On
   4 November 2020, 70 of the 71 counted lie on a reporting ship, 22 of them on one of
   unknown length. There the reported number is too low, not the count too high.
 - **On the five clear days** 290 of the 300 counted lie on a reporting ship, and 235 of the
-  255 reporting ships of 100 m and more are counted. On the three of them where nearly
-  every length is known, count and reported number are 65 and 61, 54 and 49, and 58 and 57.
-- **A stricter clear rule alone doesn't settle it.** The 60 days that are 99% clear and
-  more still run from 38 to 83. How much of that is ships coming and going isn't known:
-  it would take a check on days picked anew.
-- **Fixed places** are marked less steadily here: one on 82% of the days and four on 50 to
-  80%, under the rule's 80%. About one of a day's count lies at such a place.
+  255 reporting ships of 100 m and more are counted.
+
+### A rule for scattered clouds
+
+The first explanation was made into a rule, and the rule was checked on days picked anew.
+
+What the cloud maps of the 101 searched days show, all of it looked at freely: mark by mark,
+the map doesn't tell a cloud from a ship. On 13 May 2022, all but three of the counted
+marks on no reporting ship lie on pixels it calls water, with none it calls cloud within
+200 m. Day by day it does tell. Take the patches of up to 0.04 km² that the map calls cloud, on the open
+sea, with no detection within 200 m: the patches the clear rule forgives, without those
+that are ships. The five checked days that agreed with the ship reports have 0, 1, 12, 26
+and 47 of them, and the two that didn't have 981 and 1,587. A day called 99% clear can have
+873.
+
+**The rule:** a searched day is counted only if it has at most one such patch to 10 km² of
+open sea, here 113. Fixed places and the usual range are taken from the days counted. The
+limit is a choice between 47 and 981, not a measured value.
+
+**The check,** written down before any new ship report was read: from the days of 2021 and
+2022 that the rule keeps, without those drawn for the first check, eight are picked from
+the counts alone, spread evenly from the lowest to the highest. Only those two years,
+because the report files of 2019 and 2020 give no length for 20 to 35 ships a day in the
+window. A ship with no length in its day's file takes the one it reports in another of the
+eight. The claims are the two of the first check: a rank correlation of 0.8 and more, and
+the count within 25% or 5 of the reported number on six of the eight days.
+
+| Day | Open sea clear | Small clouds | Count | Reporting, 100 m and more | of them counted | Count on a reporting ship |
+| --- | --- | --- | --- | --- | --- | --- |
+| 13 January 2021 | 100% | 5 | 56 | 41 | 40 | 53 |
+| 9 March 2021 | 99% | 18 | 89 | 72 | 71 | 85 |
+| 17 June 2021 | 94% | 66 | 36 | 41 | 30 | 35 |
+| 25 September 2021 | 100% | 3 | 74 | 66 | 66 | 73 |
+| 5 October 2021 | 100% | 0 | 67 | 59 | 59 | 65 |
+| 3 January 2022 | 100% | 9 | 50 | 50 | 47 | 49 |
+| 13 January 2022 | 100% | 1 | 53 | 43 | 43 | 44 |
+| 15 October 2022 | 100% | 100 | 58 | 51 | 47 | 51 |
+
+**Both claims hold.** The rank correlation is 0.87, and the count is within the margin on
+seven of the eight days. Of the 483 counted on these days, 455 lie on a reporting ship,
+and 403 of the 423 reporting ships of 100 m and more are counted. So on the days this rule
+keeps, a day's count follows the number of large ships that report. On six of the eight
+days it is above that number, by 7 to 17.
+
+Looked at afterwards:
+
+- **13 January 2021,** the day outside the margin: 53 of the 56 counted lie on a reporting
+  ship, and 12 reporting ships still have no length. Over the eight days the look-up in the
+  other files gave 28 ships a length, and 40 on the open sea still have none.
+- **13 January 2022:** that day's file has no reports from 17:00 to 17:23 UTC, and the pass
+  was at 17:05. Ships lying still before and after are placed, and moving ones are not, so
+  the reported number is too low: 9 counted lie on no reporting ship, against 1 to 7 on
+  the other days. The day stays, as the rule replaces only a day with no ship placed at
+  all. Without it the rank correlation is 0.94 over seven days, with six within the margin.
+- **17 June 2021,** the least clear: 11 of the 41 reporting ships aren't counted. Ten of
+  them have a detection within 80 m, six scoring under the threshold of 0.3 and four
+  estimated at under 100 m. Under thin cloud a ship can be missed where the cloud map
+  shows clear sea; whether that is what happened here wasn't checked.
+
+What the check doesn't show:
+
+- **Whether the limit could be higher.** Only days the rule keeps were drawn. It keeps 51 of
+  the 101 searched days here and 79 of 127 at San Pedro Bay, and how many of the days it
+  leaves out were right isn't known. Of the 50 left out here, 17 are called 99% clear and
+  more, and the lowest has 120 small clouds against the limit of 113.
+- **Days before 2021,** where the reports have too few lengths to check a count against.
+- **The cloud map's own misses.** The rule counts what the map shows. A day with small
+  clouds the map shows none of would pass.
+
+The series by this rule: 246 passes, 101 searched, 51 counted. The median is 58 a day, with
+days from 36 to 89, and the years' medians are 52, 59.5, 61.5 and 57. No month is unusual:
+of the 16 months with two counted days, the medians run from 38 in June 2021 to 80 in March
+2021, against limits of 31.3 and 84.7. Thirteen of the 42 months have no counted day. Up to
+two of a day's large detections lie at a fixed place.
+
+**What was published for these waters, and what the count shows of it.** Looked up after the
+count, so nothing here was tested. Port Houston's weekly terminal reports give the container
+ships at anchor for its two terminals: 4 to 6 in October and November 2021, 15 at the end
+of March 2022, 28 on 5 September 2022 and 8 by 19 December 2022
+([report of 5 September 2022](https://porthouston.com/wp-content/uploads/2022/12/Terminal-Status-Report-9.5.22.pdf)).
+The ship reports for the window have that change. Of the reporting ships of 100 m and more
+lying still on the seven days of the first check, the cargo ships of 250 m and more number
+0, 1 and 2 on the three days of 2019 and 2020, 4 on 10 October 2021, 6 on 13 May 2022, 11
+on 30 September 2022 and 9 on 29 December 2022, and those of 2022 carry the names of
+container lines. The count doesn't have it: on 30 September 2022 it is 53, under the
+median, because 20 tankers lay still that day where the other six days have 23 to 40. A count of all large ships together shows a change
+in one kind only if the others hold steady, and here tankers are most of the ships and
+vary more than the container queue grew.
 
 ```sh
 $S fetch 2019-07-01 2022-12-31 --bbox -94.80 29.05 -94.45 29.35 --out data/sentinel2/counts/galveston

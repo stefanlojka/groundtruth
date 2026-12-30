@@ -164,26 +164,30 @@ Optional goals, as time allows, each with its own evaluation published:
   [seven days at Tokyo Haneda](../README.md#seven-days-at-tokyo-haneda)). Nothing is flagged
   yet: that needs more days per airport than EarthView's half-year has, a check for clouds,
   and scenes taken at the same time of day.
-  For ships a count over years is done, and it flags a known change: on the 127 clear
+  For ships a count over years is done, and it flags a known change: on the 79 counted
   Sentinel-2 passes over San Pedro Bay from July 2019 to December 2022, the large ships
   counted have a median of 17 a day in the first year, 51.5 from January to October 2021,
-  when ships queued at anchor for Los Angeles and Long Beach, and 21 in 2022. Every month
-  of the queue with two clear days is marked unusual by a rule written before any image was
-  read, and none before it (see
+  when ships queued at anchor for Los Angeles and Long Beach, and 23 in 2022. Every month
+  of the queue with two counted days is marked unusual by a rule written before any image
+  was read, and none before it (see
   [ships in a bay over three and a half years](../README.md#ships-in-a-bay-over-three-and-a-half-years)).
   `scripts/ship_counts.py` reads only the window of each pass from the Planetary Computer,
   so this also scans an area and time range without keeping imagery, though not yet next to
   the data. Large ships underway are found less often than ships at anchor (15 of 22
   against 124 of 140 in the US windows), and fast boats with wakes on a rough sea are
   missed. At a second place, off Galveston, where nothing was known beforehand, the count
-  shows no unusual month, and it fails the check against ship reports that was fixed with
-  it: on seven days spread over the counts, the rank correlation of count and reporting
-  large ships is 0.46. The two days farthest off are partly cloudy ones that pass the rule
-  for a clear sky: small scattered clouds are counted as ships, and a cloud bank hides an
-  anchorage. On the five clear days, 290 of 300 counted lie on a reporting ship (see
-  [the same count off Galveston](../README.md#the-same-count-off-galveston)). Still open: a
-  rule for clear sky that holds under scattered clouds, with a check on days picked anew,
-  training on rougher seas, and telling kinds of ship apart.
+  first failed the check against ship reports that was fixed with it: small scattered
+  clouds were counted as ships on days that passed the rule for a clear sky. A rule for
+  scattered clouds followed, which counts a day only if the cloud map shows at most one
+  small cloud to 10 km² of open sea, and it was checked on eight days picked anew: the rank
+  correlation of count and reporting large ships is 0.87, and the count is within a quarter
+  of that number on seven of the eight (see
+  [a rule for scattered clouds](../README.md#a-rule-for-scattered-clouds)). The rule costs
+  half the searched days off Galveston and 48 of 127 at San Pedro Bay. No month off
+  Galveston is unusual, though the container ships at anchor for Houston rose from about 5
+  to 28 in 2022: tankers are most of the ships there and vary by more. Still open: telling
+  kinds of ship apart, a limit for scattered clouds that is measured and not chosen,
+  and training on rougher seas.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

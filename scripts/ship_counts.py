@@ -13,6 +13,14 @@ clear pass is searched by `groundtruth optical`, whose report is kept (with the 
 what it read); the image is deleted unless --keep is given. A run that stops goes on where it
 stopped.
 
+A searched pass is counted only if few small clouds are scattered over it: at most one to
+10 km² of open sea, by the patches the cloud map shows away from every detection. A sky
+full of small clouds holds more than the map shows, and the detector marks some as large
+ships; off Galveston that made a day's count 91 where 48 ships reported. `fetch` counts
+those patches, also for passes it searched before it did (their cloud maps are read again).
+The limit is a cautious choice and leaves out days that were right; --cloud-km2 sets
+another, and with 0 every searched day is counted.
+
 `report` counts, for each day, the detections with an estimated length of at least
 --length: small boats mostly don't report by AIS, so they can't be checked, and waves and
 foam are small too. Of two detections within 200 m only the better counts, and places with
@@ -25,7 +33,8 @@ daily file as `scripts/sentinel1_ais.py ais` takes it): those on the clear open 
 window when the satellite passed, of the counted length and more. Without a file it names
 the days to check, spread evenly over the counts from the lowest to the highest, so that
 they are chosen before any ship report is read. A day whose file has no report in the window
-around the pass is left out: the files have gaps.
+around the pass is left out: the files have gaps. A ship without a length in its day's file
+takes the one it reports in another of the files given.
 
 `dataset` puts the reports, passes and counts of one or more places into dist/ship-counts
 with a dataset card, without this computer's paths:
@@ -45,6 +54,7 @@ import shutil
 import subprocess
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -57,6 +67,7 @@ from sentinel1_ais import (  # noqa: E402
     STAC,
     _get_json,
     extract_ais,
+    lengths_in,
     open_sea,
     ships_at_pass,
     water_mask,
@@ -71,12 +82,13 @@ from sentinel2_ais import (  # noqa: E402
     window_grid,
     write_scene,
 )
-from sentinel2_detector import clear_sky  # noqa: E402
+from sentinel2_detector import CLOUD_PX, clear_sky  # noqa: E402
 
 MODEL = ROOT / "models" / "sentinel2" / "ships.onnx"
 BINARY = ROOT / "target" / "release" / "groundtruth"
 COVERED = 0.99  # a pass has to show this share of the window
 CLEAR = 0.9  # and this share of its open sea has to be clear
+SEA_KM2_A_CLOUD = 10.0  # a day counts with at most one scattered cloud to this much open sea
 LENGTH_M = 100.0  # the shortest estimated length that is counted
 TWICE_M = 200.0  # two detections this close are one ship
 FIXED_M = 50.0  # a fixed place has a detection this close
@@ -106,31 +118,36 @@ viewer: false
 # Large ships counted in Sentinel-2 passes
 
 What the Sentinel-2 ship detector of [groundtruth](https://github.com/stefanlojka/groundtruth)
-found at one place on every clear day a satellite passed over it: {reports} reports with
+found at a place on every clear day a satellite passed over it: {reports} reports with
 {detections:,} detections at its threshold, and the count of large ships made from them. The
 repository's README says what the count showed, how it was checked and where it is wrong.
 
-| Place | Window (west, south, east, north) | Days | Passes | Counted | Detections |
-| ----- | --------------------------------- | ---- | ------ | ------- | ---------- |
+| Place | Window (west, south, east, north) | Days | Passes | Searched | Counted | Detections |
+| ----- | --------------------------------- | ---- | ------ | -------- | ------- | ---------- |
 {places}
 
-A pass is counted if at least 90% of the window's open sea is clear. The other passes are listed
-and left out; no count is scaled up.
+A pass is searched if at least {clear:.0%} of the window's open sea is clear, and counted if also
+few small clouds are scattered over it: at most one to {sea:g} km² of open sea, by the patches of
+up to {cloud:g} km² that the cloud map shows away from every detection. Where the map shows many
+small clouds there are more it doesn't show, and the detector marks some as large ships. The
+other passes are listed and left out; no count is scaled up.
 
 ## What is in it
 
 One folder per place:
 
 - `days.json`: the window (`bbox`) and every pass that covers it, with its day, the Sentinel-2
-  products it is made of (`items`), the share of the open sea that was clear, and whether it was
-  counted.
-- `reports/<day>.json`: the report of `groundtruth optical` for a counted day. `detections` holds,
+  products it is made of (`items`), the share of the open sea that was clear (`clear`), whether
+  it was searched (`counted`) and how many small clouds were scattered over it (`scattered`).
+  `sea_km2` is the window's open sea.
+- `reports/<day>.json`: the report of `groundtruth optical` for a searched day. `detections` holds,
   for each detection, its place in the window (`x` and `y` in pixels of 10 m, `lon`, `lat`), its
   estimated length in meters and its score. The detector's threshold is {threshold:g}; the reports
   also hold what scored under it, down to {floor:g}. `provenance` holds the checksums of the
   files it read and of the model.
 - `counts.json`: the count of each counted day and the median of each month, as
-  `scripts/ship_counts.py report` wrote them.
+  `scripts/ship_counts.py report` wrote them, and the searched days left out for their
+  scattered clouds.
 
 ## What a count is
 
@@ -206,8 +223,44 @@ def search(scene: Path, model: Path, binary: Path, floor: float) -> dict:
     return json.loads(done.stdout)
 
 
-def fetch_day(day, tiles, share, grid, water, out: Path, args) -> dict:
-    """Look at one pass: its clear share, and if that is enough, the ships found in it."""
+def scattered_clouds(clear: np.ndarray, sea: np.ndarray, marked: np.ndarray) -> int:
+    """How many small clouds lie scattered over the open sea ``sea``: the cloud map's patches
+    of at most the size `clear_sky` takes for clear sky, without those within ``TWICE_M`` of
+    a detection ``marked`` ``(N, 2)``, which are mostly bright ships. Where the map shows
+    many, there are more it doesn't show, too small or too thin, and the detector marks
+    some of them as ships."""
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+
+    cloud = clear == 0
+    patches, n = ndimage.label(cloud, np.ones((3, 3)))
+    if not n:
+        return 0
+    ids = np.arange(1, n + 1)
+    alone = np.bincount(patches.ravel())[1:] <= CLOUD_PX
+    alone &= ndimage.maximum(sea, patches, ids).astype(bool)
+    if len(marked):
+        centers = np.array(ndimage.center_of_mass(cloud, patches, ids))[:, ::-1]
+        near = TWICE_M / PIXEL_M
+        alone &= cKDTree(marked).query(centers, distance_upper_bound=near)[0] == np.inf
+    return int(alone.sum())
+
+
+def patiently(what: str, look):
+    """``look()``, tried three times: the server or the network fails now and then. None if
+    it failed each time."""
+    for attempt in range(3):
+        try:
+            return look()
+        except OSError as error:
+            print(f"{what}: {error} (try {attempt + 1})", flush=True)
+            time.sleep(30)
+    return None
+
+
+def fetch_day(day, tiles, share, grid, water, out: Path, args, threshold: float) -> dict:
+    """Look at one pass: its clear share, and if that is enough, the ships found in it and
+    the clouds scattered over it."""
     import rasterio
 
     zone, crs, transform, shape = grid
@@ -232,6 +285,7 @@ def fetch_day(day, tiles, share, grid, water, out: Path, args) -> dict:
     report = search(scene, args.model, args.binary, args.floor)
     (out / "reports").mkdir(exist_ok=True)
     (out / "reports" / f"{day}.json").write_text(json.dumps(report))
+    row["scattered"] = scattered_clouds(clear, sea, marks(report, threshold))
     row["megabytes"] = round(sum(f.stat().st_size for f in scene.iterdir()) / 1e6, 1)
     if not args.keep:
         shutil.rmtree(scene)
@@ -258,16 +312,25 @@ def fetch(args) -> None:
         with rasterio.Env(**HTTP_OPTIONS):
             np.save(water_file, water_mask(args.bbox, grid[3], grid[2], grid[1])[0])
     water = np.load(water_file)
+    sea = open_sea(water, COAST_M)
+    known["sea_km2"] = round(float(sea.sum()) * PIXEL_M**2 / 1e6, 3)
+    # Passes searched before scattered clouds were counted: their cloud maps are read again.
+    behind = [row for row in known["days"] if row["counted"] and "scattered" not in row]
+    if behind:
+        print(f"{len(behind)} searched passes get their scattered clouds counted", flush=True)
+    for row in behind:
+        day = row["day"]
+        clear = patiently(day, partial(clear_of, day, args.bbox, grid))
+        if clear is None:
+            continue
+        found = json.loads((out / "reports" / f"{day}.json").read_text())
+        row["scattered"] = scattered_clouds(clear, sea, marks(found, threshold))
+        index.write_text(json.dumps(known, indent=1))
     for day in list(todo)[: args.most]:
         tiles, share = todo[day]
-        for attempt in range(3):
-            try:
-                row = fetch_day(day, tiles, share, grid, water, out, args)
-                break
-            except OSError as error:  # the server, or the network: try again, then go on
-                print(f"{day}: {error} (try {attempt + 1})", flush=True)
-                time.sleep(30)
-        else:
+        look = partial(fetch_day, day, tiles, share, grid, water, out, args, threshold)
+        row = patiently(day, look)
+        if row is None:  # go on with the next pass
             continue
         known["days"] = sorted([*known["days"], row], key=lambda r: r["day"])
         index.write_text(json.dumps(known, indent=1))
@@ -351,16 +414,34 @@ def by_month(rows: list[dict], limit: float | None, low: float | None = None) ->
     return table
 
 
-def counted(out: Path, length_m: float = LENGTH_M) -> tuple[list[dict], list[np.ndarray]]:
-    """The counted days of a `fetch` folder with their counts, and each day's counted
-    detections as ``(N, 2)`` x and y."""
-    index = json.loads((out / "days.json").read_text())
+def searched(index: dict, out: Path, cloud_km2: float = SEA_KM2_A_CLOUD) -> list[dict]:
+    """The searched passes of a `fetch` folder, each with whether too many clouds are
+    scattered over it to count it (``cloudy``): more than one to ``cloud_km2`` of open sea.
+    With 0, none is."""
     rows = [dict(row) for row in index["days"] if row["counted"]]
+    if not cloud_km2:
+        return [row | {"cloudy": False} for row in rows]
+    if rows and ("sea_km2" not in index or any("scattered" not in row for row in rows)):
+        sys.exit(f"{out} was fetched before scattered clouds were counted: `fetch` it again")
+    for row in rows:
+        row["cloudy"] = row["scattered"] > index["sea_km2"] / cloud_km2
+    return rows
+
+
+def counted(
+    out: Path, length_m: float = LENGTH_M, cloud_km2: float = SEA_KM2_A_CLOUD
+) -> tuple[list[dict], list[np.ndarray]]:
+    """The counted days of a `fetch` folder with their counts, and each day's counted
+    detections as ``(N, 2)`` x and y. A searched day with too many scattered clouds is not
+    counted, and fixed places are those of the counted days."""
+    index = json.loads((out / "days.json").read_text())
+    rows = [dict(row) for row in searched(index, out, cloud_km2) if not row["cloudy"]]
     reports = [json.loads((out / "reports" / f"{r['day']}.json").read_text()) for r in rows]
     limit = index["threshold"]
     points = [large(report, limit, length_m) for report in reports]
     fixed_places = at_fixed_places(points, [marks(report, limit) for report in reports])
     for row, report, ships, fixed in zip(rows, reports, points, fixed_places, strict=True):
+        del row["cloudy"]
         row |= {
             "detections": sum(d["score"] >= limit for d in report["detections"]),
             "large": len(ships),
@@ -370,18 +451,23 @@ def counted(out: Path, length_m: float = LENGTH_M) -> tuple[list[dict], list[np.
     return rows, [ships[~fixed] for ships, fixed in zip(points, fixed_places, strict=True)]
 
 
-def count_days(out: Path, length_m: float = LENGTH_M) -> list[dict]:
+def count_days(
+    out: Path, length_m: float = LENGTH_M, cloud_km2: float = SEA_KM2_A_CLOUD
+) -> list[dict]:
     """The counted days of a `fetch` folder with their counts."""
-    return counted(out, length_m)[0]
+    return counted(out, length_m, cloud_km2)[0]
 
 
 def report(args) -> None:
     index = json.loads((args.folder / "days.json").read_text())
-    rows = count_days(args.folder, args.length)
+    rows = count_days(args.folder, args.length, args.cloud_km2)
     left_out = [row for row in index["days"] if not row["counted"]]
+    cloudy = [r for r in searched(index, args.folder, args.cloud_km2) if r.pop("cloudy")]
+    clouds = f"more than one scattered cloud to {args.cloud_km2:g} km² of open sea"
     print(
         f"{len(index['days'])} passes, {len(rows)} counted, {len(left_out)} left out "
         f"(under {CLEAR:.0%} of the open sea clear)"
+        + (f", {len(cloudy)} left out ({clouds})" if args.cloud_km2 else "")
     )
     middle = limit = low = None
     if args.usual:
@@ -401,14 +487,16 @@ def report(args) -> None:
         what = "  unusual" if m["unusual"] else "  unusually low" if m.get("low") else ""
         print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}{what}")
     if args.days:
-        print("day         clear  detections  large  fixed  count")
+        print("day         clear  clouds  detections  large  fixed  count")
         for r in rows:
+            clouds = r.get("scattered", "")  # not there in a window fetched before
             print(
-                f"{r['day']}  {r['clear']:5.0%}  {r['detections']:10d}  {r['large']:5d}  "
-                f"{r['fixed']:5d}  {r['count']:5d}"
+                f"{r['day']}  {r['clear']:5.0%}  {clouds:>6}  {r['detections']:10d}  "
+                f"{r['large']:5d}  {r['fixed']:5d}  {r['count']:5d}"
             )
     result = {"length_m": args.length, "usual": args.usual, "usual_median": middle}
     result |= {"limit": limit, "months": months, "days": rows, "left_out": left_out}
+    result |= {"cloud_km2": args.cloud_km2, "scattered_clouds": cloudy}
     if args.low:
         result["low_limit"] = low
     (args.folder / "counts.json").write_text(json.dumps(result, indent=1))
@@ -494,7 +582,7 @@ def check(args) -> None:
     from scipy.stats import spearmanr
 
     index = json.loads((args.folder / "days.json").read_text())
-    rows, kept = counted(args.folder, args.length)
+    rows, kept = counted(args.folder, args.length, args.cloud_km2)
     if not args.archives:
         for day in check_days(rows):
             count = next(row["count"] for row in rows if row["day"] == day)
@@ -503,18 +591,27 @@ def check(args) -> None:
     saved = args.folder / "check.json"
     results = {r["day"]: r for r in (json.loads(saved.read_text()) if saved.exists() else [])}
     marks = {row["day"]: (row, points) for row, points in zip(rows, kept, strict=True)}
-    for archive in args.archives:
-        day = "-".join(re.findall(r"\d+", archive.stem)[:3])
+    files = {"-".join(re.findall(r"\d+", a.stem)[:3]): a for a in args.archives}
+    for day, archive in files.items():
         if day not in marks:
             sys.exit(f"{archive.name}: {day} is not a counted day of {args.folder}")
-        row, points = marks[day]
-        ships = reporting(args.folder, row, archive, index)
-        if ships:
-            results[day] = {"day": day} | compare(points, ships, args.length)
-        else:  # a gap in the file, not an empty sea
+    there = {d: reporting(args.folder, marks[d][0], a, index) for d, a in files.items()}
+    # A ship without a length in its day's file takes the one it reports in another.
+    unknown = {s["mmsi"] for ships in there.values() for s in ships if np.isnan(s["length"])}
+    elsewhere: dict[str, float] = {}
+    for archive in args.archives if unknown else []:
+        elsewhere |= lengths_in(archive, unknown)
+    for day, ships in there.items():
+        if not ships:  # a gap in the file, not an empty sea
             print(f"{day}: no ship reported in the window around the pass; left out")
             results.pop(day, None)
-        saved.write_text(json.dumps([results[d] for d in sorted(results)], indent=1))
+            continue
+        looked_up = [s for s in ships if np.isnan(s["length"]) and s["mmsi"] in elsewhere]
+        for ship in looked_up:
+            ship["length"] = elsewhere[ship["mmsi"]]
+        results[day] = {"day": day} | compare(marks[day][1], ships, args.length)
+        results[day]["lengths_from_another_file"] = len(looked_up)
+    saved.write_text(json.dumps([results[d] for d in sorted(results)], indent=1))
     print(
         "day         count  reported  of them counted  count on a large ship  on any ship  unknown"
     )
@@ -550,18 +647,19 @@ def dataset(folders: list[Path], out: Path) -> dict:
         if not (folder / "counts.json").exists():
             sys.exit(f"{folder} has no counts.json: run `report` on it first")
         index = json.loads((folder / "days.json").read_text())
-        counted = [row["day"] for row in index["days"] if row["counted"]]
-        places.append((folder, index, counted))
+        searched = [row["day"] for row in index["days"] if row["counted"]]
+        counted = json.loads((folder / "counts.json").read_text())["days"]
+        places.append((folder, index, searched, len(counted)))
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     (out / MARKER).write_text("")
     rows, found, days = [], 0, []
-    for folder, index, counted in places:
+    for folder, index, searched, counted in places:
         (out / folder.name / "reports").mkdir(parents=True)
         for name in ("days.json", "counts.json"):
             shutil.copy(folder / name, out / folder.name / name)
         here = 0
-        for day in counted:
+        for day in searched:
             report = json.loads((folder / "reports" / f"{day}.json").read_text())
             here += sum(d["score"] >= index["threshold"] for d in report["detections"])
             text = json.dumps(portable(report, day), indent=1)
@@ -570,13 +668,13 @@ def dataset(folders: list[Path], out: Path) -> dict:
         box = ", ".join(f"{v:g}" for v in index["bbox"])
         rows.append(
             f"| `{folder.name}` | {box} | {every[0]} to {every[-1]} | {len(every)} | "
-            f"{len(counted)} | {here:,} |"
+            f"{len(searched)} | {counted} | {here:,} |"
         )
         found += here
         days += every
     index = places[0][1]
     years = sorted({day[:4] for day in days})
-    numbers = {"reports": sum(len(c) for _, _, c in places), "detections": found}
+    numbers = {"reports": sum(len(found) for _, _, found, _ in places), "detections": found}
     card = CARD.format(
         **numbers,
         places="\n".join(rows),
@@ -586,6 +684,9 @@ def dataset(folders: list[Path], out: Path) -> dict:
         twice=TWICE_M,
         fixed=FIXED_M,
         share=FIXED_SHARE,
+        clear=CLEAR,
+        sea=SEA_KM2_A_CLOUD,
+        cloud=CLOUD_PX * PIXEL_M**2 / 1e6,
         years=years[0] if len(years) == 1 else f"{years[0]} to {years[-1]}",
     )
     (out / "README.md").write_text(card)
@@ -612,10 +713,13 @@ def main(argv: list[str] | None = None) -> None:
     show.add_argument("--usual", nargs=2, metavar=("FROM", "TO"), help="the days that are usual")
     show.add_argument("--low", action="store_true", help="mark months far under the usual too")
     show.add_argument("--days", action="store_true", help="list each day too")
+    clouds = "open sea to one scattered cloud, km²; with 0 every searched day is counted"
+    show.add_argument("--cloud-km2", type=float, default=SEA_KM2_A_CLOUD, help=clouds)
     test = commands.add_parser("check", help="compare counted days with ship reports")
     test.add_argument("folder", type=Path)
     test.add_argument("archives", type=Path, nargs="*", help="AIS files, each of a counted day")
     test.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
+    test.add_argument("--cloud-km2", type=float, default=SEA_KM2_A_CLOUD, help=clouds)
     share = commands.add_parser("dataset", help="reports and counts as a dataset to publish")
     share.add_argument("folders", type=Path, nargs="+", help="`fetch` folders with their counts")
     share.add_argument("--out", type=Path, default=ROOT / "dist" / "ship-counts")

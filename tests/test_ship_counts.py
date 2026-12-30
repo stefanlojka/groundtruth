@@ -18,12 +18,19 @@ from ship_counts import (
     large,
     once,
     passes,
+    scattered_clouds,
     usual_limit,
 )
 
 
 def _ship(x, y, length_m=200.0, score=0.6):
     return {"label": "ship", "x": x, "y": y, "length_m": length_m, "score": score}
+
+
+def _index(days, bbox=(0, 0, 1, 1)):
+    """What `fetch` keeps of a window with 100 km² of open sea: 10 scattered clouds pass."""
+    index = {"bbox": list(bbox), "threshold": 0.3, "floor": 0.05, "sea_km2": 100.0}
+    return index | {"days": days}
 
 
 def _item(day, orbit, tile, corners):
@@ -83,9 +90,8 @@ def test_a_platform_is_fixed_though_its_length_is_under_the_limit_on_many_days(t
         # The platform's estimated length is 100 m and more on 12 of 20 days only.
         ships = [_ship(300, 300, length_m=120.0 if n % 5 < 3 else 80.0), _ship(900 + 30 * n, 50)]
         (reports / f"{day}.json").write_text(json.dumps({"detections": ships}))
-        days.append({"day": day, "clear": 1.0, "counted": True})
-    index = {"bbox": [0, 0, 1, 1], "threshold": 0.3, "floor": 0.05, "days": days}
-    (tmp_path / "days.json").write_text(json.dumps(index))
+        days.append({"day": day, "clear": 1.0, "counted": True, "scattered": 0})
+    (tmp_path / "days.json").write_text(json.dumps(_index(days)))
     rows = count_days(tmp_path)
     assert [r["count"] for r in rows] == [1] * 20
     assert sum(r["fixed"] for r in rows) == 12
@@ -161,10 +167,14 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
         ships += [_ship(1000 + 40 * k, 100 * n) for k in range(n)]
         ships += [_ship(2000, 2000, score=0.1), _ship(2500, 2000, length_m=30.0)]
         (reports / f"{day}.json").write_text(json.dumps({"detections": ships}))
-        days.append({"day": day, "clear": 0.95, "counted": True})
+        days.append({"day": day, "clear": 0.95, "counted": True, "scattered": n % 11})
     days.append({"day": "2020-05-01", "clear": 0.4, "counted": False})
-    index = {"bbox": [0, 0, 1, 1], "threshold": 0.3, "floor": 0.05, "days": days}
-    (tmp_path / "days.json").write_text(json.dumps(index))
+    # A searched day full of small clouds, with five of them marked as large ships.
+    cloudy = {"day": "2020-05-06", "clear": 0.93, "counted": True, "scattered": 11}
+    marked = [_ship(300, 300), *[_ship(1500 + 40 * k, 1500) for k in range(5)]]
+    (reports / "2020-05-06.json").write_text(json.dumps({"detections": marked}))
+    days.append(cloudy)
+    (tmp_path / "days.json").write_text(json.dumps(_index(days)))
 
     rows = count_days(tmp_path)
     assert [r["count"] for r in rows] == list(range(12))
@@ -173,12 +183,28 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
 
     ship_counts.main(["report", str(tmp_path), "--usual", "2020-01-01", "2020-02-28", "--days"])
     out = capsys.readouterr().out
-    assert "13 passes, 12 counted, 1 left out" in out
+    assert "14 passes, 12 counted, 1 left out (under 90% of the open sea clear), 1 left out" in out
+    assert "2020-05" not in out  # no month, no day: ten scattered clouds pass, eleven don't
     assert "usual, on 6 days from 2020-01-01 to 2020-02-28: median 2.5" in out
     saved = json.loads((tmp_path / "counts.json").read_text())
     # Usual: 0 to 5, median 2.5, spread 1.5, limit 2.5 + 6.7 = 9.2. April's median is 10.
     assert [m["unusual"] for m in saved["months"]] == [False, False, False, True]
-    assert saved["left_out"] == [days[-1]]
+    assert saved["left_out"] == [days[-2]] and saved["scattered_clouds"] == [cloudy]
+    assert [r["day"] for r in saved["days"]] == [d["day"] for d in days[:12]]
+    assert "2020-01-06    95%       1           4      2      1      1\n" in out
+
+    # The limit can be set: with one cloud to 9 km², eleven pass; with 20 km², five don't.
+    ship_counts.main(["report", str(tmp_path), "--cloud-km2", "9", "--days"])
+    out = capsys.readouterr().out
+    assert "13 counted" in out and "0 left out (more than one scattered cloud to 9 km²" in out
+    assert "2020-05-06    93%      11           6      6      1      5\n" in out
+    ship_counts.main(["report", str(tmp_path), "--cloud-km2", "20"])
+    assert "7 counted" in capsys.readouterr().out
+    saved = json.loads((tmp_path / "counts.json").read_text())
+    assert saved["cloud_km2"] == 20 and len(saved["scattered_clouds"]) == 6
+    ship_counts.main(["report", str(tmp_path), "--usual", "2020-01-01", "2020-02-28", "--days"])
+    out = capsys.readouterr().out
+    saved = json.loads((tmp_path / "counts.json").read_text())
     assert "2020-04  " in out and out.count("unusual") == 2  # the heading's line and April
     assert "low" not in out and "low_limit" not in saved
 
@@ -196,8 +222,7 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
 
 
 def test_no_usual_day_is_an_error(tmp_path):
-    index = {"bbox": [0, 0, 1, 1], "threshold": 0.3, "floor": 0.05, "days": []}
-    (tmp_path / "days.json").write_text(json.dumps(index))
+    (tmp_path / "days.json").write_text(json.dumps(_index([])))
     with pytest.raises(SystemExit, match="no counted day"):
         ship_counts.main(["report", str(tmp_path), "--usual", "2020-01-01", "2020-02-28"])
 
@@ -214,23 +239,25 @@ def _series(folder, days=3):
         found["detections"] = [_ship(100 * k, 100) for k in range(n + 1)]
         found["detections"].append(_ship(900, 900, score=0.1))  # under the threshold
         (folder / "reports" / f"{day}.json").write_text(json.dumps(found))
-        rows.append({"day": day, "clear": 0.95, "counted": True})
+        # The last day is searched and not counted: too many scattered clouds.
+        rows.append({"day": day, "clear": 0.95, "counted": True, "scattered": 20 * (n == 3)})
     rows.append({"day": "2020-02-01", "clear": 0.2, "counted": False})
-    index = {"bbox": [-118.3, 33.5, -117.95, 33.77], "threshold": 0.3, "floor": 0.05}
-    (folder / "days.json").write_text(json.dumps(index | {"days": rows}))
+    index = _index(rows, bbox=[-118.3, 33.5, -117.95, 33.77])
+    (folder / "days.json").write_text(json.dumps(index))
     ship_counts.main(["report", str(folder)])
 
 
 def test_a_dataset_holds_the_reports_without_this_computers_paths(tmp_path, capsys):
-    _series(tmp_path / "bay")
+    _series(tmp_path / "bay", days=4)
     _series(tmp_path / "roads", days=2)
     out = tmp_path / "out"
     ship_counts.main(["dataset", str(tmp_path / "bay"), str(tmp_path / "roads"), "--out", str(out)])
-    assert "5 reports, 9 detections" in capsys.readouterr().out
+    assert "6 reports, 13 detections" in capsys.readouterr().out
     assert sorted(p.name for p in (out / "bay" / "reports").iterdir()) == [
         "2020-01-01.json",
         "2020-01-06.json",
         "2020-01-11.json",
+        "2020-01-16.json",
     ]
     everything = "".join(p.read_text() for p in out.rglob("*.json"))
     assert "someone" not in everything
@@ -243,8 +270,13 @@ def test_a_dataset_holds_the_reports_without_this_computers_paths(tmp_path, caps
     assert json.loads((out / "bay" / "days.json").read_text())["days"][-1]["counted"] is False
     assert (out / "roads" / "counts.json").exists()
     card = (out / "README.md").read_text()
-    assert "5 reports with\n9 detections at its threshold" in card
-    assert "| `bay` | -118.3, 33.5, -117.95, 33.77 | 2020-01-01 to 2020-02-01 | 4 | 3 | 6 |" in card
+    assert "6 reports with\n13 detections at its threshold" in card
+    # Five passes, four searched, three counted: one has too many scattered clouds.
+    assert (
+        "| `bay` | -118.3, 33.5, -117.95, 33.77 | 2020-01-01 to 2020-02-01 | 5 | 4 | 3 | 10 |"
+        in card
+    )
+    assert "at most one to 10 km² of open sea" in card and "up to 0.04 km²" in card
     assert "| `roads` |" in card and "Copernicus Sentinel data (2020)" in card
     assert "{" not in card.split("---", 2)[2]
 
@@ -299,9 +331,10 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     (tmp_path / "reports").mkdir()
     (tmp_path / "reports" / "2020-01-05.json").write_text(json.dumps({"detections": found}))
     seen = ["2020-01-05T17:05:30+00:00", "2020-01-05T17:05:31+00:00"]
-    day = {"day": "2020-01-05", "clear": 0.95, "counted": True, "seen": seen}
-    index = {"bbox": bbox, "threshold": 0.3, "floor": 0.05, "days": [day]}
-    (tmp_path / "days.json").write_text(json.dumps(index))
+    day = {"day": "2020-01-05", "clear": 0.95, "counted": True, "seen": seen, "scattered": 3}
+    later = day | {"day": "2020-01-06", "seen": [t.replace("-05T", "-06T") for t in seen]}
+    (tmp_path / "reports" / "2020-01-06.json").write_text(json.dumps({"detections": []}))
+    (tmp_path / "days.json").write_text(json.dumps(_index([day, later], bbox)))
     np.save(tmp_path / "water.npy", np.ones(shape, np.uint8))
     clear = np.ones(shape, np.uint8)
     clear[150:250, 250:350] = 0  # a cloud, where ships 4 and 5 are
@@ -326,26 +359,122 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
         z.writestr("AIS_2020_01_05.csv", "\n".join([header, *lines]) + "\n")
 
     ship_counts.main(["check", str(tmp_path)])
-    assert capsys.readouterr().out == "2020-01-05  count 6\n"
+    assert capsys.readouterr().out == "2020-01-06  count 0\n2020-01-05  count 6\n"
     ship_counts.main(["check", str(tmp_path), str(archive)])
-    assert json.loads((tmp_path / "check.json").read_text()) == [
-        {
-            "day": "2020-01-05",
-            "count": 6,
-            "reported": 2,
-            "reported_counted": 1,
-            "on_large_ship": 3,
-            "on_any_ship": 5,
-            "ships": 4,
-            "of_unknown_length": 1,
-        }
-    ]
+    first = {
+        "day": "2020-01-05",
+        "count": 6,
+        "reported": 2,
+        "reported_counted": 1,
+        "on_large_ship": 3,
+        "on_any_ship": 5,
+        "ships": 4,
+        "of_unknown_length": 1,
+        "lengths_from_another_file": 0,
+    }
+    assert json.loads((tmp_path / "check.json").read_text()) == [first]
     assert "2020-01-05      6         2" in capsys.readouterr().out
+    # Ship 5 gives its length the next morning, far away: that day's file is looked into too.
+    other = tmp_path / "AIS_2020_01_06.zip"
+    with zipfile.ZipFile(other, "w") as z:
+        z.writestr(
+            "AIS_2020_01_06.csv", f"{header}\n5,2020-01-06T03:00:00,10,10,,,,S5,,,70,1,150,,,,A\n"
+        )
+    ship_counts.main(["check", str(tmp_path), str(archive), str(other)])
+    assert "2020-01-06: no ship reported in the window around the pass" in capsys.readouterr().out
+    assert json.loads((tmp_path / "check.json").read_text()) == [
+        first
+        | {"reported": 3, "reported_counted": 2, "on_large_ship": 4, "of_unknown_length": 0}
+        | {"lengths_from_another_file": 1}
+    ]
     # A file with a gap at the pass says nothing about the day.
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("AIS_2020_01_05.csv", "\n".join([header, *lines]).replace("T17:", "T09:") + "\n")
     ship_counts.main(["check", str(tmp_path), str(archive)])
     assert "2020-01-05: no ship reported in the window around the pass" in capsys.readouterr().out
     assert json.loads((tmp_path / "check.json").read_text()) == []
-    with pytest.raises(SystemExit, match="2020-01-06 is not a counted day"):
-        ship_counts.main(["check", str(tmp_path), str(tmp_path / "AIS_2020_01_06.zip")])
+    index = _index([day | {"scattered": 9}, later], bbox)  # 30 km² of sea: three clouds pass
+    (tmp_path / "days.json").write_text(json.dumps(index | {"sea_km2": 30.0}))
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("AIS_2020_01_05.csv", "\n".join([header, *lines]) + "\n")
+    with pytest.raises(SystemExit, match="2020-01-05 is not a counted day"):
+        ship_counts.main(["check", str(tmp_path), str(archive)])
+    ship_counts.main(["check", str(tmp_path), str(archive), "--cloud-km2", "0"])
+    assert json.loads((tmp_path / "check.json").read_text()) == [first]
+    with pytest.raises(SystemExit, match="2020-01-07 is not a counted day"):
+        ship_counts.main(["check", str(tmp_path), str(tmp_path / "AIS_2020_01_07.zip")])
+
+
+def test_scattered_clouds_are_the_small_patches_at_sea_without_a_detection():
+    clear = np.ones((400, 400), np.uint8)
+    sea = np.ones((400, 400), bool)
+    sea[:, 300:] = False  # land
+    for y, x in ((50, 50), (50, 150), (150, 50), (150, 350)):
+        clear[y : y + 5, x : x + 5] = 0  # small clouds, the last over land
+    clear[250:300, 100:200] = 0  # a bank of cloud: 5,000 pixels, not clear sky to begin with
+    clear[200:205, 295:305] = 0  # half over the sea
+    assert scattered_clouds(clear, sea, np.zeros((0, 2))) == 4
+    # A bright ship is taken for a cloud too: a patch within 200 m of a detection isn't one.
+    marked = np.array([[52.0, 70.0], [152.0, 73.0]])  # x and y: 180 m and 210 m from a patch
+    assert scattered_clouds(clear, sea, marked) == 3
+    assert scattered_clouds(np.ones((50, 50), np.uint8), sea[:50, :50], marked) == 0
+    # At most 400 pixels are a small cloud, as for `clear_sky`.
+    clear[:] = 1
+    clear[10:30, 10:30] = 0
+    assert scattered_clouds(clear, sea, marked[:0]) == 1
+    clear[10:30, 10:31] = 0
+    assert scattered_clouds(clear, sea, marked[:0]) == 0
+    # Patches that touch at a corner are one patch: two of 225 pixels are no small cloud.
+    clear[:] = 1
+    clear[10:25, 10:25] = 0
+    clear[25:40, 25:40] = 0
+    assert scattered_clouds(clear, sea, marked[:0]) == 0
+
+
+def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, monkeypatch, capsys):
+    shape = (300, 300)
+    np.save(tmp_path / "water.npy", np.ones(shape, np.uint8))
+    (tmp_path / "ships.json").write_text(json.dumps({"threshold": 0.3}))
+    (tmp_path / "reports").mkdir()
+    found = [_ship(102, 102), _ship(202, 202, score=0.2)]  # the second is under the threshold
+    (tmp_path / "reports" / "2020-01-05.json").write_text(json.dumps({"detections": found}))
+    days = [
+        {"day": "2020-01-05", "clear": 0.95, "counted": True},
+        {"day": "2020-01-10", "clear": 0.3, "counted": False},
+    ]
+    index = {"bbox": [-94.80, 29.05, -94.77, 29.08], "threshold": 0.3, "floor": 0.05, "days": days}
+    (tmp_path / "days.json").write_text(json.dumps(index))
+    with pytest.raises(SystemExit, match="before scattered clouds were counted: `fetch` it again"):
+        ship_counts.main(["report", str(tmp_path)])
+    ship_counts.main(["report", str(tmp_path), "--cloud-km2", "0", "--days"])
+    out = capsys.readouterr().out
+    assert "2 passes, 1 counted, 1 left out (under 90% of the open sea clear)\n" in out
+    assert "2020-01-05    95%                   1      1      0      1\n" in out
+
+    clear = np.ones(shape, np.uint8)
+    for at in (100, 200, 250):
+        clear[at : at + 4, at : at + 4] = 0
+    asked = []
+
+    def clear_of(day, bbox, grid):
+        asked.append(day)
+        if len(asked) == 1:
+            raise OSError("no answer")
+        return clear
+
+    monkeypatch.setattr(ship_counts, "clear_of", clear_of)
+    monkeypatch.setattr(ship_counts, "passes", lambda start, end, bbox: {})
+    monkeypatch.setattr(ship_counts.time, "sleep", lambda seconds: None)
+    command = ["fetch", "2020-01-01", "2020-01-31", "--bbox", *map(str, index["bbox"])]
+    command += ["--out", str(tmp_path), "--model", str(tmp_path / "ships.onnx")]
+    ship_counts.main(command)
+    assert "1 searched passes get their scattered clouds counted" in capsys.readouterr().out
+    assert asked == ["2020-01-05", "2020-01-05"]  # asked again after the failure
+    saved = json.loads((tmp_path / "days.json").read_text())
+    assert saved["sea_km2"] == 9.0
+    # Three patches; the one at the detection above the threshold is a ship.
+    assert [row.get("scattered") for row in saved["days"]] == [2, None]
+    ship_counts.main(["report", str(tmp_path)])
+    assert "2 passes, 0 counted" in capsys.readouterr().out  # 2 clouds on 9 km²: too many
+    ship_counts.main(command)
+    assert asked == ["2020-01-05", "2020-01-05"]  # nothing is read twice

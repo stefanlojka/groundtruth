@@ -22,6 +22,7 @@ from sentinel1_ais import (  # noqa: E402
     compare,
     extract_ais,
     incidence,
+    lengths_in,
     open_sea,
     pass_time,
     satellite_heading,
@@ -311,6 +312,9 @@ def test_older_us_reports_come_as_a_zipped_table(tmp_path, heading):
     assert (last["mmsi"], last["sog"], last["type"], last["name"]) == ("6", "nan", "Undefined", "")
     ships = {ship["mmsi"]: ship for ship in ships_at_pass(folder)}
     assert ships["3"]["length"] == 120.0
+    # A length is looked up over the whole file, at any place and hour, for the ships asked.
+    assert lengths_in(archive, {"1", "4", "6", "7"}) == {"1": 100.0, "4": 100.0}
+    assert lengths_in(archive, set()) == {}
 
 
 def test_reports_of_port_areas_are_read_like_danish_ones(tmp_path):
