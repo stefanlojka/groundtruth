@@ -476,6 +476,8 @@ takes under 30 seconds on an M1 Pro's CPU and 1.5 GB of memory. On four such sce
 found the same ships as the Python code the network was measured with, scores within 0.0005,
 but for one that scored 0.3001 at a threshold of 0.3. Releases include the trained model from
 version 0.4.0; the commands [below](#ships-in-sentinel-2-images) train and export one.
+`-m models/sentinel2/ships_8bit.onnx` runs [its 8-bit version](#on-one-processor-core), a
+quarter the size and about twice as fast on a whole scene.
 
 ### Web demo
 
@@ -641,8 +643,9 @@ What this doesn't show:
   held-back scenes, but an earlier trial of both was also run on the test airports (608 and
   614 found, at the 32-bit threshold).
 
-The 8-bit models are not in the releases or the web demo. In the browser the plane
-detector's is no faster: on
+The 8-bit Sentinel-2 ship detector is with the models in the Space, and releases after
+0.6.0 include it; the web demo doesn't use it. The 8-bit plane detector is in neither. In
+the browser it is no faster: on
 one thread of ONNX Runtime Web's WebAssembly, which the demo uses where there is no WebGPU,
 a tile of the Haneda test scene took 1.7 s with the 8-bit model and 1.6 s with the 32-bit one
 (Chrome on the same M1 Pro, three runs each). Both found the same 110 planes there as in
@@ -680,7 +683,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 281 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 282 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a

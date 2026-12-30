@@ -2,6 +2,7 @@
 and the models it copies for the command-line tool."""
 
 import json
+import shutil
 
 import numpy as np
 import pytest
@@ -65,6 +66,27 @@ def test_a_command_line_model_is_copied_only_with_its_description(tmp_path, caps
     copied = {str(p.relative_to(out)): p.read_text() for p in out.rglob("*") if p.is_file()}
     assert copied == {n: n for n in ("sentinel2/ships.onnx", "sentinel2/ships.json")}
     assert "no radar model" in capsys.readouterr().out
+
+
+def test_only_a_listed_8_bit_detector_goes_with_its_model(tmp_path):
+    models, out = tmp_path / "models", tmp_path / "out"
+    out.mkdir()
+    for sensor in ("radar", "sentinel2"):
+        (models / sensor).mkdir(parents=True)
+        for name in ("ships.onnx", "ships.json", "ships_8bit.onnx", "ships_8bit.json"):
+            (models / sensor / name).write_text(name)
+
+    def copied():
+        shutil.rmtree(out)
+        out.mkdir()
+        copy_command_line_models(models, out)
+        return sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file())
+
+    # The radar detector's 8-bit version failed its check: there on disk, not published.
+    both = ["radar/ships.json", "radar/ships.onnx", "sentinel2/ships.json", "sentinel2/ships.onnx"]
+    assert copied() == sorted([*both, "sentinel2/ships_8bit.json", "sentinel2/ships_8bit.onnx"])
+    (models / "sentinel2" / "ships_8bit.json").unlink()  # and none without its description
+    assert copied() == both
 
 
 def test_an_earthview_scene_brings_its_own_georeference(tmp_path):

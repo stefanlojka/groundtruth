@@ -99,3 +99,7 @@ detections. Near Piraeus it was no better than looking for bright spots, in a te
 missing reports. It works only by day, under a clear sky and at least 200 m from land. The [project's
 page](https://github.com/stefanlojka/groundtruth#ships-in-sentinel-2-images) has the full
 results, and `models/sentinel2/ships.json` the credits.
+
+`models/sentinel2/ships_8bit.onnx` is that detector computing in 8 bits: a quarter the size
+and about three times as fast on one processor core. On the four held-back days its threshold
+was picked on, it finds the same 84 of 93 reporting ships. It was not run on the test days.

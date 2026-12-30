@@ -111,17 +111,25 @@ def cached_scores(
     return path
 
 
+# 8-bit versions that go out with their detector. Only one that held what was asked of it
+# beforehand is listed: an 8-bit radar detector found too few ships and is not.
+EIGHT_BIT = {"sentinel2": "ships_8bit"}
+
+
 def copy_command_line_models(models_dir: Path, out: Path) -> None:
     """The page doesn't use the radar and Sentinel-2 models, but releases take their models
-    from the Space."""
+    from the Space. A detector's 8-bit version goes with it if it is listed and there."""
     for sensor, script in (("radar", "sentinel1"), ("sentinel2", "sentinel2")):
         paths = [models_dir / sensor / f"ships{suffix}" for suffix in (".onnx", ".json")]
-        if all(p.is_file() for p in paths):
-            (out / sensor).mkdir()
-            for path in paths:
-                shutil.copy2(path, out / sensor / path.name)
-        else:
+        if not all(p.is_file() for p in paths):
             print(f"no {sensor} model (scripts/{script}_detector.py export): left out")
+            continue
+        if sensor in EIGHT_BIT:
+            small = [models_dir / sensor / f"{EIGHT_BIT[sensor]}{s}" for s in (".onnx", ".json")]
+            paths += small if all(p.is_file() for p in small) else []
+        (out / sensor).mkdir()
+        for path in paths:
+            shutil.copy2(path, out / sensor / path.name)
 
 
 def main() -> None:
