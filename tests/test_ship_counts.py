@@ -1,6 +1,7 @@
 """Counting large ships over many days: each once, without fixed places, against a usual range."""
 
 import json
+import zipfile
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ import ship_counts
 from ship_counts import (
     at_fixed_places,
     by_month,
+    check_days,
     count_days,
     large,
     once,
@@ -116,6 +118,10 @@ def test_a_month_is_unusual_only_with_two_days_above_the_limit():
     assert [m["unusual"] for m in months] == [True, False, False]
     assert [m["median"] for m in months] == [35.0, 50.0, 20.0]
     assert not any(m["unusual"] for m in by_month(rows, None))
+    assert all("low" not in m for m in months)
+    # Under the low limit too, a month takes two days: February has one.
+    assert [m["low"] for m in by_month(rows, 60.0, low=25.0)] == [False, False, True]
+    assert [m["low"] for m in by_month(rows[:3], 60.0, low=55.0)] == [True, False]
 
 
 def test_each_days_pass_is_kept_if_it_shows_the_window(monkeypatch):
@@ -174,6 +180,19 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
     assert [m["unusual"] for m in saved["months"]] == [False, False, False, True]
     assert saved["left_out"] == [days[-1]]
     assert "2020-04  " in out and out.count("unusual") == 2  # the heading's line and April
+    assert "low" not in out and "low_limit" not in saved
+
+    # With --low, a month as far under the usual median as April is over it is marked too.
+    ship_counts.main(["report", str(tmp_path), "--usual", "2020-03-01", "2020-04-30", "--low"])
+    out = capsys.readouterr().out
+    # Usual: 6 to 11, median 8.5, spread 1.5, limits 8.5 - 6.7 = 1.8 and 15.2. January: 1.
+    assert "median above 15.2 or under 1.8" in out
+    assert [line for line in out.splitlines() if "low" in line[10:]] == [
+        "2020-01     3     1.0  unusually low"
+    ]
+    saved = json.loads((tmp_path / "counts.json").read_text())
+    assert [m["low"] for m in saved["months"]] == [True, False, False, False]
+    assert saved["low_limit"] == pytest.approx(8.5 - 3 * 1.4826 * 1.5)
 
 
 def test_no_usual_day_is_an_error(tmp_path):
@@ -181,3 +200,86 @@ def test_no_usual_day_is_an_error(tmp_path):
     (tmp_path / "days.json").write_text(json.dumps(index))
     with pytest.raises(SystemExit, match="no counted day"):
         ship_counts.main(["report", str(tmp_path), "--usual", "2020-01-01", "2020-02-28"])
+
+
+def test_check_days_are_spread_over_the_counts():
+    rows = [{"day": f"2020-01-{n + 1:02d}", "count": (7 * n) % 22} for n in range(22)]
+    days = check_days(rows)
+    counts = [next(r["count"] for r in rows if r["day"] == day) for day in days]
+    assert counts == [0, 3, 6, 9, 12, 15, 18, 21]
+    # Among equals the earlier day; with few days, all of them.
+    same = [{"day": "2020-02-02", "count": 4}, {"day": "2020-02-01", "count": 4}]
+    assert check_days(same) == ["2020-02-01", "2020-02-02"]
+
+
+def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkeypatch, capsys):
+    from rasterio.transform import xy
+    from rasterio.warp import transform as to_degrees
+
+    from sentinel2_ais import window_grid
+
+    bbox = [-94.80, 29.05, -94.74, 29.10]
+    _, crs, transform, shape = window_grid(bbox)
+
+    def place(x, y):
+        east, north = xy(transform, y, x, offset="ul")
+        lon, lat = to_degrees(crs, "EPSG:4326", [east], [north])
+        return lat[0], lon[0]
+
+    # The day's detections: two on ship 1, on ships 3 and 5, one where no ship reports, and
+    # one at the cloud's edge, on the bow of ship 4.
+    found = [_ship(100, 100), _ship(300, 100, length_m=120.0), _ship(100, 300), _ship(400, 400)]
+    found += [_ship(300, 255), _ship(121, 100)]
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports" / "2020-01-05.json").write_text(json.dumps({"detections": found}))
+    seen = ["2020-01-05T17:05:30+00:00", "2020-01-05T17:05:31+00:00"]
+    day = {"day": "2020-01-05", "clear": 0.95, "counted": True, "seen": seen}
+    index = {"bbox": bbox, "threshold": 0.3, "floor": 0.05, "days": [day]}
+    (tmp_path / "days.json").write_text(json.dumps(index))
+    np.save(tmp_path / "water.npy", np.ones(shape, np.uint8))
+    clear = np.ones(shape, np.uint8)
+    clear[150:250, 250:350] = 0  # a cloud, where ships 4 and 5 are
+    monkeypatch.setattr(ship_counts, "clear_of", lambda day, bbox, grid: clear)
+
+    ships = [
+        (1, place(110, 100), 250),  # large, with a detection at either end
+        (2, place(200, 400), 180),  # large, without
+        (3, place(302, 101), 40),  # a boat whose detection is estimated at 120 m
+        (4, place(300, 240), 200),  # large, under the cloud: the detector doesn't look there
+        (5, place(110, 300), ""),  # of unknown length, with a detection
+    ]
+    header = "MMSI,BaseDateTime,LAT,LON,SOG,COG,Heading,VesselName,IMO,CallSign,VesselType,"
+    header += "Status,Length,Width,Draft,Cargo,TransceiverClass"
+    lines = [
+        f"{mmsi},2020-01-05T17:{minute}:00,{lat:.6f},{lon:.6f},0.0,0.0,511.0,S{mmsi},,,70,1,{m},,,,A"
+        for mmsi, (lat, lon), m in ships
+        for minute in ("04", "07")
+    ]
+    archive = tmp_path / "AIS_2020_01_05.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("AIS_2020_01_05.csv", "\n".join([header, *lines]) + "\n")
+
+    ship_counts.main(["check", str(tmp_path)])
+    assert capsys.readouterr().out == "2020-01-05  count 6\n"
+    ship_counts.main(["check", str(tmp_path), str(archive)])
+    assert json.loads((tmp_path / "check.json").read_text()) == [
+        {
+            "day": "2020-01-05",
+            "count": 6,
+            "reported": 2,
+            "reported_counted": 1,
+            "on_large_ship": 3,
+            "on_any_ship": 5,
+            "ships": 4,
+            "of_unknown_length": 1,
+        }
+    ]
+    assert "2020-01-05      6         2" in capsys.readouterr().out
+    # A file with a gap at the pass says nothing about the day.
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("AIS_2020_01_05.csv", "\n".join([header, *lines]).replace("T17:", "T09:") + "\n")
+    ship_counts.main(["check", str(tmp_path), str(archive)])
+    assert "2020-01-05: no ship reported in the window around the pass" in capsys.readouterr().out
+    assert json.loads((tmp_path / "check.json").read_text()) == []
+    with pytest.raises(SystemExit, match="2020-01-06 is not a counted day"):
+        ship_counts.main(["check", str(tmp_path), str(tmp_path / "AIS_2020_01_06.zip")])

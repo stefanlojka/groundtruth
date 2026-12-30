@@ -635,7 +635,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 262 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 264 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1371,10 +1371,12 @@ Median count of each month, with its clear days in brackets, unusual months in b
 
 What the count is, checked three ways:
 
-- **Against ship reports,** on the two days of 2024 used in [other seas](#in-other-seas),
-  from the detections saved then: the count in this window is 22 and 22, fixed places
-  included, as two days can't show them, and 21 and 20 of those lie within 200 m of a
-  reporting ship. Of the 24 and 18 reporting ships of 100 m and more, 17 and 18 are counted.
+- **Against ship reports,** on three days. On the two days of 2024 used in
+  [other seas](#in-other-seas), from the detections saved then: the count in this window is
+  22 and 22, fixed places included, as two days can't show them, and 21 and 20 of those lie
+  within 200 m of a reporting ship. Of the 24 and 18 reporting ships of 100 m and more, 17
+  and 18 are counted. On 3 July 2019, a day of the series: each of the 14 counted lies on a
+  reporting ship, and each of the 10 reporting ships of 100 m and more is counted.
 - **By eye,** on 15 September 2021, a day with 69: in the part of the picture looked at,
   with 41 of them, each lies on a ship at anchor, and two ships have two marks. In all 3,551
   counted marks, 132 pairs lie 200 to 350 m apart, which a long ship marked at both ends
@@ -1408,12 +1410,83 @@ What it doesn't show:
   is clear. Nothing is known of a day without a clear pass.
 - **Kinds of ship, and one place.** The count doesn't tell a container ship from a tanker,
   and this is one bay with a large and well-reported change.
+  [Off Galveston](#the-same-count-off-galveston), where nothing was known beforehand, the
+  count fails its check.
 
 ```sh
 S="uv run --group sentinel1 python scripts/ship_counts.py"
 $S fetch 2019-07-01 2022-12-31 --bbox -118.30 33.50 -117.95 33.77 \
     --out data/sentinel2/counts/san_pedro_bay    # about 75 minutes; goes on where it stopped
 $S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30 --days
+# A counted day against that day's ship reports, a daily file of marinecadastre.gov/ais:
+$S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip
+```
+
+### The same count off Galveston
+
+San Pedro Bay was the easy case: a large change, known beforehand. Off Galveston, Texas,
+ships wait at anchor for Houston, Texas City and Galveston, and what the count would show
+there was not known. The window is 34 × 33 km with 1,134 km² of open sea, placed where the
+large reporting ships lay still on the two [test days of 2024](#in-other-seas). Period,
+detector and count are those of San Pedro Bay. With no usual year to name, the usual range
+is set on all counted days, and a month can be unusually high or low.
+
+The check was fixed beforehand too. Eight days are picked from the counts alone, spread
+evenly from the lowest count to the highest, and on each the count is compared with the
+ships of 100 m and more that reported by AIS on the clear open sea when the satellite
+passed. Two claims: the count follows the reported number, with a rank correlation of 0.8
+and more over the days, and it is about that number, within 25% or 5 on six of the eight.
+
+The count: 246 passes, 101 counted, 5.7 GB read. The median is 56 a day, with days from 28
+to 91. No month is unusual: the months' medians run from 38 to 81, against limits of 20.4
+and 91.6, and the years' medians are 52.5, 57, 56 and 58.
+
+**Both claims fail.** One of the eight days can't be checked: the reports of 2 July 2022
+have a gap over the western Gulf from 12:30 to 23:00 UTC, and the pass was at 17:05. No day
+was picked in its place. On the other seven:
+
+| Day | Open sea clear | Count | Reporting, 100 m and more | of them counted | Count on a reporting ship |
+| --- | --- | --- | --- | --- | --- |
+| 26 October 2019 | 92% | 28 | 38 | 23 | 24 |
+| 4 November 2020 | 100% | 71 | 45 | 44 | 70 |
+| 24 December 2020 | 100% | 52 | 43 | 35 | 52 |
+| 10 October 2021 | 100% | 65 | 61 | 56 | 62 |
+| 13 May 2022 | 91% | 91 | 48 | 34 | 36 |
+| 30 September 2022 | 100% | 54 | 49 | 49 | 50 |
+| 29 December 2022 | 100% | 58 | 57 | 51 | 56 |
+
+The rank correlation is 0.46, and the count is within the margin on four of the seven days.
+So at this place a day's count can't be read as its number of large ships, and that no
+month stands out is not a checked finding.
+
+What went wrong was looked at afterwards, so these are explanations and not tested claims:
+
+- **Clouds that pass the clear rule.** The two days farthest off are the two least clear,
+  both within the rule of 90%. On 13 May 2022 small clouds are scattered over the whole
+  window: 55 of the 91 counted lie on no reporting ship, and of six looked at, five are
+  clouds and one is a fast boat with its wake. A cloud of up to 0.04 km² counts as clear
+  sky, so that a ship the cloud map takes for a cloud isn't lost, and that lets them
+  through. On 26 October 2019 a bank of cloud
+  lies over the anchorage nearest the port: 15 of the 38 reporting ships aren't counted.
+  Here 22 of the 101 counted days are under 95% clear, at San Pedro Bay 11 of 127.
+- **Ships without a length in the reports.** On the two days of late 2020, 24 and 20 of the
+  reporting ships on the open sea have no length, against 1 to 7 on the other days. On
+  4 November 2020, 70 of the 71 counted lie on a reporting ship, 22 of them on one of
+  unknown length. There the reported number is too low, not the count too high.
+- **On the five clear days** 290 of the 300 counted lie on a reporting ship, and 235 of the
+  255 reporting ships of 100 m and more are counted. On the three of them where nearly
+  every length is known, count and reported number are 65 and 61, 54 and 49, and 58 and 57.
+- **A stricter clear rule alone doesn't settle it.** The 60 days that are 99% clear and
+  more still run from 38 to 83. How much of that is ships coming and going isn't known:
+  it would take a check on days picked anew.
+- **Fixed places** are marked less steadily here: one on 82% of the days and four on 50 to
+  80%, under the rule's 80%. About one of a day's count lies at such a place.
+
+```sh
+$S fetch 2019-07-01 2022-12-31 --bbox -94.80 29.05 -94.45 29.35 --out data/sentinel2/counts/galveston
+$S report data/sentinel2/counts/galveston --usual 2019-07-01 2022-12-31 --low --days
+$S check data/sentinel2/counts/galveston                      # the days to check
+$S check data/sentinel2/counts/galveston data/ais/AIS_*.zip   # against their daily files
 ```
 
 ## License

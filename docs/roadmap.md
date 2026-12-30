@@ -175,8 +175,15 @@ Optional goals, as time allows, each with its own evaluation published:
   so this also scans an area and time range without keeping imagery, though not yet next to
   the data. Large ships underway are found less often than ships at anchor (15 of 22
   against 124 of 140 in the US windows), and fast boats with wakes on a rough sea are
-  missed. Still open: a place whose change is small or not known beforehand, training on
-  rougher seas, and telling kinds of ship apart.
+  missed. At a second place, off Galveston, where nothing was known beforehand, the count
+  shows no unusual month, and it fails the check against ship reports that was fixed with
+  it: on seven days spread over the counts, the rank correlation of count and reporting
+  large ships is 0.46. The two days farthest off are partly cloudy ones that pass the rule
+  for a clear sky: small scattered clouds are counted as ships, and a cloud bank hides an
+  anchorage. On the five clear days, 290 of 300 counted lie on a reporting ship (see
+  [the same count off Galveston](../README.md#the-same-count-off-galveston)). Still open: a
+  rule for clear sky that holds under scattered clouds, with a check on days picked anew,
+  training on rougher seas, and telling kinds of ship apart.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

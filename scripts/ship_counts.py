@@ -4,6 +4,7 @@
     $S fetch 2019-07-01 2022-12-31 --bbox -118.30 33.50 -117.95 33.77 \
         --out data/sentinel2/counts/san_pedro_bay
     $S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30
+    $S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip
 
 `fetch` reads only the window from Microsoft's Planetary Computer, pass by pass: first the
 scene classification, and the bands only if enough of the window's open sea is clear. Each
@@ -16,7 +17,14 @@ stopped.
 foam are small too. Of two detections within 200 m only the better counts, and places with
 a detection of any length on most days (platforms, moles) are left out. With --usual it
 sets the usual range on the days of that period and marks the months whose median count
-lies above it.
+lies above it, and with --low those as far under the usual median too.
+
+`check` compares the count of a counted day with the ships that reported by AIS that day (a
+daily file as `scripts/sentinel1_ais.py ais` takes it): those on the clear open sea of the
+window when the satellite passed, of the counted length and more. Without a file it names
+the days to check, spread evenly over the counts from the lowest to the highest, so that
+they are chosen before any ship report is read. A day whose file has no report in the window
+around the pass is left out: the files have gaps.
 
 The count is not a number of ships: on two days off Los Angeles it was 22 and 22 where 24
 and 18 ships of that length reported by AIS, and lengths are estimates.
@@ -26,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -36,7 +45,16 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from sentinel1_ais import COAST_M, HTTP_OPTIONS, STAC, _get_json, open_sea, water_mask  # noqa: E402
+from sentinel1_ais import (  # noqa: E402
+    COAST_M,
+    HTTP_OPTIONS,
+    STAC,
+    _get_json,
+    extract_ais,
+    open_sea,
+    ships_at_pass,
+    water_mask,
+)
 from sentinel2_ais import (  # noqa: E402
     BANDS,
     PIXEL_M,
@@ -61,6 +79,7 @@ FIXED_DAYS = 10  # with fewer days than this, no place is taken as fixed
 FLOOR = 0.05  # reports keep detections down to this score; the count uses the model's own
 SPREADS = 3 * 1.4826  # above the usual median, in median distances from it
 AT_LEAST = 5.0  # and at least this many above it
+CHECK_DAYS = 8  # days whose count is compared with ship reports
 
 
 # --- the passes -----------------------------------------------------------------------
@@ -231,8 +250,9 @@ def usual_limit(counts: list[float]) -> tuple[float, float]:
     return middle, max(middle + SPREADS * spread, middle + AT_LEAST)
 
 
-def by_month(rows: list[dict], limit: float | None) -> list[dict]:
-    """Each month's days, median count and whether that is unusual: it takes two days."""
+def by_month(rows: list[dict], limit: float | None, low: float | None = None) -> list[dict]:
+    """Each month's days, median count and whether that is unusual: it takes two days. With
+    ``low``, a month is also marked if its median lies under that."""
     months: dict[str, list[int]] = {}
     for row in rows:
         months.setdefault(row["day"][:7], []).append(row["count"])
@@ -241,11 +261,14 @@ def by_month(rows: list[dict], limit: float | None) -> list[dict]:
         middle = float(np.median(counts))
         unusual = limit is not None and len(counts) >= 2 and middle > limit
         table.append({"month": month, "days": len(counts), "median": middle, "unusual": unusual})
+        if low is not None:
+            table[-1]["low"] = len(counts) >= 2 and middle < low
     return table
 
 
-def count_days(out: Path, length_m: float = LENGTH_M) -> list[dict]:
-    """The counted days of a `fetch` folder with their counts."""
+def counted(out: Path, length_m: float = LENGTH_M) -> tuple[list[dict], list[np.ndarray]]:
+    """The counted days of a `fetch` folder with their counts, and each day's counted
+    detections as ``(N, 2)`` x and y."""
     index = json.loads((out / "days.json").read_text())
     rows = [dict(row) for row in index["days"] if row["counted"]]
     reports = [json.loads((out / "reports" / f"{r['day']}.json").read_text()) for r in rows]
@@ -259,7 +282,12 @@ def count_days(out: Path, length_m: float = LENGTH_M) -> list[dict]:
             "fixed": int(fixed.sum()),
             "count": int((~fixed).sum()),
         }
-    return rows
+    return rows, [ships[~fixed] for ships, fixed in zip(points, fixed_places, strict=True)]
+
+
+def count_days(out: Path, length_m: float = LENGTH_M) -> list[dict]:
+    """The counted days of a `fetch` folder with their counts."""
+    return counted(out, length_m)[0]
 
 
 def report(args) -> None:
@@ -270,22 +298,23 @@ def report(args) -> None:
         f"{len(index['days'])} passes, {len(rows)} counted, {len(left_out)} left out "
         f"(under {CLEAR:.0%} of the open sea clear)"
     )
-    middle = limit = None
+    middle = limit = low = None
     if args.usual:
         usual = [r["count"] for r in rows if args.usual[0] <= r["day"] <= args.usual[1]]
         if not usual:
             sys.exit(f"no counted day from {args.usual[0]} to {args.usual[1]}")
         middle, limit = usual_limit(usual)
+        low = 2 * middle - limit if args.low else None  # as far under the median as over it
         print(
             f"usual, on {len(usual)} days from {args.usual[0]} to {args.usual[1]}: median "
             f"{middle:g}; a month is unusual with a median above {limit:.1f}"
+            + (f" or under {low:.1f}" if args.low else "")
         )
-    months = by_month(rows, limit)
+    months = by_month(rows, limit, low)
     print("month    days  median")
     for m in months:
-        print(
-            f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}{'  unusual' if m['unusual'] else ''}"
-        )
+        what = "  unusual" if m["unusual"] else "  unusually low" if m.get("low") else ""
+        print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}{what}")
     if args.days:
         print("day         clear  detections  large  fixed  count")
         for r in rows:
@@ -295,7 +324,125 @@ def report(args) -> None:
             )
     result = {"length_m": args.length, "usual": args.usual, "usual_median": middle}
     result |= {"limit": limit, "months": months, "days": rows, "left_out": left_out}
+    if args.low:
+        result["low_limit"] = low
     (args.folder / "counts.json").write_text(json.dumps(result, indent=1))
+
+
+# --- against ship reports -------------------------------------------------------------
+
+
+def check_days(rows: list[dict], most: int = CHECK_DAYS) -> list[str]:
+    """The days to compare with ship reports: of the counted days in order of count (the
+    earlier first among equals), ``most`` evenly spread from the lowest to the highest."""
+    ordered = sorted(rows, key=lambda row: (row["count"], row["day"]))
+    if len(ordered) <= most:
+        return [row["day"] for row in ordered]
+    places = {round(i * (len(ordered) - 1) / (most - 1)) for i in range(most)}
+    return [ordered[place]["day"] for place in sorted(places)]
+
+
+def clear_of(day: str, bbox: list[float], grid) -> np.ndarray:
+    """A day's cloud mask, read again: the series doesn't keep it."""
+    import rasterio
+
+    tiles, _ = passes(day, day, bbox)[day]
+    zone, crs, transform, shape = grid
+    with rasterio.Env(**HTTP_OPTIONS):
+        (classes,) = read_layers(tiles, ("SCL",), zone, crs, transform, shape)
+    return clear_mask(classes)
+
+
+def reporting(out: Path, row: dict, archive: Path, index: dict) -> list[dict]:
+    """The ships that reported by AIS in the window when the pass of ``row`` saw it, each
+    with its ``x`` and ``y`` in the window and whether that is on the clear open sea
+    (``sea``), where the detector looks. Their reports around the pass are kept in
+    ``out``/ais/<day>."""
+    from rasterio.transform import rowcol
+    from rasterio.warp import transform as to_grid
+
+    folder = out / "ais" / row["day"]
+    folder.mkdir(parents=True, exist_ok=True)
+    bbox = index["bbox"]
+    scene = {"start": row["seen"][0], "end": row["seen"][1], "orbit_state": "descending"}
+    (folder / "scene.json").write_text(json.dumps(scene | {"bbox": bbox, "item_bbox": bbox}))
+    extract_ais(archive, [folder])
+    grid = window_grid(bbox)
+    _, crs, transform, shape = grid
+    sea = open_sea(np.load(out / "water.npy"), COAST_M) & clear_sky(
+        clear_of(row["day"], bbox, grid)
+    )
+    ships = ships_at_pass(folder)
+    east, north = to_grid("EPSG:4326", crs, [s["lon"] for s in ships], [s["lat"] for s in ships])
+    ys, xs = rowcol(transform, east, north, op=lambda v: v)
+    there = []
+    for ship, x, y in zip(ships, xs, ys, strict=True):
+        if 0 <= x < shape[1] and 0 <= y < shape[0]:
+            there.append(ship | {"x": float(x), "y": float(y), "sea": bool(sea[int(y), int(x)])})
+    return there
+
+
+def compare(marks: np.ndarray, ships: list[dict], length_m: float = LENGTH_M) -> dict:
+    """A day's counted detections against the ships reporting in the window: how many ships
+    of ``length_m`` and more reported on the clear open sea, how many of them have a detection
+    within ``TWICE_M``, and how many detections lie that close to a ship. For that last, ships
+    off the clear open sea count too: a long ship's antenna can lie on the other side of its
+    edge."""
+    places = np.array([[s["x"], s["y"]] for s in ships], float).reshape(-1, 2)
+    lengths = np.array([s["length"] for s in ships], float)
+    large_ship = lengths >= length_m
+    sea = np.array([s["sea"] for s in ships], bool)
+    apart = np.hypot(*(marks[:, None, :] - places[None, :, :]).transpose(2, 0, 1)) * PIXEL_M
+    near = apart <= TWICE_M
+    return {
+        "count": len(marks),
+        "reported": int((large_ship & sea).sum()),
+        "reported_counted": int(near[:, large_ship & sea].any(axis=0).sum()),
+        "on_large_ship": int(near[:, large_ship].any(axis=1).sum()),
+        "on_any_ship": int(near.any(axis=1).sum()),
+        "ships": int(sea.sum()),
+        "of_unknown_length": int((np.isnan(lengths) & sea).sum()),
+    }
+
+
+def check(args) -> None:
+    from scipy.stats import spearmanr
+
+    index = json.loads((args.folder / "days.json").read_text())
+    rows, kept = counted(args.folder, args.length)
+    if not args.archives:
+        for day in check_days(rows):
+            count = next(row["count"] for row in rows if row["day"] == day)
+            print(f"{day}  count {count}")
+        return
+    saved = args.folder / "check.json"
+    results = {r["day"]: r for r in (json.loads(saved.read_text()) if saved.exists() else [])}
+    marks = {row["day"]: (row, points) for row, points in zip(rows, kept, strict=True)}
+    for archive in args.archives:
+        day = "-".join(re.findall(r"\d+", archive.stem)[:3])
+        if day not in marks:
+            sys.exit(f"{archive.name}: {day} is not a counted day of {args.folder}")
+        row, points = marks[day]
+        ships = reporting(args.folder, row, archive, index)
+        if ships:
+            results[day] = {"day": day} | compare(points, ships, args.length)
+        else:  # a gap in the file, not an empty sea
+            print(f"{day}: no ship reported in the window around the pass; left out")
+            results.pop(day, None)
+        saved.write_text(json.dumps([results[d] for d in sorted(results)], indent=1))
+    print(
+        "day         count  reported  of them counted  count on a large ship  on any ship  unknown"
+    )
+    for day in sorted(results):
+        r = results[day]
+        print(
+            f"{day}  {r['count']:5d}  {r['reported']:8d}  {r['reported_counted']:15d}  "
+            f"{r['on_large_ship']:21d}  {r['on_any_ship']:11d}  {r['of_unknown_length']:7d}"
+        )
+    if len(results) >= 3:
+        pairs = [(r["count"], r["reported"]) for r in results.values()]
+        rank = spearmanr(*zip(*pairs, strict=True)).statistic
+        print(f"rank correlation of count and reported ships over {len(pairs)} days: {rank:.2f}")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -316,12 +463,19 @@ def main(argv: list[str] | None = None) -> None:
     show.add_argument("folder", type=Path)
     show.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
     show.add_argument("--usual", nargs=2, metavar=("FROM", "TO"), help="the days that are usual")
+    show.add_argument("--low", action="store_true", help="mark months far under the usual too")
     show.add_argument("--days", action="store_true", help="list each day too")
+    test = commands.add_parser("check", help="compare counted days with ship reports")
+    test.add_argument("folder", type=Path)
+    test.add_argument("archives", type=Path, nargs="*", help="AIS files, each of a counted day")
+    test.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
     args = parser.parse_args(argv)
     if args.command == "fetch":
         fetch(args)
-    else:
+    elif args.command == "report":
         report(args)
+    else:
+        check(args)
 
 
 if __name__ == "__main__":
