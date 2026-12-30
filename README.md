@@ -1424,9 +1424,10 @@ What it doesn't show:
   count first failed its check, and a change among container ships there doesn't show
   in it.
 
-The 127 reports, the list of all 242 passes and the counts are published as the
+The reports of the searched days at both places, 228 in all, the lists of all passes, the
+counts and the checks are published as the
 [groundtruth-ship-counts](https://huggingface.co/datasets/stefanlojka/groundtruth-ship-counts)
-dataset, 10 MB, so the count can be made again without reading an image. Each report holds
+dataset, 21 MB, so the count can be made again without reading an image. Each report holds
 the checksums of what the detector read, and `groundtruth verify` repeats a day from its
 report and the image read again: for 20 September 2021, with the report downloaded from the
 dataset, all 517 detections were found again with the same scores.
@@ -1439,7 +1440,6 @@ $S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30 --da
 # A day against that day's ship reports, a daily file of marinecadastre.gov/ais; with
 # --cloud-km2 0 every searched day is a counted day, as this one was at first:
 $S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip --cloud-km2 0
-$S dataset data/sentinel2/counts/san_pedro_bay    # dist/ship-counts, to publish
 ```
 
 ### The same count off Galveston
@@ -1584,6 +1584,7 @@ $S fetch 2019-07-01 2022-12-31 --bbox -94.80 29.05 -94.45 29.35 --out data/senti
 $S report data/sentinel2/counts/galveston --usual 2019-07-01 2022-12-31 --low --days
 $S check data/sentinel2/counts/galveston                      # the days to check
 $S check data/sentinel2/counts/galveston data/ais/AIS_*.zip   # against their daily files
+$S dataset data/sentinel2/counts/san_pedro_bay data/sentinel2/counts/galveston   # to publish
 ```
 
 ## License

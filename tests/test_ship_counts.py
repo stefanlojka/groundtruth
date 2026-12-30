@@ -250,6 +250,7 @@ def _series(folder, days=3):
 def test_a_dataset_holds_the_reports_without_this_computers_paths(tmp_path, capsys):
     _series(tmp_path / "bay", days=4)
     _series(tmp_path / "roads", days=2)
+    (tmp_path / "bay" / "check.json").write_text('[{"day": "2020-01-06", "count": 2}]')
     out = tmp_path / "out"
     ship_counts.main(["dataset", str(tmp_path / "bay"), str(tmp_path / "roads"), "--out", str(out)])
     assert "6 reports, 13 detections" in capsys.readouterr().out
@@ -259,6 +260,8 @@ def test_a_dataset_holds_the_reports_without_this_computers_paths(tmp_path, caps
         "2020-01-11.json",
         "2020-01-16.json",
     ]
+    assert json.loads((out / "bay" / "check.json").read_text())[0]["count"] == 2
+    assert not (out / "roads" / "check.json").exists()
     everything = "".join(p.read_text() for p in out.rglob("*.json"))
     assert "someone" not in everything
     report = json.loads((out / "bay" / "reports" / "2020-01-06.json").read_text())

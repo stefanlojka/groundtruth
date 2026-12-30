@@ -148,6 +148,12 @@ One folder per place:
 - `counts.json`: the count of each counted day and the median of each month, as
   `scripts/ship_counts.py report` wrote them, and the searched days left out for their
   scattered clouds.
+- `check.json`, where a place has one: for some days, the count beside the ships that
+  reported by AIS on the clear open sea when the satellite passed, as `scripts/ship_counts.py
+  check` wrote it. `reported` are those of {length:g} m and more, `reported_counted` those of
+  them with a counted detection within {twice:g} m, `on_any_ship` the counted detections that
+  close to a reporting ship of any length. A day that `counts.json` leaves out for its
+  scattered clouds was checked with every searched day counted (`--cloud-km2 0`).
 
 ## What a count is
 
@@ -656,8 +662,9 @@ def dataset(folders: list[Path], out: Path) -> dict:
     rows, found, days = [], 0, []
     for folder, index, searched, counted in places:
         (out / folder.name / "reports").mkdir(parents=True)
-        for name in ("days.json", "counts.json"):
-            shutil.copy(folder / name, out / folder.name / name)
+        for name in ("days.json", "counts.json", "check.json"):
+            if name != "check.json" or (folder / name).exists():
+                shutil.copy(folder / name, out / folder.name / name)
         here = 0
         for day in searched:
             report = json.loads((folder / "reports" / f"{day}.json").read_text())
