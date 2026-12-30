@@ -202,6 +202,72 @@ def test_no_usual_day_is_an_error(tmp_path):
         ship_counts.main(["report", str(tmp_path), "--usual", "2020-01-01", "2020-02-28"])
 
 
+def _series(folder, days=3):
+    """A small `fetch` folder with its counts, whose reports name this computer's paths."""
+    (folder / "reports").mkdir(parents=True)
+    rows = []
+    for n in range(days):
+        day = f"2020-01-{1 + 5 * n:02d}"
+        scene = {"path": f"/home/someone/data/scenes/{day}", "files": [{"name": "image.tif"}]}
+        model = {"path": "/home/someone/groundtruth/models/sentinel2/ships.onnx", "sha256": "ab"}
+        found = {"provenance": {"scene": scene, "model": model}}
+        found["detections"] = [_ship(100 * k, 100) for k in range(n + 1)]
+        found["detections"].append(_ship(900, 900, score=0.1))  # under the threshold
+        (folder / "reports" / f"{day}.json").write_text(json.dumps(found))
+        rows.append({"day": day, "clear": 0.95, "counted": True})
+    rows.append({"day": "2020-02-01", "clear": 0.2, "counted": False})
+    index = {"bbox": [-118.3, 33.5, -117.95, 33.77], "threshold": 0.3, "floor": 0.05}
+    (folder / "days.json").write_text(json.dumps(index | {"days": rows}))
+    ship_counts.main(["report", str(folder)])
+
+
+def test_a_dataset_holds_the_reports_without_this_computers_paths(tmp_path, capsys):
+    _series(tmp_path / "bay")
+    _series(tmp_path / "roads", days=2)
+    out = tmp_path / "out"
+    ship_counts.main(["dataset", str(tmp_path / "bay"), str(tmp_path / "roads"), "--out", str(out)])
+    assert "5 reports, 9 detections" in capsys.readouterr().out
+    assert sorted(p.name for p in (out / "bay" / "reports").iterdir()) == [
+        "2020-01-01.json",
+        "2020-01-06.json",
+        "2020-01-11.json",
+    ]
+    everything = "".join(p.read_text() for p in out.rglob("*.json"))
+    assert "someone" not in everything
+    report = json.loads((out / "bay" / "reports" / "2020-01-06.json").read_text())
+    assert report["provenance"]["scene"]["path"] == "scenes/2020-01-06"
+    assert report["provenance"]["scene"]["files"] == [{"name": "image.tif"}]
+    assert report["provenance"]["model"] == {"path": "models/sentinel2/ships.onnx", "sha256": "ab"}
+    original = json.loads((tmp_path / "bay" / "reports" / "2020-01-06.json").read_text())
+    assert report["detections"] == original["detections"]
+    assert json.loads((out / "bay" / "days.json").read_text())["days"][-1]["counted"] is False
+    assert (out / "roads" / "counts.json").exists()
+    card = (out / "README.md").read_text()
+    assert "5 reports with\n9 detections at its threshold" in card
+    assert "| `bay` | -118.3, 33.5, -117.95, 33.77 | 2020-01-01 to 2020-02-01 | 4 | 3 | 6 |" in card
+    assert "| `roads` |" in card and "Copernicus Sentinel data (2020)" in card
+    assert "{" not in card.split("---", 2)[2]
+
+    # A second run replaces the first; a folder it did not make is left alone.
+    (out / "bay" / "reports" / "old.json").write_text("{}")
+    ship_counts.main(["dataset", str(tmp_path / "bay"), "--out", str(out)])
+    assert not (out / "roads").exists() and not (out / "bay" / "reports" / "old.json").exists()
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "mine.txt").write_text("keep")
+    with pytest.raises(SystemExit, match="not made by this script"):
+        ship_counts.main(["dataset", str(tmp_path / "bay"), "--out", str(other)])
+    assert (other / "mine.txt").read_text() == "keep"
+
+
+def test_a_dataset_needs_the_counts(tmp_path):
+    _series(tmp_path / "bay")
+    (tmp_path / "bay" / "counts.json").unlink()
+    with pytest.raises(SystemExit, match="run `report` on it first"):
+        ship_counts.main(["dataset", str(tmp_path / "bay"), "--out", str(tmp_path / "out")])
+    assert not (tmp_path / "out").exists()
+
+
 def test_check_days_are_spread_over_the_counts():
     rows = [{"day": f"2020-01-{n + 1:02d}", "count": (7 * n) % 22} for n in range(22)]
     days = check_days(rows)

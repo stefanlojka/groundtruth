@@ -5,6 +5,7 @@
         --out data/sentinel2/counts/san_pedro_bay
     $S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30
     $S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip
+    $S dataset data/sentinel2/counts/san_pedro_bay
 
 `fetch` reads only the window from Microsoft's Planetary Computer, pass by pass: first the
 scene classification, and the bands only if enough of the window's open sea is clear. Each
@@ -25,6 +26,11 @@ window when the satellite passed, of the counted length and more. Without a file
 the days to check, spread evenly over the counts from the lowest to the highest, so that
 they are chosen before any ship report is read. A day whose file has no report in the window
 around the pass is left out: the files have gaps.
+
+`dataset` puts the reports, passes and counts of one or more places into dist/ship-counts
+with a dataset card, without this computer's paths:
+
+    hf upload <user>/<dataset> dist/ship-counts . --repo-type dataset --exclude .groundtruth-dataset
 
 The count is not a number of ships: on two days off Los Angeles it was 22 and 22 where 24
 and 18 ships of that length reported by AIS, and lengths are estimates.
@@ -80,6 +86,85 @@ FLOOR = 0.05  # reports keep detections down to this score; the count uses the m
 SPREADS = 3 * 1.4826  # above the usual median, in median distances from it
 AT_LEAST = 5.0  # and at least this many above it
 CHECK_DAYS = 8  # days whose count is compared with ship reports
+# Marks a folder `dataset` made, so it only ever replaces its own output.
+MARKER = ".groundtruth-dataset"
+
+CARD = """\
+---
+license: cc-by-4.0
+pretty_name: Large ships counted in Sentinel-2 passes
+tags:
+  - satellite-imagery
+  - remote-sensing
+  - sentinel-2
+  - ships
+size_categories:
+  - n<1K
+viewer: false
+---
+
+# Large ships counted in Sentinel-2 passes
+
+What the Sentinel-2 ship detector of [groundtruth](https://github.com/stefanlojka/groundtruth)
+found at one place on every clear day a satellite passed over it: {reports} reports with
+{detections:,} detections at its threshold, and the count of large ships made from them. The
+repository's README says what the count showed, how it was checked and where it is wrong.
+
+| Place | Window (west, south, east, north) | Days | Passes | Counted | Detections |
+| ----- | --------------------------------- | ---- | ------ | ------- | ---------- |
+{places}
+
+A pass is counted if at least 90% of the window's open sea is clear. The other passes are listed
+and left out; no count is scaled up.
+
+## What is in it
+
+One folder per place:
+
+- `days.json`: the window (`bbox`) and every pass that covers it, with its day, the Sentinel-2
+  products it is made of (`items`), the share of the open sea that was clear, and whether it was
+  counted.
+- `reports/<day>.json`: the report of `groundtruth optical` for a counted day. `detections` holds,
+  for each detection, its place in the window (`x` and `y` in pixels of 10 m, `lon`, `lat`), its
+  estimated length in meters and its score. The detector's threshold is {threshold:g}; the reports
+  also hold what scored under it, down to {floor:g}. `provenance` holds the checksums of the
+  files it read and of the model.
+- `counts.json`: the count of each counted day and the median of each month, as
+  `scripts/ship_counts.py report` wrote them.
+
+## What a count is
+
+The detections of a day with a score of {threshold:g} and more and an estimated length of
+{length:g} m and more, on the open sea over 200 m from land. Of two within {twice:g} m of each
+other only the better counts, and places with a detection of any length within {fixed:g} m on
+{share:.0%} of the counted days (platforms, moles) are left out.
+
+It is not a number of ships. Lengths are estimates, large ships underway are found less often
+than ships at anchor, a fast boat's wake can make it count as large, and ships at quays are not
+looked for.
+
+## Repeating a day
+
+The images are not in the dataset. To read a day's image again and repeat the search, in a copy
+of the repository with the models of a
+[release](https://github.com/stefanlojka/groundtruth/releases) unpacked in it:
+
+```
+uv run --group sentinel1 python scripts/sentinel2_ais.py scene <day> \\
+    --bbox <west> <south> <east> <north> --out scenes
+groundtruth verify <place>/reports/<day>.json --scene scenes/<day>
+```
+
+`verify` says whether the files have the same checksums and whether every detection is found
+again. An image that was processed anew since has other checksums.
+
+## Credits and license
+
+Contains modified Copernicus Sentinel data ({years}), read from Microsoft's Planetary
+Computer. Sea and land are told apart with the WorldCover land-cover map, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The reports and counts are licensed
+under CC BY 4.0 as well.
+"""
 
 
 # --- the passes -----------------------------------------------------------------------
@@ -445,6 +530,68 @@ def check(args) -> None:
         print(f"rank correlation of count and reported ships over {len(pairs)} days: {rank:.2f}")
 
 
+def portable(report: dict, day: str) -> dict:
+    """A report without this computer's paths: its scene named by the day, its model by the
+    place it has in the repository."""
+    report = json.loads(json.dumps(report))
+    report["provenance"]["scene"]["path"] = f"scenes/{day}"
+    model = report["provenance"]["model"]
+    model["path"] = f"models/sentinel2/{Path(model['path']).name}"
+    return report
+
+
+def dataset(folders: list[Path], out: Path) -> dict:
+    """Write the reports, passes and counts of the `fetch` folders, and a card that counts
+    what is in them, into ``out``; returns the card's numbers."""
+    if out.exists() and not (out / MARKER).exists() and any(out.iterdir()):
+        sys.exit(f"{out} was not made by this script: not replacing it")
+    places = []
+    for folder in folders:
+        if not (folder / "counts.json").exists():
+            sys.exit(f"{folder} has no counts.json: run `report` on it first")
+        index = json.loads((folder / "days.json").read_text())
+        counted = [row["day"] for row in index["days"] if row["counted"]]
+        places.append((folder, index, counted))
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    (out / MARKER).write_text("")
+    rows, found, days = [], 0, []
+    for folder, index, counted in places:
+        (out / folder.name / "reports").mkdir(parents=True)
+        for name in ("days.json", "counts.json"):
+            shutil.copy(folder / name, out / folder.name / name)
+        here = 0
+        for day in counted:
+            report = json.loads((folder / "reports" / f"{day}.json").read_text())
+            here += sum(d["score"] >= index["threshold"] for d in report["detections"])
+            text = json.dumps(portable(report, day), indent=1)
+            (out / folder.name / "reports" / f"{day}.json").write_text(text)
+        every = [row["day"] for row in index["days"]]
+        box = ", ".join(f"{v:g}" for v in index["bbox"])
+        rows.append(
+            f"| `{folder.name}` | {box} | {every[0]} to {every[-1]} | {len(every)} | "
+            f"{len(counted)} | {here:,} |"
+        )
+        found += here
+        days += every
+    index = places[0][1]
+    years = sorted({day[:4] for day in days})
+    numbers = {"reports": sum(len(c) for _, _, c in places), "detections": found}
+    card = CARD.format(
+        **numbers,
+        places="\n".join(rows),
+        floor=index["floor"],
+        threshold=index["threshold"],
+        length=LENGTH_M,
+        twice=TWICE_M,
+        fixed=FIXED_M,
+        share=FIXED_SHARE,
+        years=years[0] if len(years) == 1 else f"{years[0]} to {years[-1]}",
+    )
+    (out / "README.md").write_text(card)
+    return numbers
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -469,13 +616,19 @@ def main(argv: list[str] | None = None) -> None:
     test.add_argument("folder", type=Path)
     test.add_argument("archives", type=Path, nargs="*", help="AIS files, each of a counted day")
     test.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
+    share = commands.add_parser("dataset", help="reports and counts as a dataset to publish")
+    share.add_argument("folders", type=Path, nargs="+", help="`fetch` folders with their counts")
+    share.add_argument("--out", type=Path, default=ROOT / "dist" / "ship-counts")
     args = parser.parse_args(argv)
     if args.command == "fetch":
         fetch(args)
     elif args.command == "report":
         report(args)
-    else:
+    elif args.command == "check":
         check(args)
+    else:
+        numbers = dataset(args.folders, args.out)
+        print(f"{args.out}: {numbers['reports']} reports, {numbers['detections']:,} detections")
 
 
 if __name__ == "__main__":

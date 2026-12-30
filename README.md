@@ -635,7 +635,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 264 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 266 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1413,6 +1413,13 @@ What it doesn't show:
   [Off Galveston](#the-same-count-off-galveston), where nothing was known beforehand, the
   count fails its check.
 
+The 127 reports, the list of all 242 passes and the counts are published as the
+[groundtruth-ship-counts](https://huggingface.co/datasets/stefanlojka/groundtruth-ship-counts)
+dataset, 10 MB, so the count can be made again without reading an image. Each report holds
+the checksums of what the detector read, and `groundtruth verify` repeats a day from its
+report and the image read again: for 20 September 2021, with the report downloaded from the
+dataset, all 517 detections were found again with the same scores.
+
 ```sh
 S="uv run --group sentinel1 python scripts/ship_counts.py"
 $S fetch 2019-07-01 2022-12-31 --bbox -118.30 33.50 -117.95 33.77 \
@@ -1420,6 +1427,7 @@ $S fetch 2019-07-01 2022-12-31 --bbox -118.30 33.50 -117.95 33.77 \
 $S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30 --days
 # A counted day against that day's ship reports, a daily file of marinecadastre.gov/ais:
 $S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip
+$S dataset data/sentinel2/counts/san_pedro_bay    # dist/ship-counts, to publish
 ```
 
 ### The same count off Galveston
