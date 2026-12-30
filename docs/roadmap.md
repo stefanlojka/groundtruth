@@ -208,9 +208,13 @@ Optional goals, as time allows, each with its own evaluation published:
   with 102 of 115 reporting long ships marked and 11 of 113 marks off one. Looked at
   afterwards, the ships measuring short off Galveston are mostly reports whose name and
   size don't fit the ship in the image, and at San Pedro Bay decks that don't stand 10
-  spreads over a sea with glint or waves. Still open: whether the sea's spread tells a day
-  the measure fails on, better than the cloud map's small clouds; the measure at a seam of
-  two image tiles; and training on rougher seas.
+  spreads over a sea with glint or waves. The measure was then mended at the seam of two
+  image tiles and at the window's edge, and every day measured again: the unusual months
+  stay the same. Two predictions on the sea's spread held: where it is high, long ships
+  are missed (12 of 45 in the fifth of the ships with the highest, 4 of the other 184),
+  and it orders the days by their misses somewhat better than the cloud map's small
+  clouds do. Still open: a rule built on the spread, checked on fresh days; and training
+  on rougher seas.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
