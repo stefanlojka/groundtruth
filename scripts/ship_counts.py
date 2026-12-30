@@ -835,10 +835,12 @@ def compare_long(marks: np.ndarray, ships: list[dict]) -> dict:
 
 
 def kept_lengths(out: Path) -> dict[str, float]:
-    """The length of each ship that reports one on a day whose ship reports are kept."""
+    """The length of each ship that reports one on a day whose ship reports are kept, or
+    whose length a check before took from another day's file (ais/lengths.json)."""
     import csv
 
-    lengths = {}
+    looked_up = out / "ais" / "lengths.json"
+    lengths = json.loads(looked_up.read_text()) if looked_up.exists() else {}
     for file in sorted((out / "ais").glob("*/ais.csv")):
         with file.open(newline="") as rows:
             for row in csv.DictReader(rows):
@@ -914,6 +916,10 @@ def check(args) -> None:
     elsewhere: dict[str, float] = {}
     for archive in args.archives if unknown else []:
         elsewhere |= lengths_in(archive, unknown)
+    if elsewhere:  # kept, so that the check can be made again without the files
+        looked_up = args.folder / "ais" / "lengths.json"
+        before = json.loads(looked_up.read_text()) if looked_up.exists() else {}
+        looked_up.write_text(json.dumps(before | elsewhere))
     for day, ships in there.items():
         if not ships:  # a gap in the file, not an empty sea
             print(f"{day}: no ship reported in the window around the pass; left out")

@@ -417,6 +417,16 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
         | {"reported": 3, "reported_counted": 2, "on_large_ship": 4, "of_unknown_length": 0}
         | {"lengths_from_another_file": 1, "lengths": [[250.0, 230.0], [150.0, 200.0]]}
     ]
+    # The length from the other file is kept, for a check from the kept reports later.
+    assert json.loads((tmp_path / "ais" / "lengths.json").read_text()) == {"5": 150.0}
+    assert ship_counts.kept_lengths(tmp_path) == {"1": 250.0, "2": 180.0, "3": 40.0, "4": 200.0} | {
+        "5": 150.0
+    }
+    (tmp_path / "ais" / "lengths.json").write_text(json.dumps({"9": 99.0}))
+    ship_counts.main(["check", str(tmp_path), str(archive), str(other)])
+    kept = json.loads((tmp_path / "ais" / "lengths.json").read_text())
+    assert kept == {"9": 99.0, "5": 150.0}  # added to those of checks before
+    capsys.readouterr()
     # A file with a gap at the pass says nothing about the day.
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("AIS_2020_01_05.csv", "\n".join([header, *lines]).replace("T17:", "T09:") + "\n")
