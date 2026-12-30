@@ -220,8 +220,13 @@ Optional goals, as time allows, each with its own evaluation published:
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
   55, and an 8-bit plane detector is a quarter the size and over three times as fast at the
   same average precision (see [on one processor core](../README.md#on-one-processor-core)).
-  Still open: a run on a low-power computer with its power measured, and the ship
-  detectors in 8 bits.
+  The Sentinel-2 ship detector computes in 8 bits too: a quarter the size, three times as
+  fast on one core, with the same ships found in the validation windows and the same counts
+  at San Pedro Bay within one ship a day. The radar detector in 8 bits found 3.2% fewer
+  ships at one of four rates of false detections, more than the 3% allowed beforehand, and
+  is not offered. Still open: a run on a low-power computer with its power measured; an
+  8-bit radar detector, perhaps with more scenes to show it its ranges; and the 8-bit
+  Sentinel-2 detector on the test windows.
 
 ## Schedule
 

@@ -551,7 +551,7 @@ Scan times on an Apple M1 Pro:
 ### On one processor core
 
 A step toward low-power hardware: how fast the detectors run on a single core without a
-GPU, and whether the plane detector can compute in 8 bits. `scripts/small_models.py time`
+GPU, and whether the detectors can compute in 8 bits. `scripts/small_models.py time`
 runs one tile, as the commands cut scenes into them, in ONNX Runtime with one thread.
 
 | Detector                 | File    | One tile covers | Performance core | Efficiency core |
@@ -560,11 +560,14 @@ runs one tile, as the commands cut scenes into them, in ONNX Runtime with one th
 | Plane detector, 8-bit    | 2.9 MB  | 1.8 km² at 3 m  | 0.25 s           | 1.5 s           |
 | Radar ship detector      | 2.7 MB  | 105 km² at 10 m | 1.9 s            | 12.6 s          |
 | Sentinel-2 ship detector | 2.7 MB  | 105 km² at 10 m | 1.9 s            | 14.2 s          |
+| Sentinel-2 ship, 8-bit   | 0.7 MB  | 105 km² at 10 m | 0.62 s           | 4.5 s           |
 
 The cores are an Apple M1 Pro's. The efficiency column is the same run under `taskpolicy -b`,
 which keeps a program on the efficiency cores at low priority. The computer was in use, and
 repeated runs differed by up to a quarter. An airport scene of 5 × 5 km is 16 tiles: 14 s on
-one performance core, and 4 s in 8 bits. A ship detector covers about 55 km² of sea a second.
+one performance core, and 4 s in 8 bits. A ship detector covers about 55 km² of sea a second,
+and the 8-bit Sentinel-2 one about 170. Its row was timed later with the computer busier: on
+the efficiency core three runs took 3.9 to 5.3 s, and the 32-bit detector 10 to 16 s beside them.
 
 `scripts/small_models.py shrink` makes the 8-bit plane detector. The convolutions, the
 additions between them and the pooling compute in 8 bits. The upscaling and color
@@ -586,12 +589,51 @@ airports, and in RarePlanes 13 planes fewer with 25 fewer other detections.
 test scene the Rust tool and the Python code find the same 110 detections, `groundtruth
 verify` repeats them, and the search takes 2.4 s on all cores where the 32-bit one takes 6.3 s.
 
+`scripts/small_models.py shrink-ships` does the same for a ship detector. Their scenes were
+no longer on disk, so six training windows and the validation windows of each detector were
+read again from the Planetary Computer: the same products, and in all 19 windows the same
+reporting ships and open sea as in the labels kept from training, once each window has its
+water mask of that time (since then, sea beyond the land-cover map's edge counts as sea).
+24 tiles of the six training windows, half around a labeled ship and half on the open sea,
+show the network the range of its numbers, and the validation windows pick the threshold
+by the rule that picked the first one's. What an 8-bit detector has to do to be offered was
+written down before an image was read: at its own threshold find at most 3% fewer reporting
+ships, and at 10, 20, 40 and 80 detections without a reporting ship per 1,000 km² find
+within 3% of the 32-bit number.
+
+|                    | Threshold | Reporting ships found | Without a ship, per 1,000 km² | Found at 10, 20, 40, 80 per 1,000 km² |
+| ------------------ | --------- | --------------------- | ----------------------------- | ------------------------------------- |
+| Sentinel-2, 32-bit | 0.30      | 84 of 93              | 26.7                          | 75.6, 83.0, 86.0, 87.0                |
+| Sentinel-2, 8-bit  | 0.30      | 84 of 93              | 25.8                          | 75.0, 83.0, 86.0, 87.0                |
+| Radar, 32-bit      | 0.20      | 62 of 72              | 9.2                           | 62.0, 63.4, 64.6, 65.0                |
+| Radar, 8-bit       | 0.25      | 62 of 72              | 9.4                           | 62.0, 62.0, 62.5, 65.0                |
+
+The numbers at a rate are interpolated between thresholds. The Sentinel-2 detector does
+both. The radar detector fails the second: at 40 per 1,000 km² it finds 3.2% fewer ships,
+about two of the 72, so no 8-bit radar detector is offered, and nothing further was tried
+to get one. At their own thresholds both 8-bit detectors find as many ships in each length
+class as the 32-bit ones.
+
+For days its threshold wasn't picked on, the Rust tool searched the nine San Pedro Bay days
+that have kept ship reports with the 8-bit Sentinel-2 detector, as the series is searched.
+The count of large ships is the same on seven days and one apart on two (270 and 270 in
+all), both detectors count 224 of the 245 reporting ships of 100 m and more, and the count
+of long ships is the same on all nine days. The two predictions written down for these days
+held. `groundtruth optical -m models/sentinel2/ships_8bit.onnx` finds the 84 of 93 in the
+validation windows too, `groundtruth verify` repeats its search, and a whole window takes
+18 s on all cores where the 32-bit detector takes 36 s. Between the Rust tool and the Python
+code the 8-bit scores differ by up to 0.02 at the same place, where the 32-bit ones differ
+by 0.0004, so a detection near the threshold can fall on either side: 176 against 174 in
+one window. Probably the rounding to 8 bits enlarges the small difference between the two
+programs' inputs; that is not tested.
+
 What this doesn't show:
 
 - **A low-power computer.** Nothing was run on one, and no power was measured: these are
   two kinds of core of a laptop.
-- **The ship detectors in 8 bits.** Their training scenes, which the calibration needs, are
-  no longer on disk.
+- **The ship detectors' test windows.** The 8-bit Sentinel-2 detector is compared on the
+  validation windows, which also pick its threshold, and at one port. No test window was
+  read, and six of the 23 training windows showed it its ranges.
 - **Other processors.** 8-bit arithmetic can differ between kinds of processor. These numbers
   are from an ARM processor; on others the scores may differ, which is not checked, and then
   `verify` would not repeat an 8-bit search made elsewhere.
@@ -599,7 +641,8 @@ What this doesn't show:
   held-back scenes, but an earlier trial of both was also run on the test airports (608 and
   614 found, at the 32-bit threshold).
 
-The 8-bit model is not in the releases or the web demo. In the browser it is no faster: on
+The 8-bit models are not in the releases or the web demo. In the browser the plane
+detector's is no faster: on
 one thread of ONNX Runtime Web's WebAssembly, which the demo uses where there is no WebGPU,
 a tile of the Haneda test scene took 1.7 s with the 8-bit model and 1.6 s with the 32-bit one
 (Chrome on the same M1 Pro, three runs each). Both found the same 110 planes there as in
@@ -608,6 +651,8 @@ Python, with scores within 3e-7. On WebGPU it was not tried.
 ```sh
 uv run python scripts/small_models.py shrink models/plane_detector.onnx    # models/plane_detector_8bit.onnx
 uv run python scripts/evaluate_scenes.py --onnx models/plane_detector_8bit.onnx --scenes data/earthview/3m
+uv run --group sentinel1 python scripts/small_models.py shrink-ships models/sentinel2/ships.onnx \
+    --train data/sentinel2/train --val data/sentinel2/val    # models/sentinel2/ships_8bit.onnx
 uv run python scripts/small_models.py time models/plane_detector.onnx models/plane_detector_8bit.onnx \
     models/radar/ships.onnx models/sentinel2/ships.onnx
 ```
@@ -635,7 +680,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 275 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane detector and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 281 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -693,7 +738,7 @@ demo/                   static web demo for Hugging Face Spaces (ONNX Runtime We
 scripts/                ONNX test fixture generator; Space builder for the demo; scene sources;
                         RarePlanes download, whole-scene evaluation, Planet pseudo-labels;
                         PlanetScope import, EarthView airport scenes, hand-labeling page,
-                        plane counts over days, 8-bit plane detector and timing;
+                        plane counts over days, 8-bit detectors and timing;
                         xView3 scoring and baseline;
                         Sentinel-1 detections compared with AIS, radar ship detector;
                         Sentinel-2 images compared with AIS, Sentinel-2 ship detector
