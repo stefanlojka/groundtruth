@@ -1476,11 +1476,12 @@ What it doesn't show:
   predictions, its second, with the cut moved, in all four, and its third, at San Pedro
   Bay, in all four.
 
-The reports of the searched days at both places, 228 in all, the lists of all passes, the
-counts, the checks and the shapes measured at each detection, with the sea's spread under
-them, are published as the
+The reports of the searched days at these two places and a
+[third](#where-nothing-checks-it-the-south-end-of-the-suez-canal), 284 in all, the lists of
+all passes, the counts, the checks and the shapes measured at each detection, with the
+sea's spread under them, are published as the
 [groundtruth-ship-counts](https://huggingface.co/datasets/stefanlojka/groundtruth-ship-counts)
-dataset, 32 MB, so the count can be made again without reading an image. Each report holds
+dataset, 39 MB, so the count can be made again without reading an image. Each report holds
 the checksums of what the detector read, and `groundtruth verify` repeats a day from its
 report and the image read again: for 20 September 2021, with the report downloaded from the
 dataset, all 517 detections were found again with the same scores.
@@ -2071,6 +2072,57 @@ So 12 of the 16 ships missed lie where the sea's spread is over 60 units, and 4 
 12 are the ships whose spread was known beforehand. This is a sign, not yet a rule: a rule
 has to be built on these days and then checked on days it wasn't built on.
 
+#### A rule on the spread fails on fresh days
+
+The rule was built on those 41 days. On the days with a spread up to 29 units, 2 of 156
+ships are not marked; on those from 43 units, 14 of 73; and no day with such a ship lies
+between. So a day with a spread over 36 units would be a rough day, and its long ships
+would not be counted. The check was on days without ship reports so far, among those the
+cloud rule counts: at each place the two rough days and the two others with the most long
+shapes, picked from the images' numbers alone. Written down before their reports were read:
+on the calm days at least 95% of the ships are marked; on the rough days at least 10% are
+not, three times the calm days' share; and on three of the four calm days the long count is
+within 3 or 15% of the reporting long ships.
+
+Two of the eight files have a gap when the satellite passed, 1 August 2021 at San Pedro Bay
+(rough) and 18 April 2022 off Galveston (calm). They are left out, with no day in their
+place.
+
+| Day | Place | Spread | Ships | Not marked | Long count | Reporting, 260 m and more, by `check` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 18 May 2022 | Galveston | 44, rough | 9 | 1 | 8 | 9 |
+| 13 April 2020 | Galveston | 40, rough | 4 | 0 | 6 | 5 |
+| 3 May 2021 | San Pedro Bay | 63, rough | 25 | 1 | 25 | 25 |
+| 19 March 2022 | Galveston | 9 | 11 | 0 | 11 | 11 |
+| 28 January 2021 | San Pedro Bay | 1 | 37 | 1 | 39 | 30 |
+| 12 February 2021 | San Pedro Bay | 15 | 34 | 2 | 36 | 25 |
+
+- **Calm days:** 3 of 82 ships are not marked, so 96% are. This held.
+- **Rough days:** 2 of 38 are not marked, 5%. **This failed:** it is neither 10% nor three
+  times the calm days' 4%.
+- **The long count on calm days** is within the margin on one of the three. This failed too.
+
+So no rule on the spread goes into the tool, and the long count is as it was. The sign on
+the first 41 days stands as what it was, a correlation on days seen. Looked at afterwards,
+so none of this is tested:
+
+- Of the five ships not marked, two report exactly 260 m and measure 257 and 260 m, just
+  under the shortest long shape of 262 m. One, on a rough day, measures 116 m of its 293 m
+  where the sea's spread is 48 units. One measures 224 m of 264 m on the calmest day. The
+  fifth has its length from another place's file and wasn't looked at.
+- The long counts of 39 and 36 at San Pedro Bay stand against too few reporting ships, not
+  too many shapes. In early 2021 many reports there carry no length. Ten more ships on each
+  day report 260 m and more on another checked day, and the long shapes that lie on no ship
+  known as long lie on ships of unknown length, but for one.
+- The first days' misses at a high spread were mostly at San Pedro Bay on days near 100
+  units. The fresh rough days have 40 to 63: the roughest picked was the day lost to the
+  gap, and picking by the most long shapes favors days on which the measure worked. Days
+  over 90 units were not checked, and a limit there would be a new claim.
+
+The check had a fault that this turned up. It took a day whose file has no report within
+15 minutes of the pass, if ships reported within two hours of it, and placed them from
+those reports. It leaves such a day out now. None of the days checked before is one.
+
 
 ```sh
 $S fetch 2019-07-01 2022-12-31 --bbox -94.80 29.05 -94.45 29.35 --out data/sentinel2/counts/galveston
@@ -2083,7 +2135,75 @@ $S check data/sentinel2/counts/galveston data/ais/left_out/AIS_*.zip --cloud-km2
 # The long ships of the days checked before, from the ship reports kept of them:
 $S check data/sentinel2/counts/galveston --kept --cloud-km2 0
 $S check data/sentinel2/counts/san_pedro_bay data/ais/san_pedro_bay/AIS_*.zip
-$S dataset data/sentinel2/counts/san_pedro_bay data/sentinel2/counts/galveston   # to publish
+```
+
+### Where nothing checks it: the south end of the Suez Canal
+
+Both places so far are US waters, where free ship reports check the count. Does it show a
+known change where there are none, far from the seas the detector learned and was checked
+in? The Ever Given blocked the Suez Canal from 23 to 29 March 2021, and ships going north
+waited at anchor at its south end. The window is 31 × 36 km of Suez Bay and the head of the
+Gulf of Suez with 706 km² of open sea, picked from the map, and the period October 2020 to
+September 2021: 72 passes, one every five days, 3.2 GB read. Detector, count and rules are
+those of the other two places, and the usual range is set on the counted days before
+20 March.
+
+Written down before an image was read: the counts of 24 and 29 March are above the limit;
+29 March is the highest of the series; 8 and 13 April are under the limit again, as the
+canal authority called the backlog cleared on 3 April; at most two other days are above
+it; and 29 March has the most long ships. A day the rules don't count tests nothing.
+
+Of the 72 passes, 56 were searched and 33 are counted. The cloud map has clouds over half
+the open sea on 24 March, and the scattered-cloud rule leaves out 3 and 13 April. The usual
+median is 27 large ships a day, the limit 42.6; for long ships 3 and 8.
+
+| | Count | Long ships |
+| --- | --- | --- |
+| The 22 usual days, October to mid-March | 22 to 52, median 27 | 1 to 11, median 3 |
+| **29 March 2021** | **124** | **35** |
+| 8 April | 51 | 6 |
+| The 9 counted days after it | 24 to 35 | 1 to 9 |
+
+- **29 March is above the limit and the highest day by far**, in the count and in the long
+  ships. These held. It is the one day of the blockage the rules count, taken on the
+  morning of the day the ship came free.
+- **8 April is not under the limit.** This failed. 13 April and 24 March test nothing.
+- **Two other days are above the limit**, 8 January 2021 with 52 and 8 April, so that held
+  at its edge. What happened on 8 January isn't known.
+
+Looked at afterwards, so not tested. With every searched day counted, the queue is seen to
+shrink: 124 on 29 March, 100 on 3 April, 51 on 8 April, 29 on 13 April and 25 on 18 April.
+The prediction for 8 April took the canal authority's date for the end of it. Ships kept
+arriving behind the cleared backlog: Leth Agencies, a shipping agent there, still had 105
+ships at anchor on 7 April, twice the usual, 50 of them on the Red Sea side, and gives
+about 27 ships going north on a usual day
+([FreightWaves, 8 April 2021](https://www.freightwaves.com/news/suez-canal-still-not-back-to-normal-but-its-getting-closer)).
+On 28 March it had 171 waiting south of the Ever Given, in a line that reached as far as
+100 km down the gulf by the next day
+([NASA Earth Observatory](https://science.nasa.gov/earth/earth-observatory/traffic-jam-on-the-suez-canal-148114)),
+about three times the window's length. So the count's 27, 124 and 51 stand beside 27, 171 and 50
+published, of which the count can only have the part inside the window. The image of
+29 March was read again and looked at: in the 10 × 10 km with the most marks, all 47 lie on
+a ship, the long marks on the larger ones, and one small ship has no mark.
+
+What this doesn't show:
+
+- **A check of the marks.** No ship reports were read here. The published numbers count
+  all waiting ships of any size, down a longer stretch of the gulf, and the count takes
+  detections estimated at 100 m and more in the window. That they come out close is partly
+  chance.
+- **One day.** The result stands on a single pass. A cloud map with clouds over half the
+  sea took the other pass of the blockage.
+- **Summer.** From May to July no day is counted. The cloud map has hundreds of small
+  clouds over the sea on those days, up to 1,893, and with every searched day counted they
+  have 8 to 24 large detections. Whether those are clouds, glint or waves was not looked
+  into, and whether ships were missed then is not known.
+
+```sh
+$S fetch 2020-10-01 2021-09-30 --bbox 32.40 29.62 32.72 29.94 --out data/sentinel2/counts/suez
+$S report data/sentinel2/counts/suez --usual 2020-10-01 2021-03-19 --days
+$S dataset data/sentinel2/counts/san_pedro_bay data/sentinel2/counts/galveston \
+    data/sentinel2/counts/suez    # to publish
 ```
 
 ## License
