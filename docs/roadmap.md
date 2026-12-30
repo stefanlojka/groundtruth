@@ -223,7 +223,9 @@ Optional goals, as time allows, each with its own evaluation published:
   against a usual 27 and 35 long ones against 3, as predicted; the prediction that the
   count would be usual again ten days later failed, as ships were still queuing then,
   which shipping agents' figures of the time show as well. Half the searched days there
-  are left out for small clouds, among them every day from May to July.
+  are left out for small clouds, among them every day from May to July. On three of
+  those looked at there is no cloud but sun glint, which the cloud map takes for clouds
+  and on which the detector misses ships or estimates them short: a sea it never learned.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

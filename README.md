@@ -2169,7 +2169,8 @@ median is 27 large ships a day, the limit 42.6; for long ships 3 and 8.
   morning of the day the ship came free.
 - **8 April is not under the limit.** This failed. 13 April and 24 March test nothing.
 - **Two other days are above the limit**, 8 January 2021 with 52 and 8 April, so that held
-  at its edge. What happened on 8 January isn't known.
+  at its edge. The image of 8 January was read again and looked at: its marks lie on ships,
+  19 of 19 in the 10 × 10 km looked at. It was a busier day, and why isn't known.
 
 Looked at afterwards, so not tested. With every searched day counted, the queue is seen to
 shrink: 124 on 29 March, 100 on 3 April, 51 on 8 April, 29 on 13 April and 25 on 18 April.
@@ -2194,10 +2195,21 @@ What this doesn't show:
   chance.
 - **One day.** The result stands on a single pass. A cloud map with clouds over half the
   sea took the other pass of the blockage.
-- **Summer.** From May to July no day is counted. The cloud map has hundreds of small
-  clouds over the sea on those days, up to 1,893, and with every searched day counted they
-  have 8 to 24 large detections. Whether those are clouds, glint or waves was not looked
-  into, and whether ships were missed then is not known.
+- **Summer.** From May to July no day is counted: the cloud map has 140 to 6,087 small
+  clouds over the sea on the searched days, and with every one of them counted they have 8
+  to 21 large detections. Three of these days were read again and looked at, 8 May, 7 June
+  and 22 July. No cloud is to be seen on them. The sea is in sun glint, 5 to 14 times as
+  bright in red as on 8 January, silver with dark calm patches, and the cloud map takes
+  parts of it, the bright shallows and wakes for clouds. So the rule on scattered clouds
+  leaves these days out for a sea it wasn't made for, and does well to: in 10 × 10 km at
+  the canal's mouth on 22 July, of about 15 ships seen, 5 are counted, 4 are found but
+  estimated under 100 m, and 6 have a score under the threshold or no detection. How many
+  ships are missed over the whole window isn't known. A check written down before it was
+  computed, that a day's marks fall further behind the usual days' where the sea is
+  brighter, held on one of the three days (8 May: 9% of the usual on the brighter sea, 39%
+  on the darker), not on 22 July (52% and 60%), and on 7 June the whole sea is bright. On
+  all three the marks are 39 to 60% of the usual even on the darker sea, and whether fewer
+  ships lay there in summer isn't known either. The detector learned no sea in sun glint.
 
 ```sh
 $S fetch 2020-10-01 2021-09-30 --bbox 32.40 29.62 32.72 29.94 --out data/sentinel2/counts/suez
