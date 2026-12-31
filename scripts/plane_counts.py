@@ -61,15 +61,37 @@ def load_days(folders: list[Path], location: str, without: tuple[str, ...] = ())
     return days
 
 
+def shown(image: np.ndarray) -> np.ndarray:
+    """True where the scene has a picture. Pixels a scene does not cover are black, and so
+    are a few dark ones inside the picture: only the black that reaches the scene's edge
+    through black pixels is ground the capture does not show."""
+    black = ~image.any(2)
+    outside = np.zeros_like(black)
+    outside[[0, -1], :] = black[[0, -1], :]
+    outside[:, [0, -1]] = black[:, [0, -1]]
+    height, width = black.shape
+    front = np.flatnonzero(outside)
+    while len(front):
+        rows, cols = np.divmod(front, width)
+        rows = np.concatenate([rows - 1, rows + 1, rows, rows])
+        cols = np.concatenate([cols, cols, cols - 1, cols + 1])
+        inside = (rows >= 0) & (rows < height) & (cols >= 0) & (cols < width)
+        rows, cols = rows[inside], cols[inside]
+        new = black[rows, cols] & ~outside[rows, cols]
+        outside[rows[new], cols[new]] = True
+        front = np.unique(rows[new] * width + cols[new])
+    return ~outside
+
+
 def shared_ground(days: list[Day]) -> np.ndarray:
-    """True where every day's scene has a picture. Pixels a scene does not cover are black."""
+    """True where every day's scene has a picture."""
     first = days[0]
     for day in days[1:]:
         if day.grid != first.grid or day.scene.image.shape != first.scene.image.shape:
             raise SystemExit(
                 f"{day.scene.image_id} and {first.scene.image_id} are not on the same grid"
             )
-    return np.all([d.scene.image.any(2) for d in days], axis=0)
+    return np.all([shown(d.scene.image) for d in days], axis=0)
 
 
 def on_ground(points: np.ndarray, ground: np.ndarray) -> np.ndarray:

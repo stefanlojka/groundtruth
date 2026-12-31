@@ -58,6 +58,21 @@ def test_only_ground_that_every_day_shows_is_shared(tmp_path):
     ]
 
 
+def test_a_black_pixel_inside_the_picture_is_ground(tmp_path):
+    # A dark pixel can be black in a scene that covers it. Only the black that reaches the
+    # scene's edge is ground the capture does not show.
+    _scene(tmp_path, "2022-11-12", blank=[(0, 0, 20, SIDE), (40, 30, 42, 31)])
+    _scene(tmp_path, "2022-12-08", blank=[(50, 50, 51, 51)])
+    ground = shared_ground(load_days([tmp_path], "HND"))
+    assert ground[:, :20].sum() == 0
+    assert ground[:, 20:].all()
+    assert on_ground([[40.5, 30.5], [50.2, 50.9], [19.5, 30.5]], ground).tolist() == [
+        True,
+        True,
+        False,
+    ]
+
+
 def test_scenes_on_different_grids_are_refused(tmp_path):
     _scene(tmp_path, "2022-11-12")
     _scene(tmp_path, "2022-12-08", transform=(3.0, 1.0))
