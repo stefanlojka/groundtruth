@@ -161,9 +161,14 @@ Optional goals, as time allows, each with its own evaluation published:
   dates, flagging unusual changes, for research on economic activity and disaster response.
   A first count is done: seven clear days at Tokyo Haneda give 104 to 124 detections on the
   ground all seven show, 0 to 4 above the planes there on the three days checked by eye (see
-  [seven days at Tokyo Haneda](../README.md#seven-days-at-tokyo-haneda)). Nothing is flagged
+  [seven days at Tokyo Haneda](../README.md#seven-days-at-tokyo-haneda)). At four more test
+  airports the count is within 1 of the planes at Denver and São Paulo, and 16 to 22% above
+  them at Vancouver and Johannesburg, where rows of aircraft under 26 m stand; one detection
+  of 381 checked is on no aircraft (see
+  [four more airports](../README.md#four-more-airports-on-other-days)). Nothing is flagged
   yet: that needs more days per airport than EarthView's half-year has, a check for clouds,
-  and scenes taken at the same time of day.
+  scenes taken at the same time of day, and a size for each detection, so that small
+  aircraft can be left out of the count.
   For ships a count over years is done, and it flags a known change: on the 79 counted
   Sentinel-2 passes over San Pedro Bay from July 2019 to December 2022, the large ships
   counted have a median of 17 a day in the first year, 51.5 from January to October 2021,

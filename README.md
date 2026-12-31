@@ -254,6 +254,73 @@ The seven other days are 1.2 GB to download. Prepared, they are in the `days/` f
 dataset (54 MB), with the check of the two December days, and the last command gives the
 table above on that dataset's `test` and `days` folders.
 
+### Four more airports on other days
+
+Whether Haneda's result holds elsewhere. Denver, São Paulo, Vancouver and Johannesburg are
+test airports too, and EarthView has each on one to three more days of October to December
+2022 that cover the scene. Three predictions were written down before the nine days were
+downloaded:
+
+- **A.** A day's count is within 10% of the planes of 26 m and more on that ground.
+- **B.** At most three of a day's detections are on something that is no aircraft.
+- **C.** Where a day's count differs from the labeled day's by more than 10, the planes
+  differ in the same direction.
+
+Each new scene was looked at whole before the detector ran. Three have cloud or cloud
+shadow over an apron and are left out: Denver on 30 October, São Paulo on 16 and 24 October.
+One new day per airport was then checked as Haneda's two were: each detection looked at on
+the 1 m picture, the airfield searched for planes without one. With the labeled days, every
+airport's highest and lowest count is checked.
+
+| Airport, ground shared | Day (2022)             | Local time | Detections | Planes | Smaller or unclear | Not aircraft | Planes missed |
+| ---------------------- | ---------------------- | ---------- | ---------- | ------ | ------------------ | ------------ | ------------- |
+| Denver, 89%            | Monday 24 October      | 12:11      | 94         | 90     | 4                  | 0            | 5             |
+|                        | Wednesday 9 November * | 13:37      | 115        | 112    | 3                  | 0            | 6             |
+|                        | Wednesday 7 December   | 13:26      | 95         |        |                    |              |               |
+| São Paulo, 94%         | Sunday 23 October *    | 10:09      | 72         | 68     | 4                  | 0            | 0             |
+|                        | Thursday 27 October    | 10:09      | 65         | 64     | 1                  | 0            | 0             |
+| Vancouver, 84%         | Saturday 8 October     | 12:51      | 82         | 67     | 14                 | 1            | 0             |
+|                        | Saturday 19 November   | 10:49      | 60         |        |                    |              |               |
+|                        | Sunday 4 December *    | 11:53      | 43         | 33     | 8                  | 2            | 4             |
+| Johannesburg, 87%      | Saturday 5 November    | 10:06      | 140        | 117    | 23                 | 0            | 0             |
+|                        | Saturday 24 December * | 10:03      | 137        | 117    | 20                 | 0            | 0             |
+
+The starred days are the test scenes, labeled before the detector ran. The last four columns
+say what a day's detections are on, and how many planes of 26 m and more have none.
+
+- **A failed as a general statement.** It holds at Denver (94 detections, 95 planes) and at
+  São Paulo (65 and 64). At Vancouver the count is 82 against 67 planes, and at Johannesburg
+  140 against 117: both airports have rows of turboprops, regional and business jets under
+  26 m, and the detector marks them too. The labeled days say the same, 137 against 117 at
+  Johannesburg and 43 against 37 at Vancouver. So the count is a count of the aircraft the
+  detector can see, 16 to 22% above the planes of 26 m and more at these two airports.
+- **B held.** Of the 381 detections on the four checked days, one is on no aircraft: a
+  building's bright roof among trees at Vancouver.
+- **C held where it could be judged.** Denver's count is 94 against the labeled day's 115,
+  and its planes 95 against 118. Vancouver's is 82 against 43, its planes 67 against 37.
+  The two days of São Paulo and of Johannesburg differ by less than 10 detections.
+- **The misses are of one kind.** Four of Denver's five are regional jets of about 26 m at
+  the concourse where they park wing to wing, as on the labeled day. No plane without a
+  detection was found at the other three airports.
+
+What this doesn't show:
+
+- **Where 26 m lies.** 18 of the aircraft set aside, 13 of them at Johannesburg, are 23 to
+  25 m by eye and too close to call from a 1 m picture. If all of them count as planes,
+  Vancouver's count is still 11 above its planes and Johannesburg's 10, which is inside
+  A's 10% only at Johannesburg.
+- **A count of planes by size.** The detector gives a center and no size, so the count
+  can't leave small aircraft out the way the ship count leaves short ships out.
+- **The other new days.** Denver on 7 December and Vancouver on 19 November are counts
+  only. The checks start from the detector's marks, the weaker kind of check.
+- **What is usual.** Two or three days an airport, at different times of day and on
+  different days of the week, are too few to call a day unusual. Vancouver's count falls
+  from 82 to 43 in eight weeks, and whether that is the season, the hour or the day is
+  open.
+
+The nine days are 1.7 GB to download, with `DEN`, `GRU`, `YVR` or `JNB` in the commands
+above; the three cloudy days go after `--without`.
+
 ## Architecture
 
 ```
