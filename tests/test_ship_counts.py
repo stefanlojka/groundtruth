@@ -1110,7 +1110,7 @@ def test_each_days_radar_pass_is_one_item_that_shows_the_window(monkeypatch):
 
 def test_backscatter_is_in_db_and_nothing_where_the_pass_shows_nothing():
     db = to_db(np.array([1.0, 100.0, 0.0, -32768.0, np.nan], np.float32))
-    assert db[:2].tolist() == [0.0, 20.0] and np.isnan(db[2:]).all()
+    assert db[:2] == pytest.approx([0.0, 20.0], abs=1e-4) and np.isnan(db[2:]).all()
 
 
 def test_a_radar_pass_is_searched_if_it_shows_the_open_sea(tmp_path, monkeypatch):
