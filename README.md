@@ -612,9 +612,19 @@ within 3% of the 32-bit number.
 
 The numbers at a rate are interpolated between thresholds. The Sentinel-2 detector does
 both. The radar detector fails the second: at 40 per 1,000 km² it finds 3.2% fewer ships,
-about two of the 72, so no 8-bit radar detector is offered, and nothing further was tried
-to get one. At their own thresholds both 8-bit detectors find as many ships in each length
-class as the 32-bit ones.
+about two of the 72, so no 8-bit radar detector is offered. At their own thresholds both
+8-bit detectors find as many ships in each length class as the 32-bit ones.
+
+A second try at the radar detector changed one thing, the tiles that show the network its
+ranges: 48 of them, from six training windows not used the first time, read again (2.6 GB).
+The two conditions were written down again for the first draw of tiles, and with them that
+a file is offered only if that draw meets both and at least four of five draws do. The
+first draw fails the second condition again, with 4.0% fewer ships at 40 per 1,000 km². The
+other four meet both, with 2.5 to 2.9% fewer there. So still no 8-bit radar detector is
+offered. Every draw finds 62 of the 72 at its own threshold, with 9.1 to 9.9 detections
+without a ship per 1,000 km², and at 20, 40 and 80 per 1,000 km² each finds 0.7 to 4.0%
+fewer ships than the 32-bit detector and none finds more. The loss is one to three ships of
+72 whatever tiles are shown, and which side of 3% it falls on is the draw.
 
 For days its threshold wasn't picked on, the Rust tool searched the nine San Pedro Bay days
 that have kept ship reports with the 8-bit Sentinel-2 detector, as the series is searched.
@@ -683,7 +693,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 282 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 285 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1358,49 +1368,68 @@ each pass, the cloud map first and the bands only if at least 90% of the open se
 and has `groundtruth optical` search it. It keeps each day's report and deletes the image.
 Here the window is 32 × 30 km with 763 km² of open sea, and the period July 2019 to
 December 2022: 242 passes, of which 127 were searched, about 48 MB of image a day and 6 GB
-in all. Of the 127 days, 79 are counted: the other 48 have too many small clouds scattered
-over them, by [a rule](#a-rule-for-scattered-clouds) made later off Galveston.
+in all. Of the 127 days, 61 are counted: 28 are in sun glint and 38 more have too many
+small clouds scattered over them, by two rules made later, [one](#a-rule-for-sun-glint) for
+glint and [one](#a-rule-for-scattered-clouds) for clouds.
 
 The count of a day is the detections of an estimated 100 m and more, one of any two within
 200 m, without those at a fixed place: one with a detection of any length within 50 m on
 80% of the days. Smaller detections are left out: small boats mostly don't report their
-positions, so nothing checks them, and with them a day has 19 to 504 detections. The usual
-range is set on the 15 counted days from July 2019 to June 2020, counts of 12 to 29 with a
-median of 17. A month with two or more counted days is unusual if its median count is above
-30.3: that median plus three times 1.4826 times the median distance from it, here 3.
+positions, so nothing checks them, and with them a day has 42 to 378 detections. The usual
+range is set on the 11 counted days from July 2019 to June 2020, counts of 12 to 25 with a
+median of 16. A month with two or more counted days is unusual if its median count is above
+21: that median plus 5, the least the rule adds. Three times 1.4826 times the median
+distance from the median, here 1, would be less.
 
-These rules were written down before any image was read, but for two, and both were changed
+These rules were written down before any image was read, but for three, changed or added
 after a result. Fixed places were first judged from the large detections alone, and none
 was found: the three there are, one of them looked at and a platform, are estimated at
 under 100 m on too many days. As first counted, the usual median was 18, the limit 31.3 and
 a day's count 0 to 3 higher, with the same months unusual. And every searched day was first
 a counted day. With all 127, the usual range stood on 27 days with counts of 10 to 34, the
-median and the limit were the same, and the unusual months were the ten below and January
-2021. The figures here are by both changed rules; `--cloud-km2 0` counts every searched day
-again.
+median and the limit were the same, and the unusual months were January 2021 and ten
+more: December 2020 and February to November 2021 without July. By the two changed rules
+79 days were counted, the usual range stood on 15 days with counts of 12 to 29, a median
+of 17 and a limit of 30.3, and those ten months were unusual, none before and none after.
+The predictions below were judged on that.
+
+The rule for sun glint came third and changes more. It takes 18 of the 79 days, from late
+April to early August, and four of the 15 usual days: 23 July 2019 with 17, and 3, 13 and
+23 May 2020 with 28, 29 and 20. Without those the usual days lie closer together, and the
+limit falls from 30.3 to 21. The figures here are by all three rules. `--glint-deg 0`
+counts the days in glint again, and with `--cloud-km2 0` too, every searched day.
 
 Median count of each month, with its counted days in brackets, unusual months in bold:
 
-| Month     | 2019   | 2020       | 2021         | 2022     |
-| --------- | ------ | ---------- | ------------ | -------- |
-| January   |        | 12 (1)     | 58 (1)       | 29.5 (2) |
-| February  |        | 17 (1)     | **52** (4)   | 30 (2)   |
-| March     |        |            | **50.5** (4) | 22.5 (2) |
-| April     |        |            | **43.5** (2) | 24.5 (4) |
-| May       |        | 28 (3)     | **37** (3)   | 21 (1)   |
-| June      |        |            | **36** (2)   |          |
-| July      | 17 (1) | 13.5 (2)   | 36 (1)       | 21 (2)   |
-| August    |        | 14.5 (2)   | **63.5** (2) | 20.5 (4) |
-| September | 15 (3) | 12.5 (2)   | **67** (3)   | 22 (3)   |
-| October   | 17 (3) | 19 (1)     | **63.5** (2) | 28 (1)   |
-| November  | 21 (1) | 24 (5)     | **54** (2)   | 18 (1)   |
-| December  | 15 (2) | **41** (3) | 43 (1)       |          |
+| Month     | 2019   | 2020       | 2021         | 2022         |
+| --------- | ------ | ---------- | ------------ | ------------ |
+| January   |        | 12 (1)     | 58 (1)       | **29.5** (2) |
+| February  |        | 17 (1)     | **52** (4)   | **30** (2)   |
+| March     |        |            | **50.5** (4) | **22.5** (2) |
+| April     |        |            | 49 (1)       | **24.5** (4) |
+| May       |        |            |              |              |
+| June      |        |            |              |              |
+| July      |        |            |              |              |
+| August    |        | 14.5 (2)   | 67 (1)       | **23** (3)   |
+| September | 15 (3) | 12.5 (2)   | **67** (3)   | **22** (3)   |
+| October   | 17 (3) | 19 (1)     | **63.5** (2) | 28 (1)       |
+| November  | 21 (1) | **24** (5) | **54** (2)   | 18 (1)       |
+| December  | 15 (2) | **41** (3) | 43 (1)       |              |
 
-- **The count shows the queue.** Every month from December 2020 to November 2021 with two
-  counted days is unusual, ten months, and none before. January and July 2021 have one
-  counted day each, with 58 and 36. The rule asked for January to October 2021, and for at
-  most one unusual month in the first year. The highest day is 15 September 2021 with 69,
-  and the seven days from August to October 2021 have 60 to 69.
+- **The count shows the queue.** The rule asked for January to October 2021 to be unusual,
+  and for at most one unusual month in the first year. Judged before the rule for sun
+  glint, every month from December 2020 to November 2021 with two counted days was unusual,
+  ten months, and none before. By all three rules the 21 counted days from 14 December 2020
+  to 19 December 2021 have 41 to 69, where the usual days have 12 to 25, and no month of
+  the first year is unusual. The highest day is 15 September 2021 with 69, and the six days
+  from late August to October 2021 have 61 to 69. May to July have no counted day in any
+  year, and April and August 2021 one each.
+- **By the narrower usual range, more months are unusual.** November 2020 with 24, and six
+  months of 2022 with medians of 22 to 30. Nobody predicted that, and it rests on a usual
+  range of 11 days. It is not only the range, though: on the checked days, 11 ships of
+  100 m and more reported in December 2019, and 16 to 23 on five days from June to
+  September 2022. Whether a month counts as unusual at this level depends on which days set
+  the range, so the label is only as firm as that choice.
 - **It follows the published counts in shape, not in number.** The Marine Exchange of
   Southern California counted container ships: 40 at anchor in February 2021, nine some
   months later, 37 in mid-August, and 73 waiting on a Sunday in mid-September, 36 of them
@@ -1408,8 +1437,9 @@ Median count of each month, with its counted days in brackets, unusual months in
   ([FreightWaves](https://www.freightwaves.com/news/record-shattered-61-container-ships-stuck-waiting-off-california),
   [Fresh Fruit Portal](https://www.freshfruitportal.com/news/2021/08/19/number-of-container-ships-anchored-off-southern-california-close-to-breaking-2021-record/)).
   The count here is of large ships of every kind inside one window, with some 17 on a usual
-  day, so the two can't be set against each other ship for ship. Its low in 2021 is 27 on
-  12 June.
+  day, so the two can't be set against each other ship for ship. Its low among the counted
+  days of 2021 is 43 on 19 December. The summer days, which had counts down to 27 on
+  12 June, when 27 ships reported, are in glint and left out.
 - **The fall at the end of 2021 is the queue moving, not ending.** Under a new queuing
   process ships waited outside the region's air basin, and the Port of Long Beach gave 30
   ships at anchor off the coast on 9 December 2021, after more than 80 the month before
@@ -1420,9 +1450,10 @@ Median count of each month, with its counted days in brackets, unusual months in
   tankers at anchor off Los Angeles and Long Beach
   ([MarineLink](https://marinelink.com/amp/news/surge-oil-tankers-anchor-off-california-477901),
   24 April 2020). April 2020 has no counted day: its three searched days, with 19, 29 and
-  34 on 23 April, each have more scattered clouds than the rule allows. The counted days of
-  May have 28, 29 and 20, the first two the highest of the first year, and their median of
-  28 stays under the limit: those weeks are part of the year the usual range was set on.
+  34 on 23 April, each have more scattered clouds than the rule allows. Three days of May
+  were counted before the rule for sun glint, with 28, 29 and 20, the first two the highest
+  of the first year. They are in glint, so now the count has no day from March to July
+  2020, and of this rise it shows nothing.
 
 What the count is, checked three ways:
 
@@ -1434,8 +1465,8 @@ What the count is, checked three ways:
   scattered clouds leaves out: each of its 14 large detections away from fixed places lies
   on a reporting ship, and each of the 10 reporting ships of 100 m and more has one.
 - **By eye,** on 15 September 2021, a day with 69: in the part of the picture looked at,
-  with 41 of them, each lies on a ship at anchor, and two ships have two marks. In all 2,513
-  counted marks, 111 pairs lie 200 to 350 m apart, which a long ship marked at both ends
+  with 41 of them, each lies on a ship at anchor, and two ships have two marks. In all 1,992
+  counted marks, 79 pairs lie 200 to 350 m apart, which a long ship marked at both ends
   would give, or two ships side by side.
 - **By repeating a search.** The image of 15 September 2021 read again has the same
   checksums as in its report, and `groundtruth verify` finds its 259 detections again.
@@ -1462,11 +1493,12 @@ What it doesn't show:
   every change. And the length of a fast boat takes in its wake: of 34 reporting boats under
   50 m at 15 knots and more in those 12 windows, 23 are found and 5 have a detection of
   100 m and more.
-- **Cloudy weeks.** 163 of the 242 passes are left out, 115 with under 90% of the open sea
-  clear and 48 for their scattered clouds. Six months have no counted day and eleven have
-  one, July and December 2021 among them. Nothing is known of a day that isn't counted, and
-  the rule for scattered clouds is a cautious one: 20 September 2021, with 70 between
-  days of 69 and 61, is left out too.
+- **Cloudy weeks and summers.** 181 of the 242 passes are left out, 115 with under 90% of
+  the open sea clear, 28 in sun glint and 38 for their scattered clouds. Fourteen of the 42
+  months have no counted day and ten have one, December 2021 among them. Nothing is known
+  of a day that isn't counted, and both rules are cautious ones: 20 September 2021, with 70
+  between days of 69 and 61, is left out for its clouds, and 22 June 2021, in glint, had
+  all 38 of its reporting ships counted.
 - **Kinds of ship, and one place.** The count doesn't tell a container ship from a tanker,
   and this is one bay with a large and well-reported change.
   [Off Galveston](#the-same-count-off-galveston), where nothing was known beforehand, the
@@ -1492,8 +1524,9 @@ $S fetch 2019-07-01 2022-12-31 --bbox -118.30 33.50 -117.95 33.77 \
     --out data/sentinel2/counts/san_pedro_bay    # about 75 minutes; goes on where it stopped
 $S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30 --days
 # A day against that day's ship reports, a daily file of marinecadastre.gov/ais; with
-# --cloud-km2 0 every searched day is a counted day, as this one was at first:
-$S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip --cloud-km2 0
+# --cloud-km2 0 --glint-deg 0 every searched day is a counted day, as this one was at first:
+$S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip \
+    --cloud-km2 0 --glint-deg 0
 ```
 
 ### The same count off Galveston
@@ -1665,15 +1698,16 @@ Looked at afterwards:
 The rule stays as it is for now, as written down before the check: it is the only limit
 that was checked, and the published counts are by it. What this check says is that its
 price, half the searched days, buys cleaner days and not better counts. `--cloud-km2 0`
-counts every searched day.
+turns it off.
 
 ### What the Galveston series shows
 
-The series by this rule: 246 passes, 101 searched, 51 counted. The median is 58 a day, with
-days from 36 to 89, and the years' medians are 52, 59.5, 61.5 and 57. No month is unusual:
-of the 16 months with two counted days, the medians run from 38 in June 2021 to 80 in March
-2021, against limits of 31.3 and 84.7. Thirteen of the 42 months have no counted day. Up to
-two of a day's large detections lie at a fixed place.
+The series by this rule and the later [rule for sun glint](#a-rule-for-sun-glint), which
+leaves out six more days of May and June: 246 passes, 101 searched, 45 counted. The median
+is 58 a day, with days from 46 to 89, and the years' medians are 52, 62.5, 62.5 and 57.5.
+No month is unusual: of the 15 months with two counted days, the medians run from 51 in
+November 2019 to 79 in March 2021, against limits of 31.3 and 84.7. Eighteen of the 42
+months have no counted day. Up to two of a day's large detections lie at a fixed place.
 
 **What was published for these waters, and what the count shows of it.** Looked up after the
 count, so nothing here was tested. Port Houston's weekly terminal reports give the container
@@ -1684,7 +1718,7 @@ The ship reports for the window have that change. Of the reporting ships of 100 
 lying still on the seven days of the first check, the cargo ships of 250 m and more number
 0, 1 and 2 on the three days of 2019 and 2020, 4 on 10 October 2021, 6 on 13 May 2022, 11
 on 30 September 2022 and 9 on 29 December 2022, and those of 2022 carry the names of
-container lines. The count doesn't have it: on 30 September 2022 it is 53, under the
+container lines. The count doesn't have it: on 30 September 2022 it is 52, under the
 median, because 20 tankers lay still that day where the other six days have 23 to 40. A count of all large ships together shows a change
 in one kind only if the others hold steady, and here tankers are most of the ships and
 vary more than the container queue grew.
@@ -1871,7 +1905,7 @@ four earliest, where 46 to 55 of its 50 to 58 detections lie on a reporting ship
 length.
 
 **Off Galveston the series shows the rise, though not in the months predicted.** The usual
-range is set on the long counts of the 21 counted days to the end of 2020, a period chosen
+range is set on the long counts of the 19 counted days to the end of 2020, a period chosen
 knowing the 15 days: a median of 2 long ships, and a month with two or more counted days
 unusual above 7. Predicted for the days the count uses, with the cut then at 270 m: no
 month before July 2021 is unusual, and at least one from July to November 2022 is. The
@@ -1886,8 +1920,8 @@ months in bold:
 | February |  |  | 1 (1) |  |
 | March |  |  | 3 (3) | **11** (3) |
 | April |  | 4.5 (2) |  | **11.5** (2) |
-| May |  | 2 (1) |  | 8 (1) |
-| June |  | 1 (1) | 6 (2) | 9 (1) |
+| May |  |  |  |  |
+| June |  |  |  |  |
 | July |  |  |  |  |
 | August | 4 (1) |  | 4 (1) | 9 (1) |
 | September | 1.5 (2) | 3 (2) | 5 (1) | 10 (1) |
@@ -1895,12 +1929,13 @@ months in bold:
 | November | 2 (3) | 2 (1) | 6.5 (2) |  |
 | December | 1 (1) | 2 (3) |  | **9** (2) |
 
-Every counted day to the end of 2020 has 1 to 6 long ships, and every one from 14 March to
-10 October 2022 has 8 to 12. The port's reports give 15 container ships at anchor at the
+May to July have no counted day: their passes are in sun glint. Every counted day to the
+end of 2020 has 1 to 6 long ships, and every one from 14 March to 10 October 2022 has 8 to
+12. The port's reports give 15 container ships at anchor at the
 end of March 2022, 28 on 5 September and 8 by 19 December. The counted days nearest to 5
 September, 26 August and 30 September, have 9 and 10, so the count shows the rise and not
-that peak. With every searched day counted, a second reading named beforehand, both
-predictions hold: no month before 2022 is unusual, and March, April, May, July, August,
+that peak. With every searched day counted (`--cloud-km2 0 --glint-deg 0`), a second
+reading named beforehand, both predictions hold: no month before 2022 is unusual, and March, April, May, July, August,
 September, October and December 2022 are, September with a median of 12. That reading uses
 the cloudier days, on which two thirds of the long ships were marked at best.
 
@@ -1911,28 +1946,30 @@ months unusual by the count of all large ships, eight or more are unusual by the
 ships; and the months' medians of the two follow each other with a rank correlation of 0.8
 and more. All three held, at 270 m and at 262 m: no early month is unusual, all ten are,
 and the rank correlation over the 25 months with two counted days is 0.89, and 0.93 at
-262 m. The usual year has 2 to 7 long ships a day with a median of 4, and a month is
-unusual above 9. By the measure as it is now:
+262 m. That was judged before the rule for sun glint. By it the usual year has 2 to 6 long
+ships a day with a median of 4, and a month is unusual above 9, as before. By the measure
+and the rules as they are now:
 
 | Month | 2019 | 2020 | 2021 | 2022 |
 | --- | --- | --- | --- | --- |
 | January |  | 6 (1) | 39 (1) | 6.5 (2) |
 | February |  | 3 (1) | **32** (4) | 9 (2) |
 | March |  |  | **29** (4) | 6 (2) |
-| April |  |  | **20** (2) | 9 (4) |
-| May |  | 7 (3) | **22** (3) | 5 (1) |
-| June |  |  | **14** (2) |  |
-| July | 3 (1) | 1 (2) | 22 (1) | 2.5 (2) |
-| August |  | 5 (2) | **30.5** (2) | 5 (4) |
+| April |  |  | 27 (1) | 9 (4) |
+| May |  |  |  |  |
+| June |  |  |  |  |
+| July |  |  |  |  |
+| August |  | 5 (2) | 32 (1) | 5 (3) |
 | September | 4 (3) | 5.5 (2) | **30** (3) | 5 (3) |
 | October | 4 (3) | 5 (1) | **29.5** (2) | 9 (1) |
 | November | 6 (1) | **13** (5) | **25** (2) | 4 (1) |
 | December | 3 (2) | **20** (3) | 10 (1) |  |
 
-November 2020 is unusual too, with 14, 10, 3, 13 and 17 on its five days, a month the count
-of all large ships didn't mark. The highest day is 17 February 2021 with 40, the seven days
-from August to October 2021 have 25 to 34, and every day from 19 December 2021 on has 10
-or fewer. The Marine Exchange counted container ships of any length, 40 at anchor in
+Seven months are unusual, where eleven were before the rule for sun glint: April, May, June
+and August 2021 no longer have two counted days. November 2020 is unusual, with 14, 10, 3,
+13 and 17 on its five days. No month of 2022 is, where the count of all large ships marks
+six. The highest day is 17 February 2021 with 40, the six days from late August to October
+2021 have 25 to 34, and every day from 19 December 2021 on has 10 or fewer. The Marine Exchange counted container ships of any length, 40 at anchor in
 February 2021, and the long shapes are ships of any kind, so the two still can't be set
 against each other ship for ship.
 
@@ -2130,11 +2167,12 @@ $S report data/sentinel2/counts/galveston --usual 2019-07-01 2022-12-31 --low --
     --usual-long 2019-07-01 2020-12-31     # the long ships have a usual period of their own
 $S check data/sentinel2/counts/galveston                      # the days to check
 $S check data/sentinel2/counts/galveston data/ais/AIS_*.zip   # against their daily files
-# Days the rule leaves out, counted as before the rule:
-$S check data/sentinel2/counts/galveston data/ais/left_out/AIS_*.zip --cloud-km2 0
+# Days the rules leave out, counted as before the rules:
+$S check data/sentinel2/counts/galveston data/ais/left_out/AIS_*.zip --cloud-km2 0 --glint-deg 0
 # The long ships of the days checked before, from the ship reports kept of them:
-$S check data/sentinel2/counts/galveston --kept --cloud-km2 0
+$S check data/sentinel2/counts/galveston --kept --cloud-km2 0 --glint-deg 0
 $S check data/sentinel2/counts/san_pedro_bay data/ais/san_pedro_bay/AIS_*.zip
+# A day checked before the rule for sun glint that is in glint needs --glint-deg 0 as well.
 ```
 
 ### Where nothing checks it: the south end of the Suez Canal
@@ -2153,9 +2191,10 @@ Written down before an image was read: the counts of 24 and 29 March are above t
 canal authority called the backlog cleared on 3 April; at most two other days are above
 it; and 29 March has the most long ships. A day the rules don't count tests nothing.
 
-Of the 72 passes, 56 were searched and 33 are counted. The cloud map has clouds over half
-the open sea on 24 March, and the scattered-cloud rule leaves out 3 and 13 April. The usual
-median is 27 large ships a day, the limit 42.6; for long ships 3 and 8.
+Of the 72 passes, 56 were searched and, by the rules of the time, 33 counted. The cloud map
+has clouds over half the open sea on 24 March, and the scattered-cloud rule leaves out 3
+and 13 April. The usual median was 27 large ships a day, the limit 42.6; for long ships 3
+and 8. The predictions were judged on these figures:
 
 | | Count | Long ships |
 | --- | --- | --- |
@@ -2172,8 +2211,15 @@ median is 27 large ships a day, the limit 42.6; for long ships 3 and 8.
   at its edge. The image of 8 January was read again and looked at: its marks lie on ships,
   19 of 19 in the 10 × 10 km looked at. It was a busier day, and why isn't known.
 
-Looked at afterwards, so not tested. With every searched day counted, the queue is seen to
-shrink: 124 on 29 March, 100 on 3 April, 51 on 8 April, 29 on 13 April and 25 on 18 April.
+The [rule for sun glint](#a-rule-for-sun-glint), made later, leaves out every searched day
+from 8 April to 31 August: 26 days are counted now, the usual median is 26 and the limit
+41.6, 8 January has 51 and 29 March its 124 and 35. 8 April is no longer a counted day,
+with a glint angle of 24.98° against a limit of 25°. Its prediction failed by the rules it
+was made under, and that stands: the rule is no way out of it. The three counted days
+after the summer, in late September, have 29 to 35.
+
+Looked at afterwards, so not tested. With every searched day counted, by neither rule, the
+queue is seen to shrink: 124 on 29 March, 100 on 3 April, 51 on 8 April, 29 on 13 April and 25 on 18 April.
 The prediction for 8 April took the canal authority's date for the end of it. Ships kept
 arriving behind the cleared backlog: Leth Agencies, a shipping agent there, still had 105
 ships at anchor on 7 April, twice the usual, 50 of them on the Red Sea side, and gives
@@ -2195,21 +2241,33 @@ What this doesn't show:
   chance.
 - **One day.** The result stands on a single pass. A cloud map with clouds over half the
   sea took the other pass of the blockage.
-- **Summer.** From May to July no day is counted: the cloud map has 140 to 6,087 small
-  clouds over the sea on the searched days, and with every one of them counted they have 8
-  to 21 large detections. Three of these days were read again and looked at, 8 May, 7 June
-  and 22 July. No cloud is to be seen on them. The sea is in sun glint, 5 to 14 times as
-  bright in red as on 8 January, silver with dark calm patches, and the cloud map takes
-  parts of it, the bright shallows and wakes for clouds. So the rule on scattered clouds
-  leaves these days out for a sea it wasn't made for, and does well to: in 10 × 10 km at
-  the canal's mouth on 22 July, of about 15 ships seen, 5 are counted, 4 are found but
-  estimated under 100 m, and 6 have a score under the threshold or no detection. How many
-  ships are missed over the whole window isn't known. A check written down before it was
+- **Summer.** From 8 April to 31 August no day is counted: the 21 searched days have glint
+  angles of 12° to 25°. Before the rule for sun glint, the rule on scattered clouds left out
+  the days from May to July, for a sea it wasn't made for. The cloud map has 140 to 6,087
+  small clouds over the sea on them, and with every searched day counted they have 8 to 21
+  large detections. Three of these days were read again and looked at, 8 May, 7 June and
+  22 July. No cloud is to be seen on them. The sea is in sun glint, 5 to 14 times as bright
+  in red as on 8 January, silver with dark calm patches, and the cloud map takes parts of
+  it, the bright shallows and wakes for clouds. A check written down before it was
   computed, that a day's marks fall further behind the usual days' where the sea is
   brighter, held on one of the three days (8 May: 9% of the usual on the brighter sea, 39%
-  on the darker), not on 22 July (52% and 60%), and on 7 June the whole sea is bright. On
-  all three the marks are 39 to 60% of the usual even on the darker sea, and whether fewer
-  ships lay there in summer isn't known either. The detector learned no sea in sun glint.
+  on the darker), not on 22 July (52% and 60%), and on 7 June the whole sea is bright.
+- **How many ships a glint day misses, by eye on one day.** On 22 July every ship in the
+  window was labeled by eye, on 18 true-color tiles without the detector's marks, and a
+  script set the labels against the detections. Written down beforehand: at least 24 ships
+  of 100 m and more by eye, one and a half times the day's count of 16, and under half of
+  those on the glint-bright sea counted. **Both failed.** 30 ships are seen on the open
+  sea, 21 of them large by eye. Of the 21, 14 are counted, 3 are found and estimated at 91
+  to 99.8 m, 3 have a score under the threshold and 1 has no detection. On the brighter sea
+  7 of 9 are counted, on the darker 7 of 12. All 16 marks of the count lie on a ship: 14 on
+  ships large by eye, 1 on a ship put at 90 m and 1 on a ship of some 65 m with a wake. So
+  the day's 16 is under the usual 26 for two reasons of about the same size: fewer large
+  ships lay there, and a third of them aren't counted, about what the ship reports give
+  for [glint days in US waters](#a-rule-for-sun-glint). A first look at 10 × 10 km at the
+  canal's mouth had 5 of about 15 ships counted, small ones among them, and made the day
+  look worse than the whole window is. Nobody else checked the labels, the lengths are
+  good to a pixel or two, so a ship put at 90 or 110 m can be on either side of the class,
+  and on glint an eye misses ships too.
 
 ```sh
 $S fetch 2020-10-01 2021-09-30 --bbox 32.40 29.62 32.72 29.94 --out data/sentinel2/counts/suez
@@ -2217,6 +2275,103 @@ $S report data/sentinel2/counts/suez --usual 2020-10-01 2021-03-19 --days
 $S dataset data/sentinel2/counts/san_pedro_bay data/sentinel2/counts/galveston \
     data/sentinel2/counts/suez    # to publish
 ```
+
+### A rule for sun glint
+
+Where the satellite looks near the sun's mirror image on the water, the sea is bright and
+streaked. The summer days at Suez are like that, and so is the sea under the long ships
+that measure short at San Pedro Bay. A rule on the sea's spread in the image failed on
+fresh days. This one takes the geometry alone. The glint angle of a pass is the angle
+between the satellite's view of the window's middle and the sun's mirror image on a flat
+sea there, from the sun's and the view's angles in the image's metadata, so it is known
+before an image is read. A pass under 25° is called in glint, a limit set beforehand and
+not from these days. Over the 560 passes the angle runs from 18.6° to 59.3° at San Pedro
+Bay, 21.5° to 57.5° off Galveston and 12.2° to 54.0° at Suez.
+
+**On the days seen before, three predictions held.** They were written down before any
+angle was computed, for the 47 days with kept ship reports at the two US places:
+
+- **Long ships.** On the 12 days under 25°, 14 of the 88 reporting long ships lying still
+  have no long shape, 16%. On the 35 other days 7 of 261 have none, 3%. Predicted: at least
+  10%, and three times the share of the other days.
+- **The rough days.** The four checked days at San Pedro Bay with a sea's spread over 90
+  units are all under 25°, at 18.7° to 19.8°.
+- **Suez.** Over its 56 searched days the cloud map's small clouds rise as the angle falls,
+  with a rank correlation of −0.73, where −0.6 or stronger was predicted, and every
+  searched day from May to July is under 25°, at 12.2° to 15.9°.
+
+Not predicted: of the reporting ships of 100 m and more, 274 of 338 are counted on the
+days under 25°, 81%, and 1,372 of 1,422 on the others, 96%. Angle and spread are nearly
+one variable over these days, with a rank correlation of −0.81, and the angle orders the
+days by their misses no better than the spread does.
+
+**On seven fresh days, both predictions held.** The rule: a pass under 25° is left out of
+both counts. Eight searched days without ship reports were picked by their angle alone,
+at San Pedro Bay the four lowest and the two nearest 22.5°, off Galveston the two nearest
+22.5°, and their daily files downloaded, 2.5 GB. Every searched day was counted, whatever
+its clouds. Written down before the files were read: at least 10% of the reporting long
+ships lying still have no long shape; under 90% of the reporting ships of 100 m and more
+are counted; and the rule goes into the tool for both counts only if both hold. The file
+of 2 July 2022 at San Pedro Bay has a gap when the satellite passed, and the day is left
+out with none in its place.
+
+| Day | Place | Glint angle | Reporting, 260 m and more, lying still | of them without a long shape | Reporting, 100 m and more | of them counted |
+| --- | --- | --- | --- | --- | --- | --- |
+| 7 June 2020 | San Pedro Bay | 18.6° | 7 | 4 | 18 | 8 |
+| 17 June 2022 | San Pedro Bay | 18.6° | 5 | 3 | 22 | 14 |
+| 22 June 2021 | San Pedro Bay | 18.9° | 14 | 0 | 38 | 38 |
+| 8 May 2020 | San Pedro Bay | 21.9° | 7 | 2 | 22 | 17 |
+| 27 July 2022 | San Pedro Bay | 22.4° | 2 | 1 | 16 | 10 |
+| 18 May 2020 | Galveston | 22.3° | 1 | 0 | 41 | 37 |
+| 27 June 2021 | Galveston | 22.3° | 5 | 3 | 40 | 22 |
+
+- **Long ships:** 13 of 41 have no long shape, 32%. This held.
+- **Large ships:** 146 of 197 are counted, 74%. This held.
+
+By the angle, which nobody predicted: under 20°, 7 of 26 long ships have no long shape and
+60 of 78 large ships are counted; from 20° to 25°, 6 of 15 and 86 of 119. So the tool has
+the rule now. `fetch` keeps each searched pass's angle, and read the metadata again for the
+284 passes searched before. `report` and `check` leave the days in glint out, and
+`--glint-deg` sets another limit or, with 0, none.
+
+| Place | Searched | In glint | of them left out before, for scattered clouds | Counted before | Counted now |
+| --- | --- | --- | --- | --- | --- |
+| San Pedro Bay | 127 | 28, from 28 April to 6 August | 10 | 79 | 61 |
+| Galveston | 101 | 20, from 8 May to 27 July | 14 | 51 | 45 |
+| Suez | 56 | 21, from 8 April to 31 August | 14 | 33 | 26 |
+
+Looked at afterwards, so none of it is a test:
+
+- **The detector answers at these ships and scores them low.** Of the 50 large ships not
+  counted on the seven days, by a reckoning one ship off the check's, 38 have a detection
+  within 200 m that scores under the threshold, 9 have one over it that is estimated at
+  under 100 m, and 3 have none. 45 of the 50 lie still.
+- **Not every day in glint is a bad one.** On 22 June 2021, at 18.9°, all 38 large ships
+  are counted and all 14 long ones marked. The angle says the sun's mirror image is near.
+  How bright the sea is there also depends on the wind, most likely; that wasn't tested.
+- **It fits two days that were puzzling off Galveston.** 17 June 2021, where 11 of 41
+  reporting ships weren't counted and thin cloud was the guess, is at 21.8°. 8 May 2021,
+  with 19 ships not counted under a cloud map that shows no cloud, is at 23.8°.
+- **At Suez, by eye,** 14 of the 21 large ships seen on 22 July 2021, at 15.2°, are
+  [counted](#where-nothing-checks-it-the-south-end-of-the-suez-canal).
+
+What this doesn't show:
+
+- **Glint or summer.** At one place the angle follows the calendar: under 25° is late
+  April to August. Whatever else comes with summer there can't be told from glint by these
+  days. The three places lie differently under the satellite's track, and that is all the
+  spread there is.
+- **Where the limit belongs.** 25° was set beforehand and held, but no other limit was
+  tried. On the days seen, 2 of 42 long ships have no long shape at 25° to 35°. At Suez
+  the six days of August 2021, at 17° to 24°, have 22 to 35 large detections with every
+  searched day counted, about a usual day's, and nothing checks them. One day at Suez is
+  0.02° under the limit.
+- **One angle for a window.** It is taken at the window's middle. How much it changes
+  across 30 km wasn't looked at.
+- **A price.** The rule takes every pass of May, June and July at all three places, good
+  days among them, and at San Pedro Bay four of the 15 days the usual range stood on. A
+  detector that had learned such seas would not need it. The Danish windows it learned
+  from lie far to the north; their angles weren't computed.
 
 ## License
 

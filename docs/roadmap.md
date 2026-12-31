@@ -216,16 +216,28 @@ Optional goals, as time allows, each with its own evaluation published:
   clouds do. A rule built on that, a day's long ships not counted over a spread of 36
   units, failed on six fresh days: 2 of 38 ships not marked on the rough ones against 3 of
   82 on the calm ones, where 10% and three times the share were predicted. So the tool has
-  no such rule. Still open: whether days with a spread over 90 units, which the check
-  didn't reach, miss more; and training on rougher seas. A third place has no ship
+  no such rule. The days with a spread over 90 units, which the check didn't reach, turned
+  out to be days in sun glint, and those do miss more: see below. A third place has no ship
   reports to check it: the south end of the Suez Canal, where ships waited while the Ever
   Given blocked it in March 2021. The one counted day of the blockage has 124 large ships
   against a usual 27 and 35 long ones against 3, as predicted; the prediction that the
   count would be usual again ten days later failed, as ships were still queuing then,
   which shipping agents' figures of the time show as well. Half the searched days there
   are left out for small clouds, among them every day from May to July. On three of
-  those looked at there is no cloud but sun glint, which the cloud map takes for clouds
-  and on which the detector misses ships or estimates them short: a sea it never learned.
+  those looked at there is no cloud but sun glint, which the cloud map takes for clouds.
+  With every ship of one such day labeled by eye, 14 of the 21 large ones are counted.
+  That became a rule, checked at the two US places: a pass is left out of both counts if
+  its glint angle, the angle between the satellite's view and the sun's mirror image on
+  the sea, known from the image's metadata, is under 25°. Three predictions held on the
+  days seen before, and both on seven fresh days picked by the angle alone: 13 of 41
+  reporting long ships have no long shape there, and 146 of 197 large ships are counted,
+  74%, where days out of glint have 96%. The rule takes every pass of May to July at all
+  three places, 18, 6 and 7 of the days counted before. At San Pedro Bay it also takes
+  four of the 15 days the usual range stood on, and by the narrower range six months of
+  2022 are unusual too. On the glint days the detector mostly answers at the ships it
+  misses, with a score under the threshold. Still open: a detector trained with seas in
+  glint, so that the rule isn't needed; where the limit of 25° belongs; and a usual range
+  that doesn't turn on a few days.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
@@ -235,9 +247,12 @@ Optional goals, as time allows, each with its own evaluation published:
   fast on one core, with the same ships found in the validation windows and the same counts
   at San Pedro Bay within one ship a day. The radar detector in 8 bits found 3.2% fewer
   ships at one of four rates of false detections, more than the 3% allowed beforehand, and
-  is not offered. Still open: a run on a low-power computer with its power measured; an
-  8-bit radar detector, perhaps with more scenes to show it its ranges; and the 8-bit
-  Sentinel-2 detector on the test windows.
+  is not offered. A second try with twice the tiles, from other scenes, to show it its
+  ranges failed the same way on the draw it was judged on, with 4.0% fewer, and passed on
+  four other draws: the loss is one to three ships of 72 whatever the tiles, so it is not
+  the tiles. Still open: a run on a low-power computer with its power measured; an 8-bit
+  radar detector by another way, such as training it for 8 bits; and the 8-bit Sentinel-2
+  detector on the test windows.
 
 ## Schedule
 
