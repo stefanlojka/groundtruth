@@ -2370,8 +2370,69 @@ What this doesn't show:
   across 30 km wasn't looked at.
 - **A price.** The rule takes every pass of May, June and July at all three places, good
   days among them, and at San Pedro Bay four of the 15 days the usual range stood on. A
-  detector that had learned such seas would not need it. The Danish windows it learned
-  from lie far to the north; their angles weren't computed.
+  detector that had learned such seas might not need it. The Danish windows it learned
+  from lie far to the north; their angles weren't computed. One try at that is
+  [below](#training-on-seas-in-glint).
+
+### Training on seas in glint
+
+Would a detector that had seen such seas count the ships there? One try says: somewhat,
+and not reliably enough to change anything. The detector was trained again on its 23
+Danish windows and ten more in glint, off Sabine Pass, Lake Charles, Savannah and
+Charleston on four of the days whose ship reports were at hand, at 11° to 21°. They were
+labeled by the Danish rules, with nothing changed: 132 ships next to the Danish 853, and
+121 reporting ships with no bright spot, which count neither as ship nor as sea. There
+were three runs, which differ only in their random start, each with its threshold from
+the four Danish validation windows, as before. The test is the seven fresh days of the
+rule's check, where the kept detector counts 146 of 197 large ships, and four days out of
+glint at the same two places.
+
+Written down before the download: each run counts at least 5 points more of the large
+ships on the glint days; its detections on no reporting ship there are at most 1.5 times
+the kept detector's; out of glint it is within 3 points, and on the Danish validation
+windows within 3% of the ships found at 40 detections per 1,000 km². Only if all of it
+held would the new detector take the kept one's place.
+
+| | Kept | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- | --- |
+| Glint days: large ships counted, of 197 | 146, 74.1% | 155, 78.7% | 156, 79.2% | 167, 84.8% |
+| Glint days: detections on no reporting ship | 29 | 14 | 15 | 15 |
+| Other days: large ships counted, of 233 | 224, 96.1% | 223, 95.7% | 223, 95.7% | 222, 95.3% |
+| Other days: detections on no reporting ship | 8 | 7 | 5 | 6 |
+| Danish validation: found at 40 per 1,000 km², of 93 | 86.0% | 82.0% | 82.7% | 85.4% |
+
+- **More ships are counted, but not by 5 points in every run.** The gain is 4.6, 5.1 and
+  10.7 points. One run misses the mark by one ship, so the first prediction failed.
+- **Fewer detections on no reporting ship,** about half. That held.
+- **Out of glint nothing is lost,** at most 0.8 points. On the Danish validation windows
+  two runs find 4.7% and 3.8% fewer ships at the same number of other detections, so the
+  third prediction failed too. With 93 ships there, that is four and three ships.
+
+So nothing changes: the kept detector stays, and so does the rule. None of the three
+networks is published.
+
+Looked at afterwards:
+
+- **Most of the gain is one day.** Off Galveston on 27 June 2021 the kept detector counts
+  22 of 40 large ships and has 21 detections on no reporting ship; the three runs count
+  32, 31 and 32 and have 2, 2 and 3. On the other six days the kept detector counts 124
+  of 157 and the runs 123, 125 and 135, with 12, 13 and 12 detections on no reporting
+  ship to its 8.
+- **The runs differ as much as they gain.** On the five days at San Pedro Bay the kept
+  detector counts 87 of 116 and the runs 86, 86 and 98. From the random start alone the
+  count moves by 12 ships.
+
+What this doesn't show:
+
+- **Ten windows are few,** and all are from the US Gulf and southeast coasts. More days
+  need more ship reports; the labels come from them.
+- **The test days aren't far from the training days.** They are other places, but four of
+  the seven test days are days a training window was taken on, and Sabine Pass is about
+  100 km from Galveston.
+- **Three more ships.** A window off Honolulu was meant as a place far from both coasts.
+  On its five days three large ships report on the clear open sea; the runs count one, one
+  and two of them, and the kept detector none.
+- **Nobody checked these labels by eye.**
 
 ## License
 

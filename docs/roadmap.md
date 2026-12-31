@@ -235,9 +235,15 @@ Optional goals, as time allows, each with its own evaluation published:
   three places, 18, 6 and 7 of the days counted before. At San Pedro Bay it also takes
   four of the 15 days the usual range stood on, and by the narrower range six months of
   2022 are unusual too. On the glint days the detector mostly answers at the ships it
-  misses, with a score under the threshold. Still open: a detector trained with seas in
-  glint, so that the rule isn't needed; where the limit of 25° belongs; and a usual range
-  that doesn't turn on a few days.
+  misses, with a score under the threshold. One try at a detector trained with seas in
+  glint, ten windows from the US Gulf and southeast coasts added to the Danish ones, in
+  three runs: on the seven fresh days it counts 79%, 79% and 85% where the kept one
+  counts 74%, with half the detections on no reporting ship and nothing lost out of
+  glint. But one run misses the 5 points predicted, two find 4% to 5% fewer ships on the
+  Danish validation windows, and most of the gain is one day off Galveston. So the kept
+  detector and the rule stay. Still open: more windows in glint, which need more ship
+  reports; where the limit of 25° belongs; and a usual range that doesn't turn on a few
+  days.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
