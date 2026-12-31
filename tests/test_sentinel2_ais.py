@@ -7,11 +7,14 @@ pytest.importorskip("rasterio")
 pytest.importorskip("scipy")
 
 from sentinel2_ais import (
+    angles_at,
     baseline,
     bright_spots,
     covered,
+    glint_angle,
     look,
     northing,
+    pass_glint,
     pick_pass,
     standout,
     tile_time,
@@ -116,6 +119,77 @@ def test_a_tiles_own_time_is_read_from_its_metadata(tmp_path):
     when, x, y = tile_time(item, "")
     assert when.isoformat() == "2026-07-15T10:44:57.437407+00:00"
     assert (x, y) == (600_000, 6_400_020)
+
+
+def _angles(name, values, band=""):
+    rows = "".join(f"<VALUES>{' '.join(map(str, row))}</VALUES>" for row in values)
+    return f"<{name}><COL_STEP>5000</COL_STEP><Values_List>{rows}</Values_List></{name}>"
+
+
+def _tile_metadata(sun_zenith, view_zeniths, corner=(600000, 6400020), view_azimuths=None):
+    """A tile's metadata with grids of 2 by 3 points: the sun, and one detector's view per
+    entry of ``view_zeniths``, in the near-infrared band and, to be passed over, in another.
+    Each detector looks from 100 degrees, or from its entry of ``view_azimuths``."""
+    view_azimuths = view_azimuths or [100.0] * len(view_zeniths)
+    text = f"<ULX>{corner[0]}</ULX>\n<ULY>{corner[1]}</ULY>"
+    sun = _angles("Zenith", sun_zenith) + _angles("Azimuth", [[150.0] * 3] * 2)
+    text += f"<Sun_Angles_Grid>{sun}</Sun_Angles_Grid>"
+    for band in (7, 8):
+        for detector, zenith in enumerate(view_zeniths):
+            azimuth = (view_azimuths[detector] + 180 * (band == 8)) % 360
+            view = _angles("Zenith", zenith) + _angles("Azimuth", [[azimuth] * 3] * 2)
+            text += (
+                f'<Viewing_Incidence_Angles_Grids bandId="{band}" detectorId="{detector}">'
+                f"{view}</Viewing_Incidence_Angles_Grids>"
+            )
+    return text
+
+
+def test_the_glint_angle_is_small_where_the_satellite_looks_into_the_suns_mirror_image():
+    assert glint_angle(20.0, 150.0, 0.0, 0.0) == pytest.approx(20.0)  # from straight above
+    assert glint_angle(30.0, 150.0, 30.0, 330.0) == pytest.approx(0.0, abs=1e-5)  # into it
+    assert glint_angle(30.0, 150.0, 10.0, 330.0) == pytest.approx(20.0)
+    assert glint_angle(30.0, 150.0, 10.0, 150.0) == pytest.approx(40.0)  # from the sun's side
+    assert glint_angle(30.0, 150.0, 10.0, 240.0) == pytest.approx(31.5, abs=0.05)
+
+
+def test_the_suns_and_the_views_angles_are_read_at_a_place_of_a_tile(tmp_path, monkeypatch):
+    nan = float("nan")
+    sun = [[20.0, 21.0, 22.0], [30.0, 31.0, 32.0]]
+    # Two detectors: both see the middle of the top row, only the second the right of it.
+    views = [[[4.0, 6.0, nan], [nan, nan, nan]], [[nan, 8.0, 9.0], [nan, nan, nan]]]
+    text = _tile_metadata(sun, views)
+    # 5 km east of the corner, on the top row: the nearest grid point is the second.
+    assert angles_at(text, 600000 + 5400, 6400020 - 900) == pytest.approx((21, 150, 7, 100))
+    assert angles_at(text, 600000 + 9000, 6400020 - 100) == pytest.approx((22, 150, 9, 100))
+    assert angles_at(text, 600000 + 100, 6400020 - 5000) is None  # no detector looks there
+    assert angles_at(text, 600000 - 4000, 6400020) is None  # west of the tile
+    assert angles_at(text, 600000, 6400020 - 9000) is None  # south of its grid
+    # Near the track one detector looks ahead and the next behind, here from either side of
+    # north: between them the view is from the north, and nearer to straight down.
+    text = _tile_metadata(sun, [[[3.0] * 3] * 2] * 2, view_azimuths=[350.0, 10.0])
+    at = angles_at(text, 600000, 6400020)
+    assert at[2] == pytest.approx(2.954, abs=1e-3)
+    assert min(at[3], 360 - at[3]) == pytest.approx(0.0, abs=1e-6)
+
+    # A pass takes the angle at its window's middle from a tile of the window's own zone.
+    from rasterio.transform import from_origin
+
+    import sentinel2_ais
+
+    tiles = {}
+    for name, corner, zenith in (
+        ("T32VNH", (500000, 6400020), 50.0),
+        ("T33VUC", (600000, 6400020), 20.0),
+    ):
+        file = tmp_path / f"{name}.xml"
+        file.write_text(_tile_metadata([[zenith] * 3] * 2, [[[0.0] * 3] * 2], corner))
+        tiles[name] = {"assets": {"granule-metadata": {"href": file.as_uri()}}}
+    monkeypatch.setattr(sentinel2_ais, "_get_json", lambda url: {"token": ""})
+    grid = from_origin(604000, 6400020, 10, 10), (200, 200)  # its middle 5 km east of the corner
+    assert pass_glint(tiles, 33, *grid) == pytest.approx(20.0)
+    assert pass_glint(tiles, 32, *grid) is None  # that tile's grid ends west of the window
+    assert pass_glint({}, 33, *grid) is None
 
 
 def test_a_southern_tile_lies_where_it_does_on_the_northern_grid():

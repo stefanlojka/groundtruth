@@ -57,6 +57,8 @@ BANDS = ("B02", "B03", "B04", "B08")
 PIXEL_M = 10.0
 TILE_M = 109_800.0
 GROUND_SPEED = 6_700.0  # m/s, of the point beneath the satellite
+ANGLE_GRID_M = 5000.0  # a tile's metadata gives the sun's and the view's angles this far apart
+NIR_BAND_ID = 7  # B08 in the metadata's count of bands, from 0
 CLOUD_CLASSES = (0, 1, 3, 8, 9, 10)  # scene classification: no data, defective, shadow, cloud
 SEARCH_M = 100.0  # a ship is looked for this close to where its reports put it
 AWAY_M = 1000.0  # the empty places to compare with are this far from a ship
@@ -65,11 +67,16 @@ SIGMAS = (10, 15, 20, 30, 50, 100)
 LENGTHS = (0, 15, 30, 50, 100, 1000)
 
 
-def tile_time(item: dict, token: str):
-    """When the satellite passed the tile, and the tile's top-left corner, from its metadata."""
+def tile_metadata(item: dict, token: str) -> str:
+    """A tile's own metadata, as text."""
     url = f"{item['assets']['granule-metadata']['href']}?{token}"
     with urllib.request.urlopen(url, timeout=120) as response:
-        text = response.read().decode()
+        return response.read().decode()
+
+
+def tile_time(item: dict, token: str):
+    """When the satellite passed the tile, and the tile's top-left corner, from its metadata."""
+    text = tile_metadata(item, token)
     when = re.search(r"<SENSING_TIME[^>]*>([^<]+)<", text).group(1)
     x, y = re.search(r"<ULX>(\d+)</ULX>\s*<ULY>(\d+)</ULY>", text).groups()
     return _time(when), float(x), float(y)
@@ -181,6 +188,78 @@ def pass_times(tiles: dict, zone: int, transform, shape: tuple[int, int]):
     )
     first = when + timedelta(seconds=(y - TILE_M / 2 - north) / GROUND_SPEED)
     return first, first + timedelta(seconds=shape[0] * PIXEL_M / GROUND_SPEED)
+
+
+def _angle_grid(block: str, name: str) -> np.ndarray:
+    """One grid of angles from a tile's metadata, in degrees: a value each ``ANGLE_GRID_M``."""
+    rows = re.findall(
+        r"<VALUES>([^<]+)</VALUES>", re.search(rf"<{name}>(.*?)</{name}>", block, re.S)[1]
+    )
+    return np.array([[float(value) for value in row.split()] for row in rows])
+
+
+def angles_at(text: str, x: float, y: float) -> tuple[float, float, float, float] | None:
+    """Where the sun stood and from where the satellite looked at a place of a tile, from
+    the tile's metadata ``text``: the sun's zenith angle and azimuth, then the view's, in
+    degrees, at the grid point nearest ``x``, ``y`` (in the tile's own coordinates). The view
+    is the near-infrared band's, the mean direction of the detectors that see the place.
+    None outside the tile or where no detector looks."""
+    left, top = map(float, re.search(r"<ULX>(\d+)</ULX>\s*<ULY>(\d+)</ULY>", text).groups())
+    column, row = round((x - left) / ANGLE_GRID_M), round((top - y) / ANGLE_GRID_M)
+    sun = re.search(r"<Sun_Angles_Grid>(.*?)</Sun_Angles_Grid>", text, re.S)[1]
+    zenith, azimuth = _angle_grid(sun, "Zenith"), _angle_grid(sun, "Azimuth")
+    if not (0 <= row < zenith.shape[0] and 0 <= column < zenith.shape[1]):
+        return None
+    views = re.findall(
+        rf'<Viewing_Incidence_Angles_Grids bandId="{NIR_BAND_ID}"[^>]*>(.*?)'
+        r"</Viewing_Incidence_Angles_Grids>",
+        text,
+        re.S,
+    )
+    seen = [
+        (_angle_grid(v, "Zenith")[row, column], _angle_grid(v, "Azimuth")[row, column])
+        for v in views
+    ]
+    seen = np.radians([(z, a) for z, a in seen if np.isfinite(z) and np.isfinite(a)])
+    if not len(seen):
+        return None
+    # Neighboring detectors look ahead and behind, so near the track their azimuths lie far
+    # apart, and on either side of north: the directions are averaged, not the angles.
+    up = np.cos(seen[:, 0]).mean()
+    north = (np.sin(seen[:, 0]) * np.cos(seen[:, 1])).mean()
+    east = (np.sin(seen[:, 0]) * np.sin(seen[:, 1])).mean()
+    return (
+        float(zenith[row, column]),
+        float(azimuth[row, column]),
+        float(np.degrees(np.arctan2(np.hypot(north, east), up))),
+        float(np.degrees(np.arctan2(east, north)) % 360),
+    )
+
+
+def glint_angle(
+    sun_zenith: float, sun_azimuth: float, view_zenith: float, view_azimuth: float
+) -> float:
+    """The angle, in degrees, between the satellite's view of a place and the sun's mirror
+    image on a flat sea there. Near 0 the satellite looks into the reflected sun: sun glint."""
+    sun, view = np.radians(sun_zenith), np.radians(view_zenith)
+    apart = np.radians(sun_azimuth - view_azimuth)
+    cosine = np.cos(sun) * np.cos(view) - np.sin(sun) * np.sin(view) * np.cos(apart)
+    return float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
+
+
+def pass_glint(tiles: dict, zone: int, transform, shape: tuple[int, int]) -> float | None:
+    """The glint angle of a pass at a grid's middle, from the metadata of the first of its
+    tiles in the grid's zone that holds it. No image is read."""
+    token = _get_json(f"{TOKENS}/sentinel-2-l2a")["token"]
+    column, row = shape[1] / 2, shape[0] / 2
+    x = transform.a * column + transform.b * row + transform.c
+    y = transform.d * column + transform.e * row + transform.f
+    for tile_name in sorted(tiles):
+        if int(tile_name[1:3]) == zone:
+            found = angles_at(tile_metadata(tiles[tile_name], token), x, y)
+            if found:
+                return glint_angle(*found)
+    return None
 
 
 def clear_mask(classes: np.ndarray) -> np.ndarray:
