@@ -2,14 +2,18 @@
 
 import json
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from build_dataset import MARKER, build
 
 
-def _scene(root, split, image_id, airport, lengths):
+def _scene(root, split, image_id, airport, lengths, blank=0, **more):
+    """A grey scene of 40 pixels whose first ``blank`` columns the capture does not cover."""
     folder = root / split
     folder.mkdir(parents=True, exist_ok=True)
+    day = image_id.split("_")[1]
     record = {
         "image_id": image_id,
         "location": image_id.split("_")[0],
@@ -17,10 +21,16 @@ def _scene(root, split, image_id, airport, lengths):
         "split": split,
         "width": 1667,
         "covered": 0.9,
+        "epsg": 32654,
+        "transform": [3.0, 0.0],
+        "acquired": f"{day[:4]}-{day[4:6]}-{day[6:]}",
+        "source": [f"{day}_010654"],
         "planes": [{"box": [0.0, 0.0, 10.0, 10.0], "length_m": m} for m in lengths],
     }
-    (folder / f"{image_id}.json").write_text(json.dumps(record))
-    (folder / f"{image_id}.png").write_bytes(b"png")
+    (folder / f"{image_id}.json").write_text(json.dumps(record | more))
+    image = np.full((40, 40, 3), 90, np.uint8)
+    image[:, :blank] = 0
+    Image.fromarray(image).save(folder / f"{image_id}.png")
     (folder / f"{image_id}.1m.jpg").write_bytes(b"jpg")
 
 
@@ -50,24 +60,32 @@ def test_copies_the_scenes_and_counts_planes_and_ignored_objects(tmp_path):
 def test_more_days_go_into_their_own_folder_and_out_of_the_counts(tmp_path):
     scenes, out, days = tmp_path / "3m", tmp_path / "out", tmp_path / "series"
     _scene(scenes, "test", "HND_20221112", "Tokyo Haneda", [30.0, 0.0])
+    _scene(scenes, "test", "DEN_20221109", "Denver", [30.0])
     _scene(scenes, "train", "ATL_20221121", "Atlanta", [30.0])
-    for image_id, lengths, labeled in (
-        ("HND_20221215", [30.0, 30.0, 0.0], "checked"),
-        ("HND_20221229", [], None),
-    ):
-        _scene(days, "test", image_id, "Tokyo Haneda", lengths)
-        path = days / "test" / f"{image_id}.json"
-        record = json.loads(path.read_text()) | {"acquired": f"2022-12-{image_id[-2:]}"}
-        path.write_text(json.dumps(record | ({"labeled": labeled} if labeled else {})))
+    # A checked day that lacks a quarter of the scene, a day under cloud that lacks half of
+    # it, a day with nothing said about it, and a day of a second airport.
+    _scene(days, "test", "HND_20221215", "Tokyo Haneda", [30.0, 30.0, 0.0], 10, labeled="checked")
+    _scene(days, "test", "HND_20220815", "Tokyo Haneda", [], 20, cloud="haze over the aprons")
+    _scene(days, "test", "HND_20221229", "Tokyo Haneda", [])
+    _scene(days, "test", "DEN_20221024", "Denver", [])
 
     numbers = build(scenes, out, days / "test")
 
-    assert numbers["scenes"] == 2 and numbers["planes"] == 2 and numbers["ignored"] == 1
-    assert len(list((out / "days").iterdir())) == 6
+    assert numbers["scenes"] == 3 and numbers["planes"] == 3 and numbers["ignored"] == 1
+    assert len(list((out / "days").iterdir())) == 12
     card = (out / "README.md").read_text(encoding="utf-8")
-    assert "holds Tokyo Haneda on 2 more days" in card
-    assert "| `HND_20221215` | 2022-12-15 | 90% | checked detections: 2 planes, 1 ignored |" in card
-    assert "| `HND_20221229` | 2022-12-29 | 90% | none |" in card
+    assert "holds 4 more days of Denver (1) and Tokyo Haneda (3)" in card
+    # The check covers the ground the test scene and the days without cloud show: the
+    # cloudy day's missing half takes nothing from it.
+    assert (
+        "| Tokyo Haneda | `HND_20221215` | 2022-12-15 | 90% "
+        "| checked detections on 75% of the scene: 2 planes, 1 ignored |"
+    ) in card
+    assert (
+        "| Tokyo Haneda | `HND_20220815` | 2022-08-15 | 90% | none; haze over the aprons |" in card
+    )
+    assert "| Tokyo Haneda | `HND_20221229` | 2022-12-29 | 90% | none |" in card
+    assert "| Denver | `DEN_20221024` | 2022-10-24 | 90% | none |" in card
     assert "{" not in card.split("---", 2)[2]
 
     build(scenes, out)
