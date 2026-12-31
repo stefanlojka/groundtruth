@@ -94,7 +94,7 @@ def test_a_platform_is_fixed_though_its_length_is_under_the_limit_on_many_days(t
         # The platform's estimated length is 100 m and more on 12 of 20 days only.
         ships = [_ship(300, 300, length_m=120.0 if n % 5 < 3 else 80.0), _ship(900 + 30 * n, 50)]
         (reports / f"{day}.json").write_text(json.dumps({"detections": ships}))
-        days.append({"day": day, "clear": 1.0, "counted": True, "scattered": 0})
+        days.append({"day": day, "clear": 1.0, "counted": True, "scattered": 0, "glint": 40.0})
     (tmp_path / "days.json").write_text(json.dumps(_index(days)))
     rows = count_days(tmp_path)
     assert [r["count"] for r in rows] == [1] * 20
@@ -171,10 +171,11 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
         ships += [_ship(1000 + 40 * k, 100 * n) for k in range(n)]
         ships += [_ship(2000, 2000, score=0.1), _ship(2500, 2000, length_m=30.0)]
         (reports / f"{day}.json").write_text(json.dumps({"detections": ships}))
-        days.append({"day": day, "clear": 0.95, "counted": True, "scattered": n % 11})
+        row = {"day": day, "clear": 0.95, "counted": True, "scattered": n % 11}
+        days.append(row | {"glint": 25.0 + n})  # at the limit a pass still counts
     days.append({"day": "2020-05-01", "clear": 0.4, "counted": False})
     # A searched day full of small clouds, with five of them marked as large ships.
-    cloudy = {"day": "2020-05-06", "clear": 0.93, "counted": True, "scattered": 11}
+    cloudy = {"day": "2020-05-06", "clear": 0.93, "counted": True, "scattered": 11, "glint": 30.0}
     marked = [_ship(300, 300), *[_ship(1500 + 40 * k, 1500) for k in range(5)]]
     (reports / "2020-05-06.json").write_text(json.dumps({"detections": marked}))
     days.append(cloudy)
@@ -187,13 +188,17 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
 
     ship_counts.main(["report", str(tmp_path), "--usual", "2020-01-01", "2020-02-28", "--days"])
     out = capsys.readouterr().out
-    assert "14 passes, 12 counted, 1 left out (under 90% of the open sea clear), 1 left out" in out
+    assert (
+        "14 passes, 12 counted, 1 left out (under 90% of the open sea clear), 0 left out (in" in out
+    )
+    assert "glint angle under 25°), 1 left out (more than one scattered cloud to 10 km²" in out
     assert "2020-05" not in out  # no month, no day: ten scattered clouds pass, eleven don't
     assert "usual, on 6 days from 2020-01-01 to 2020-02-28: median 2.5" in out
     saved = json.loads((tmp_path / "counts.json").read_text())
     # Usual: 0 to 5, median 2.5, spread 1.5, limit 2.5 + 6.7 = 9.2. April's median is 10.
     assert [m["unusual"] for m in saved["months"]] == [False, False, False, True]
     assert saved["left_out"] == [days[-2]] and saved["scattered_clouds"] == [cloudy]
+    assert saved["glint_deg"] == 25 and saved["in_glint"] == []
     assert [r["day"] for r in saved["days"]] == [d["day"] for d in days[:12]]
     assert "2020-01-06    95%       1           4      2      1      1\n" in out
 
@@ -225,6 +230,65 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
     assert saved["low_limit"] == pytest.approx(8.5 - 3 * 1.4826 * 1.5)
 
 
+def test_a_pass_in_sun_glint_is_left_out_of_both_counts(tmp_path, capsys):
+    days = []
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "shapes").mkdir()
+
+    def keep(day, found, shapes, **row):
+        (tmp_path / "reports" / f"{day}.json").write_text(json.dumps({"detections": found}))
+        (tmp_path / "shapes" / f"{day}.json").write_text(json.dumps(_shapes(found, shapes)))
+        days.append({"day": day, "clear": 0.95, "counted": True, "scattered": 0} | row)
+
+    for n in range(6):  # two large ships and a long one a day, at glint angles of 26 to 31
+        y = 100 + 200 * n
+        found = [_ship(500, y), _ship(900, y), _ship(1300, y, 60.0)]
+        keep(
+            f"2020-01-{1 + 5 * n:02d}",
+            found,
+            [_shape(150.0), _shape(180.0), _shape(330.0)],
+            glint=26.0 + n,
+        )
+    # Just under the limit: three large ships and two long ones that no count takes.
+    found = [_ship(500, 1500), _ship(900, 1500), _ship(1300, 1500)]
+    found += [_ship(1500, 1500, 60.0), _ship(1700, 1500, 60.0)]
+    shapes = [_shape(150.0), _shape(180.0), _shape(200.0), _shape(330.0), _shape(300.0)]
+    keep("2020-02-01", found, shapes, glint=24.99)
+    # Deep in glint, where the cloud map takes the bright sea for clouds.
+    keep("2020-02-06", [_ship(500, 1700)], [_shape(150.0)], glint=12.0, scattered=50)
+    (tmp_path / "days.json").write_text(json.dumps(_index(days)))
+
+    rows = count_days(tmp_path)
+    assert [r["day"] for r in rows] == [d["day"] for d in days[:6]]
+    assert {(r["count"], r["long"]) for r in rows} == {(2, 1)}
+    every = count_days(tmp_path, glint_deg=0)  # without the rule the day counts, as it did
+    assert [(r["day"], r["count"], r["long"]) for r in every][6:] == [("2020-02-01", 3, 2)]
+
+    ship_counts.main(["report", str(tmp_path), "--days"])
+    out = capsys.readouterr().out
+    assert (
+        "8 passes, 6 counted, 0 left out (under 90% of the open sea clear), 2 left out (in sun "
+        "glint, with a glint angle under 25°), 0 left out (more than one scattered cloud"
+    ) in out
+    assert "2020-02" not in out
+    saved = json.loads((tmp_path / "counts.json").read_text())
+    assert saved["glint_deg"] == 25 and saved["in_glint"] == days[6:]
+    assert saved["scattered_clouds"] == []  # the "clouds" of a day in glint are the glint
+    assert [r["glint"] for r in saved["days"]] == [26, 27, 28, 29, 30, 31]
+
+    # The limit can be set, and with 0 only the clouds leave a day out.
+    ship_counts.main(["report", str(tmp_path), "--glint-deg", "30"])
+    assert "8 passes, 2 counted" in capsys.readouterr().out
+    ship_counts.main(["report", str(tmp_path), "--glint-deg", "0", "--days"])
+    out = capsys.readouterr().out
+    assert "8 passes, 7 counted" in out and "glint" not in out
+    assert ", 1 left out (more than one scattered cloud" in out
+    assert "2020-02-01    95%       0           5      3      0      3     2\n" in out
+    saved = json.loads((tmp_path / "counts.json").read_text())
+    assert saved["glint_deg"] == 0 and saved["in_glint"] == []
+    assert saved["scattered_clouds"] == days[7:]
+
+
 def test_no_usual_day_is_an_error(tmp_path):
     (tmp_path / "days.json").write_text(json.dumps(_index([])))
     with pytest.raises(SystemExit, match="no counted day"):
@@ -244,7 +308,8 @@ def _series(folder, days=3):
         found["detections"].append(_ship(900, 900, score=0.1))  # under the threshold
         (folder / "reports" / f"{day}.json").write_text(json.dumps(found))
         # The last day is searched and not counted: too many scattered clouds.
-        rows.append({"day": day, "clear": 0.95, "counted": True, "scattered": 20 * (n == 3)})
+        row = {"day": day, "clear": 0.95, "counted": True, "scattered": 20 * (n == 3)}
+        rows.append(row | {"glint": 40.0})
     rows.append({"day": "2020-02-01", "clear": 0.2, "counted": False})
     index = _index(rows, bbox=[-118.3, 33.5, -117.95, 33.77])
     (folder / "days.json").write_text(json.dumps(index))
@@ -355,6 +420,7 @@ def _checked_window(tmp_path, monkeypatch, lengths=(250, 180, 40, 200, "")):
     (tmp_path / "reports" / "2020-01-05.json").write_text(json.dumps({"detections": found}))
     seen = ["2020-01-05T17:05:30+00:00", "2020-01-05T17:05:31+00:00"]
     day = {"day": "2020-01-05", "clear": 0.95, "counted": True, "seen": seen, "scattered": 3}
+    day["glint"] = 40.0
     later = day | {"day": "2020-01-06", "seen": [t.replace("-05T", "-06T") for t in seen]}
     (tmp_path / "reports" / "2020-01-06.json").write_text(json.dumps({"detections": []}))
     (tmp_path / "days.json").write_text(json.dumps(_index([day, later], bbox)))
@@ -399,6 +465,7 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
         "of_unknown_length": 1,
         "lengths_from_another_file": 0,
         "cloud_km2": 10.0,
+        "glint_deg": 25.0,
         # Ship 1 with the longer of its two detections; ship 2 has none, ship 4 is under cloud.
         "lengths": [[250.0, 230.0]],
     }
@@ -467,6 +534,15 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     assert "250 to 300 m         4      230 m" in out
     with pytest.raises(SystemExit, match="2020-01-07 is not a counted day"):
         ship_counts.main(["check", str(tmp_path), str(tmp_path / "AIS_2020_01_07.zip")])
+    # A day in sun glint is no counted day either, and can be checked with the rule off.
+    index["days"][0]["glint"] = 20.0
+    (tmp_path / "days.json").write_text(json.dumps(index | {"sea_km2": 30.0}))
+    with pytest.raises(SystemExit, match="2020-01-05 is not a counted day"):
+        ship_counts.main(["check", str(tmp_path), str(archive), "--cloud-km2", "0"])
+    capsys.readouterr()
+    ship_counts.main(["check", str(tmp_path), str(archive), "--cloud-km2", "0", "--glint-deg", "0"])
+    assert "rank correlation of count and reported ships over 3 days" in capsys.readouterr().out
+    assert json.loads((tmp_path / "check.json").read_text())[-1] == without | {"glint_deg": 0.0}
 
 
 def test_long_shapes_are_compared_with_the_long_ships_that_reported(tmp_path, monkeypatch, capsys):
@@ -546,6 +622,16 @@ def test_long_shapes_are_compared_with_the_long_ships_that_reported(tmp_path, mo
     out = capsys.readouterr().out
     assert "rank correlation of long and reported long ships over 3 days: -0.87" in out
     assert json.loads((tmp_path / "check.json").read_text())[-1] == again | {"cloud_km2": 0.0}
+    # A day checked before and now in sun glint is kept as it is, and not put with the others.
+    index = json.loads((tmp_path / "days.json").read_text())
+    index["days"][0]["glint"] = 20.0
+    (tmp_path / "days.json").write_text(json.dumps(index))
+    kept = (tmp_path / "check.json").read_text()
+    ship_counts.main(["check", str(tmp_path), "--kept", "--cloud-km2", "0"])
+    assert "rank correlation" not in capsys.readouterr().out
+    assert (tmp_path / "check.json").read_text() == kept
+    ship_counts.main(["check", str(tmp_path), "--kept", "--cloud-km2", "0", "--glint-deg", "0"])
+    assert "long ships over 3 days: -0.87" in capsys.readouterr().out
 
 
 def test_scattered_clouds_are_the_small_patches_at_sea_without_a_detection():
@@ -589,7 +675,9 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
     (tmp_path / "days.json").write_text(json.dumps(index))
     with pytest.raises(SystemExit, match="before scattered clouds were counted: `fetch` it again"):
         ship_counts.main(["report", str(tmp_path)])
-    ship_counts.main(["report", str(tmp_path), "--cloud-km2", "0", "--days"])
+    with pytest.raises(SystemExit, match="before the glint angle was kept: `fetch` it again"):
+        ship_counts.main(["report", str(tmp_path), "--cloud-km2", "0"])
+    ship_counts.main(["report", str(tmp_path), "--cloud-km2", "0", "--glint-deg", "0", "--days"])
     out = capsys.readouterr().out
     assert "2 passes, 1 counted, 1 left out (under 90% of the open sea clear)\n" in out
     assert "2020-01-05    95%                   1      1      0      1\n" in out
@@ -616,8 +704,15 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
         read.append((day, bands))
         return ["S2A_1"], [classes, nir]
 
+    angles = []
+
+    def glint_on(day, bbox, grid):
+        angles.append(day)
+        return 31.5
+
     monkeypatch.setattr(ship_counts, "clear_of", clear_of)
     monkeypatch.setattr(ship_counts, "layers_of", layers_of)
+    monkeypatch.setattr(ship_counts, "glint_on", glint_on)
     monkeypatch.setattr(ship_counts, "passes", lambda start, end, bbox: {})
     monkeypatch.setattr(ship_counts.time, "sleep", lambda seconds: None)
     command = ["fetch", "2020-01-01", "2020-01-31", "--bbox", *map(str, index["bbox"])]
@@ -626,6 +721,7 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
     out = capsys.readouterr().out
     assert "1 searched passes get their scattered clouds counted" in out
     assert "1 searched passes get their shapes measured" in out and "anew" not in out
+    assert "1 searched passes get their glint angle" in out
     assert asked == ["2020-01-05", "2020-01-05"]  # asked again after the failure
     assert read == [("2020-01-05", ("SCL", "B08"))]  # only a searched pass, only two layers
     kept = json.loads((tmp_path / "shapes" / "2020-01-05.json").read_text())
@@ -644,10 +740,12 @@ def test_a_window_fetched_before_gets_its_scattered_clouds_counted(tmp_path, mon
     assert saved["sea_km2"] == 9.0 and saved["size"] == [338, 299]  # the window's own grid
     # Three patches; the one at the detection above the threshold is a ship.
     assert [row.get("scattered") for row in saved["days"]] == [2, None]
+    assert [row.get("glint") for row in saved["days"]] == [31.5, None]  # only a searched pass
     ship_counts.main(["report", str(tmp_path)])
     assert "2 passes, 0 counted" in capsys.readouterr().out  # 2 clouds on 9 km²: too many
     ship_counts.main(command)
     assert asked == ["2020-01-05", "2020-01-05"] and len(read) == 1  # nothing is read twice
+    assert angles == ["2020-01-05"]
     # Shapes of an earlier measure are measured anew. Products processed anew since the
     # search are named: the shapes are of other pixels.
     del kept["measure"]
@@ -827,7 +925,7 @@ def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(t
         (tmp_path / "reports" / f"{day}.json").write_text(json.dumps({"detections": found}))
         kept = _shapes(found, shapes)
         (tmp_path / "shapes" / f"{day}.json").write_text(json.dumps(kept))
-        days.append({"day": day, "clear": 0.95, "counted": True, "scattered": 0})
+        days.append({"day": day, "clear": 0.95, "counted": True, "scattered": 0, "glint": 40.0})
     (tmp_path / "days.json").write_text(json.dumps(_index(days)))
     rows = count_days(tmp_path)
     assert [r["long"] for r in rows] == [0, 0, 0, 0, 0, 0, 2, 3, 4, 5, 6, 7]

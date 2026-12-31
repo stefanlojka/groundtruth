@@ -21,6 +21,15 @@ those patches, also for passes it searched before it did (their cloud maps are r
 The limit is a cautious choice and leaves out days that were right; --cloud-km2 sets
 another, and with 0 every searched day is counted.
 
+A searched pass in sun glint isn't counted either. `fetch` keeps each searched pass's glint
+angle, from the tiles' metadata: the angle at the window's middle between the satellite's
+view and the sun's mirror image on a flat sea. Under 25 degrees the sea can be bright and
+streaked, and on such days fewer of the reporting ships were found: 74% of those of 100 m and
+more on seven days chosen by their angle alone, where days above it had 96%. Not every such
+day is bad, since the wind decides how bright the sea is, but the angle is known before any
+image is read. --glint-deg sets another limit, and with 0 no pass is left out for it. For
+passes it searched before it did, `fetch` reads their metadata again.
+
 `fetch` also measures, at each detection, the bright shape in the image: its length along
 its long axis, and how far the bright area around it reaches beyond it, as a wake does. For
 passes it searched before it did, it reads the near-infrared band again. The detector's own
@@ -45,8 +54,9 @@ they are chosen before any ship report is read. A day whose file has no report i
 around the pass is left out: the files have gaps. A ship without a length in its day's file
 takes the one it reports in another of the files given. It also sets the length estimated
 for each reporting ship beside the one it reports, by class of reported length. With
---cloud-km2 0 a day that the rule for scattered clouds leaves out can be checked too; days
-checked by different rules are kept apart in the rank correlation. Where the shapes were
+--cloud-km2 0 a day that the rule for scattered clouds leaves out can be checked too, and
+with --glint-deg 0 one in sun glint; days checked by different rules are kept apart in the
+rank correlation. Where the shapes were
 measured, the long ships are compared with the reporting ships of 260 m and more, and the
 measured lengths are set beside the reported ones. --kept does that for the days checked
 before, from the ship reports kept of them, without their files.
@@ -95,6 +105,7 @@ from sentinel2_ais import (  # noqa: E402
     PIXEL_M,
     above_sea,
     clear_mask,
+    pass_glint,
     pass_times,
     pick_pass,
     read_layers,
@@ -108,6 +119,7 @@ BINARY = ROOT / "target" / "release" / "groundtruth"
 COVERED = 0.99  # a pass has to show this share of the window
 CLEAR = 0.9  # and this share of its open sea has to be clear
 SEA_KM2_A_CLOUD = 10.0  # a day counts with at most one scattered cloud to this much open sea
+GLINT_DEG = 25.0  # and with a glint angle of at least this: under it the sea is in sun glint
 LENGTH_EDGES_M = (150.0, 200.0, 250.0, 300.0)  # classes of reported length
 MEASURE = 2  # the shape measure's version: `fetch` measures the shapes of an earlier one anew
 SHAPE_SIGMAS = 10.0  # a shape is the area this many of the sea's standard deviations above it,
@@ -158,8 +170,11 @@ repository's README says what the count showed, how it was checked and where it 
 A pass is searched if at least {clear:.0%} of the window's open sea is clear, and counted if also
 few small clouds are scattered over it: at most one to {sea:g} km² of open sea, by the patches of
 up to {cloud:g} km² that the cloud map shows away from every detection. Where the map shows many
-small clouds there are more it doesn't show, and the detector marks some as large ships. The
-other passes are listed and left out; no count is scaled up.
+small clouds there are more it doesn't show, and the detector marks some as large ships. A
+pass in sun glint isn't counted either: one whose glint angle, between the satellite's view of
+the window's middle and the sun's mirror image on a flat sea, is under {glint:g} degrees. On such
+days fewer of the ships that reported were found. The other passes are listed and left out; no
+count is scaled up.
 
 ## What is in it
 
@@ -167,7 +182,8 @@ One folder per place:
 
 - `days.json`: the window (`bbox`) and every pass that covers it, with its day, the Sentinel-2
   products it is made of (`items`), the share of the open sea that was clear (`clear`), whether
-  it was searched (`counted`) and how many small clouds were scattered over it (`scattered`).
+  it was searched (`counted`), how many small clouds were scattered over it (`scattered`) and
+  its glint angle in degrees (`glint`).
   `sea_km2` is the window's open sea and `size` its rows and columns of 10 m.
 - `reports/<day>.json`: the report of `groundtruth optical` for a searched day. `detections` holds,
   for each detection, its place in the window (`x` and `y` in pixels of 10 m, `lon`, `lat`), its
@@ -185,17 +201,18 @@ One folder per place:
   so on a sea with glint or waves a dim deck is measured in part or not at all.
   `items` are the products the shapes were measured in, and `measure` is the measure's version.
 - `counts.json`: the count of each counted day and the median of each month, as
-  `scripts/ship_counts.py report` wrote them, and the searched days left out for their
-  scattered clouds. Where a place has shapes, each day also has its count of long ships
-  (`long`), and `long` holds their months.
+  `scripts/ship_counts.py report` wrote them, and the searched days left out as in sun glint
+  (`in_glint`) or for their scattered clouds (`scattered_clouds`). Where a place has shapes,
+  each day also has its count of long ships (`long`), and `long` holds their months.
 - `check.json`, where a place has one: for some days, the count beside the ships that
   reported by AIS on the clear open sea when the satellite passed, as `scripts/ship_counts.py
   check` wrote it. `reported` are those of {length:g} m and more, `reported_counted` those of
   them with a counted detection within {twice:g} m, `on_any_ship` the counted detections that
   close to a reporting ship of any length. `lengths` holds, for each of the `reported` ships
   with a detection that close, the length it reports and the longest estimated there. A day
-  that `counts.json` leaves out for its scattered clouds was checked with every searched day
-  counted (`cloud_km2` of 0). Where a place has shapes: `long` is the day's count of long ships,
+  that `counts.json` leaves out was checked with every searched day counted (`cloud_km2` of 0;
+  a day checked before the rule on sun glint has no `glint_deg`). Where a place has shapes:
+  `long` is the day's count of long ships,
   `reported_long` the ships of {long_ship:g} m and more that reported, `reported_long_marked`
   those of them with a long shape within {twice:g} m, `long_on_long_ship` and `long_on_any_ship`
   the long shapes that close to such a ship and to any reporting ship, and `measured` holds,
@@ -403,6 +420,15 @@ def patiently(what: str, look):
     return None
 
 
+def glint_of(tiles: dict, grid) -> float:
+    """A pass's glint angle at the window's middle, in degrees."""
+    zone, _, transform, shape = grid
+    angle = pass_glint(tiles, zone, transform, shape)
+    if angle is None:
+        raise OSError("no tile's metadata gives the sun's and the view's angles there")
+    return round(angle, 2)
+
+
 def fetch_day(day, tiles, share, grid, water, out: Path, args, threshold: float) -> dict:
     """Look at one pass: its clear share, and if that is enough, the ships found in it and
     the clouds scattered over it."""
@@ -425,6 +451,7 @@ def fetch_day(day, tiles, share, grid, water, out: Path, args, threshold: float)
         image = np.stack(read_layers(tiles, BANDS, zone, crs, transform, shape))
     first, last = pass_times(tiles, zone, transform, shape)
     row["seen"] = [first.isoformat(), last.isoformat()]
+    row["glint"] = glint_of(tiles, grid)
     scene = out / "scenes" / day
     write_scene(scene, image, clear, water, crs, transform)
     report = search(scene, args.model, args.binary, args.floor)
@@ -473,6 +500,16 @@ def fetch(args) -> None:
             continue
         found = json.loads((out / "reports" / f"{day}.json").read_text())
         row["scattered"] = scattered_clouds(clear, sea, marks(found, threshold))
+        index.write_text(json.dumps(known, indent=1))
+    # Passes searched before the glint angle was kept: their tiles' metadata is read again.
+    angleless = [row for row in known["days"] if row["counted"] and "glint" not in row]
+    if angleless:
+        print(f"{len(angleless)} searched passes get their glint angle", flush=True)
+    for row in angleless:
+        angle = patiently(row["day"], partial(glint_on, row["day"], args.bbox, grid))
+        if angle is None:
+            continue
+        row["glint"] = angle
         index.write_text(json.dumps(known, indent=1))
     # Passes searched before shapes were measured, or measured as they no longer are: their
     # near-infrared band is read again.
@@ -619,37 +656,46 @@ def by_month(
     return table
 
 
-def searched(index: dict, out: Path, cloud_km2: float = SEA_KM2_A_CLOUD) -> list[dict]:
+def searched(
+    index: dict, out: Path, cloud_km2: float = SEA_KM2_A_CLOUD, glint_deg: float = GLINT_DEG
+) -> list[dict]:
     """The searched passes of a `fetch` folder, each with whether too many clouds are
-    scattered over it to count it (``cloudy``): more than one to ``cloud_km2`` of open sea.
+    scattered over it to count it (``cloudy``): more than one to ``cloud_km2`` of open sea;
+    and whether it is in sun glint (``in_glint``): its glint angle is under ``glint_deg``.
     With 0, none is."""
     rows = [dict(row) for row in index["days"] if row["counted"]]
-    if not cloud_km2:
-        return [row | {"cloudy": False} for row in rows]
-    if rows and ("sea_km2" not in index or any("scattered" not in row for row in rows)):
+    clouds = "sea_km2" in index and all("scattered" in row for row in rows)
+    if cloud_km2 and rows and not clouds:
         sys.exit(f"{out} was fetched before scattered clouds were counted: `fetch` it again")
+    if glint_deg and any("glint" not in row for row in rows):
+        sys.exit(f"{out} was fetched before the glint angle was kept: `fetch` it again")
     for row in rows:
-        row["cloudy"] = row["scattered"] > index["sea_km2"] / cloud_km2
+        row["cloudy"] = bool(cloud_km2) and row["scattered"] > index["sea_km2"] / cloud_km2
+        row["in_glint"] = bool(glint_deg) and row["glint"] < glint_deg
     return rows
 
 
 def counted(
-    out: Path, length_m: float = LENGTH_M, cloud_km2: float = SEA_KM2_A_CLOUD
+    out: Path,
+    length_m: float = LENGTH_M,
+    cloud_km2: float = SEA_KM2_A_CLOUD,
+    glint_deg: float = GLINT_DEG,
 ) -> tuple[list[dict], list[np.ndarray], list[np.ndarray] | None]:
     """The counted days of a `fetch` folder with their counts, and each day's counted
-    detections as ``(N, 2)`` x and y. A searched day with too many scattered clouds is not
-    counted, and fixed places are those of the counted days. Where `fetch` measured the
-    shapes, each day also has its count of long ships (``long``), and their places are
-    given third; None otherwise."""
+    detections as ``(N, 2)`` x and y. A searched day with too many scattered clouds or in
+    sun glint is not counted, and fixed places are those of the counted days. Where `fetch`
+    measured the shapes, each day also has its count of long ships (``long``), and their
+    places are given third; None otherwise."""
     index = json.loads((out / "days.json").read_text())
-    rows = [dict(row) for row in searched(index, out, cloud_km2) if not row["cloudy"]]
+    rows = searched(index, out, cloud_km2, glint_deg)
+    rows = [row for row in rows if not row["cloudy"] and not row["in_glint"]]
     reports = [json.loads((out / "reports" / f"{r['day']}.json").read_text()) for r in rows]
     limit = index["threshold"]
     points = [large(report, limit, length_m) for report in reports]
     marked = [marks(report, limit) for report in reports]
     fixed_places = at_fixed_places(points, marked)
     for row, report, ships, fixed in zip(rows, reports, points, fixed_places, strict=True):
-        del row["cloudy"]
+        del row["cloudy"], row["in_glint"]
         row |= {
             "detections": sum(d["score"] >= limit for d in report["detections"]),
             "large": len(ships),
@@ -675,21 +721,30 @@ def counted(
 
 
 def count_days(
-    out: Path, length_m: float = LENGTH_M, cloud_km2: float = SEA_KM2_A_CLOUD
+    out: Path,
+    length_m: float = LENGTH_M,
+    cloud_km2: float = SEA_KM2_A_CLOUD,
+    glint_deg: float = GLINT_DEG,
 ) -> list[dict]:
     """The counted days of a `fetch` folder with their counts."""
-    return counted(out, length_m, cloud_km2)[0]
+    return counted(out, length_m, cloud_km2, glint_deg)[0]
 
 
 def report(args) -> None:
     index = json.loads((args.folder / "days.json").read_text())
-    rows = count_days(args.folder, args.length, args.cloud_km2)
+    rows = count_days(args.folder, args.length, args.cloud_km2, args.glint_deg)
     left_out = [row for row in index["days"] if not row["counted"]]
-    cloudy = [r for r in searched(index, args.folder, args.cloud_km2) if r.pop("cloudy")]
+    looked_at = searched(index, args.folder, args.cloud_km2, args.glint_deg)
+    # What the cloud map shows on a sea in glint is mostly the glint: such a day is listed
+    # as in glint, whatever its clouds.
+    glinting = [r for r in looked_at if r.pop("in_glint")]
+    cloudy = [r for r in looked_at if r.pop("cloudy") and r not in glinting]
     clouds = f"more than one scattered cloud to {args.cloud_km2:g} km² of open sea"
+    glint = f"in sun glint, with a glint angle under {args.glint_deg:g}°"
     print(
         f"{len(index['days'])} passes, {len(rows)} counted, {len(left_out)} left out "
         f"(under {CLEAR:.0%} of the open sea clear)"
+        + (f", {len(glinting)} left out ({glint})" if args.glint_deg else "")
         + (f", {len(cloudy)} left out ({clouds})" if args.cloud_km2 else "")
     )
     middle = limit = low = None
@@ -722,6 +777,7 @@ def report(args) -> None:
     result = {"length_m": args.length, "usual": args.usual, "usual_median": middle}
     result |= {"limit": limit, "months": months, "days": rows, "left_out": left_out}
     result |= {"cloud_km2": args.cloud_km2, "scattered_clouds": cloudy}
+    result |= {"glint_deg": args.glint_deg, "in_glint": glinting}
     if args.low:
         result["low_limit"] = low
     if long:
@@ -774,6 +830,11 @@ def layers_of(day: str, bbox: list[float], grid, bands: tuple[str, ...]) -> tupl
     with rasterio.Env(**HTTP_OPTIONS):
         layers = read_layers(tiles, bands, zone, crs, transform, shape)
     return sorted(t["id"] for t in tiles.values()), layers
+
+
+def glint_on(day: str, bbox: list[float], grid) -> float:
+    """A day's glint angle at the window's middle, from its tiles' metadata read again."""
+    return glint_of(passes(day, day, bbox)[day][0], grid)
 
 
 def clear_of(day: str, bbox: list[float], grid) -> np.ndarray:
@@ -937,7 +998,7 @@ def check(args) -> None:
     from scipy.stats import spearmanr
 
     index = json.loads((args.folder / "days.json").read_text())
-    rows, kept, long = counted(args.folder, args.length, args.cloud_km2)
+    rows, kept, long = counted(args.folder, args.length, args.cloud_km2, args.glint_deg)
     if not args.archives and not args.kept:
         for day in check_days(rows):
             count = next(row["count"] for row in rows if row["day"] == day)
@@ -947,8 +1008,14 @@ def check(args) -> None:
     results = {r["day"]: r for r in (json.loads(saved.read_text()) if saved.exists() else [])}
     marks = {row["day"]: (row, points) for row, points in zip(rows, kept, strict=True)}
     long = dict(zip(marks, long, strict=True)) if long else {}
+
     # Days checked by another rule for scattered clouds are counted otherwise: not mixed.
-    same = lambda r: r.get("cloud_km2", SEA_KM2_A_CLOUD) == args.cloud_km2  # noqa: E731
+    # Nor is a day of the window that the present rules leave out, as one in sun glint.
+    left_out = {row["day"] for row in index["days"]} - set(marks)
+
+    def same(r: dict) -> bool:
+        return r.get("cloud_km2", SEA_KM2_A_CLOUD) == args.cloud_km2 and r["day"] not in left_out
+
     if args.kept:
         if not long:
             sys.exit(f"{args.folder} has no shapes: `fetch` measures them")
@@ -986,7 +1053,8 @@ def check(args) -> None:
         results[day]["lengths_from_another_file"] = len(looked_up)
         found = json.loads((args.folder / "reports" / f"{day}.json").read_text())["detections"]
         found = [d for d in found if d["score"] >= index["threshold"]]
-        results[day] |= {"cloud_km2": args.cloud_km2, "lengths": estimated(found, ships)}
+        results[day] |= {"cloud_km2": args.cloud_km2, "glint_deg": args.glint_deg}
+        results[day]["lengths"] = estimated(found, ships)
         if long:
             results[day] |= check_long(args.folder, day, long[day], ships, index)
     saved.write_text(json.dumps([results[d] for d in sorted(results)], indent=1))
@@ -1090,6 +1158,7 @@ def dataset(folders: list[Path], out: Path) -> dict:
         share=FIXED_SHARE,
         clear=CLEAR,
         sea=SEA_KM2_A_CLOUD,
+        glint=GLINT_DEG,
         cloud=CLOUD_PX * PIXEL_M**2 / 1e6,
         long_ship=LONG_SHIP_M,
         long_from=LONG_M[0],
@@ -1127,11 +1196,14 @@ def main(argv: list[str] | None = None) -> None:
     show.add_argument("--days", action="store_true", help="list each day too")
     clouds = "open sea to one scattered cloud, km²; with 0 every searched day is counted"
     show.add_argument("--cloud-km2", type=float, default=SEA_KM2_A_CLOUD, help=clouds)
+    glint = "smallest glint angle counted, degrees; with 0 no pass is left out as in sun glint"
+    show.add_argument("--glint-deg", type=float, default=GLINT_DEG, help=glint)
     test = commands.add_parser("check", help="compare counted days with ship reports")
     test.add_argument("folder", type=Path)
     test.add_argument("archives", type=Path, nargs="*", help="AIS files, each of a counted day")
     test.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
     test.add_argument("--cloud-km2", type=float, default=SEA_KM2_A_CLOUD, help=clouds)
+    test.add_argument("--glint-deg", type=float, default=GLINT_DEG, help=glint)
     again = "compare the long ships of the days checked before, from their kept ship reports"
     test.add_argument("--kept", action="store_true", help=again)
     share = commands.add_parser("dataset", help="reports and counts as a dataset to publish")
