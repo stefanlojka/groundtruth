@@ -168,7 +168,14 @@ Optional goals, as time allows, each with its own evaluation published:
   [four more airports](../README.md#four-more-airports-on-other-days)). Nothing is flagged
   yet: that needs more days per airport than EarthView's half-year has, a check for clouds,
   scenes taken at the same time of day, and a size for each detection, so that small
-  aircraft can be left out of the count.
+  aircraft can be left out of the count. A first size, from the detector's box and the
+  plane's heading read off the scene, halves the count's distance from the planes over 14
+  checked days and drops 2% of the planes, but it is good to about a tenth and one of its
+  three predictions failed, so the count stays as it is (see
+  [a size for each detection](../README.md#a-size-for-each-detection)). The planes Denver
+  misses each have a detection of their own under the threshold: the score rises with a
+  plane's size, so the smallest planes that count sit nearest it. A detector taught every
+  aircraft it can see, with the size left to a second step, is the next thing to try.
   For ships a count over years is done, and it flags a known change: on the 79 counted
   Sentinel-2 passes over San Pedro Bay from July 2019 to December 2022, the large ships
   counted have a median of 17 a day in the first year, 51.5 from January to October 2021,

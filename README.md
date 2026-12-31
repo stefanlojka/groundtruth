@@ -142,8 +142,8 @@ so recall may be lower than measured.
 
 The 30 scenes and their labels are published as the
 [groundtruth-airports](https://huggingface.co/datasets/stefanlojka/groundtruth-airports) dataset;
-`scripts/build_dataset.py` assembles it from `data/earthview/3m`, with more days of one
-airport from the folder given as `--days`.
+`scripts/build_dataset.py` assembles it from `data/earthview/3m`, with more days of some
+of the airports from the folder given as `--days`.
 
 ```sh
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --scenes data/earthview/3m
@@ -251,8 +251,8 @@ uv run python scripts/plane_counts.py HND data/earthview/3m/test data/earthview_
 
 The seven other days are 1.2 GB to download. Prepared, they are in the `days/` folder of the
 [groundtruth-airports](https://huggingface.co/datasets/stefanlojka/groundtruth-airports)
-dataset (54 MB), with the check of the two December days, and the last command gives the
-table above on that dataset's `test` and `days` folders.
+dataset, with the check of the two December days, and the last command gives the table
+above on that dataset's `test` and `days` folders.
 
 ### Four more airports on other days
 
@@ -274,8 +274,8 @@ airport's highest and lowest count is checked.
 
 | Airport, ground shared | Day (2022)             | Local time | Detections | Planes | Smaller or unclear | Not aircraft | Planes missed |
 | ---------------------- | ---------------------- | ---------- | ---------- | ------ | ------------------ | ------------ | ------------- |
-| Denver, 89%            | Monday 24 October      | 12:11      | 94         | 90     | 4                  | 0            | 5             |
-|                        | Wednesday 9 November * | 13:37      | 115        | 112    | 3                  | 0            | 6             |
+| Denver, 89%            | Monday 24 October      | 12:11      | 95         | 91     | 4                  | 0            | 4             |
+|                        | Wednesday 9 November * | 13:37      | 116        | 113    | 3                  | 0            | 5             |
 |                        | Wednesday 7 December   | 13:26      | 95         |        |                    |              |               |
 | São Paulo, 94%         | Sunday 23 October *    | 10:09      | 72         | 68     | 4                  | 0            | 0             |
 |                        | Thursday 27 October    | 10:09      | 65         | 64     | 1                  | 0            | 0             |
@@ -288,19 +288,19 @@ airport's highest and lowest count is checked.
 The starred days are the test scenes, labeled before the detector ran. The last four columns
 say what a day's detections are on, and how many planes of 26 m and more have none.
 
-- **A failed as a general statement.** It holds at Denver (94 detections, 95 planes) and at
+- **A failed as a general statement.** It holds at Denver (95 detections, 95 planes) and at
   São Paulo (65 and 64). At Vancouver the count is 82 against 67 planes, and at Johannesburg
   140 against 117: both airports have rows of turboprops, regional and business jets under
   26 m, and the detector marks them too. The labeled days say the same, 137 against 117 at
   Johannesburg and 43 against 37 at Vancouver. So the count is a count of the aircraft the
   detector can see, 16 to 22% above the planes of 26 m and more at these two airports.
-- **B held.** Of the 381 detections on the four checked days, one is on no aircraft: a
+- **B held.** Of the 382 detections on the four checked days, one is on no aircraft: a
   building's bright roof among trees at Vancouver.
-- **C held where it could be judged.** Denver's count is 94 against the labeled day's 115,
+- **C held where it could be judged.** Denver's count is 95 against the labeled day's 116,
   and its planes 95 against 118. Vancouver's is 82 against 43, its planes 67 against 37.
   The two days of São Paulo and of Johannesburg differ by less than 10 detections.
-- **The misses are of one kind.** Four of Denver's five are regional jets of about 26 m at
-  the concourse where they park wing to wing, as on the labeled day. No plane without a
+- **The misses are of one kind.** Denver's four are regional jets of about 26 m at the
+  concourse where they park wing to wing, as on the labeled day. No plane without a
   detection was found at the other three airports.
 
 What this doesn't show:
@@ -309,8 +309,9 @@ What this doesn't show:
   25 m by eye and too close to call from a 1 m picture. If all of them count as planes,
   Vancouver's count is still 11 above its planes and Johannesburg's 10, which is inside
   A's 10% only at Johannesburg.
-- **A count of planes by size.** The detector gives a center and no size, so the count
-  can't leave small aircraft out the way the ship count leaves short ships out.
+- **A count of planes by size.** The detector gives each detection a box as well, which
+  the count doesn't use. Whether a size from it can leave the small aircraft out is
+  [tested below](#a-size-for-each-detection).
 - **The other new days.** Denver on 7 December and Vancouver on 19 November are counts
   only. The checks start from the detector's marks, the weaker kind of check.
 - **What is usual.** Two or three days an airport, at different times of day and on
@@ -319,7 +320,106 @@ What this doesn't show:
   open.
 
 The nine days are 1.7 GB to download, with `DEN`, `GRU`, `YVR` or `JNB` in the commands
-above; the three cloudy days go after `--without`.
+above; the three cloudy days go after `--without`. Prepared, they are in the `days/` folder
+of the [groundtruth-airports](https://huggingface.co/datasets/stefanlojka/groundtruth-airports)
+dataset too, with the four checks and a note in each cloudy day's record.
+
+### A size for each detection
+
+The count takes in aircraft under 26 m because nothing tells it how large a detection is.
+The detector does predict an upright box for each one, so the first try was that box. On
+the 22 training airports it doesn't do: a plane turned 45° has a box 0.7 times its length,
+and at the best cut of the box's longer side 56 of 147 detections on aircraft set aside
+are still over it.
+
+**The heading.** For body and wings at right angles, the box's longer side divided by the
+larger of |cos| and |sin| of the plane's heading is the larger of length and wingspan,
+whatever the turn. The heading is read from the scene: the line through the detection's
+center along which the scene differs most from its surroundings, tried every 3°. Body or
+wings, either will do. On the 66 RarePlanes test scenes, which the detector never trained
+on and whose planes have true lengths, this size is within 10% of the length for 62% of
+1,794 detections, where the box's longer side is for 53%.
+
+**The cut** is set on the training airports, where as many detections on planes fall
+under it as detections on set-aside aircraft lie over it: 25.75 m, with 52 of 2,002 and 53
+of 147. That is a weak measure, and was known to be before the test. On RarePlanes the
+share of detections over the cut is 19% for planes of 20 to 23 m, 62% for 23 to 26 m, 66%
+for 26 to 29 m and 95% for 29 to 35 m: it tells under 23 m from over 29 m and little in
+between, where the regional types are.
+
+**The test**, run once with size and cut fixed, on every labeled or checked day of the
+test airports. Written down before it: on the four days of Vancouver and Johannesburg the
+sized count is within 10% of the planes; at most 5% of the detections on planes fall under
+the cut; at least half of those on aircraft set aside as smaller do.
+
+| Airport      | Day (2022)    | Detections | At the cut or over | Planes | On planes, kept | On aircraft set aside, kept |
+| ------------ | ------------- | ---------- | ------------------ | ------ | --------------- | --------------------------- |
+| Tokyo Haneda | 12 November * | 108        | 107                | 104    | 103 of 103      | 2 of 3                      |
+|              | 15 December   | 124        | 122                | 124    | 122 of 123      | 0 of 1                      |
+|              | 28 December   | 104        | 103                | 102    | 101 of 102      | 1 of 1                      |
+| Denver       | 24 October    | 95         | 87                 | 95     | 87 of 91        | 0 of 4                      |
+|              | 9 November *  | 116        | 112                | 118    | 112 of 113      | 0 of 3                      |
+| São Paulo    | 23 October *  | 72         | 68                 | 68     | 68 of 68        | 0 of 4                      |
+|              | 27 October    | 65         | 64                 | 64     | 64 of 64        | 0 of 1                      |
+| Vancouver    | 8 October     | 82         | 73                 | 67     | 66 of 67        | 6 of 14                     |
+|              | 4 December *  | 43         | 41                 | 37     | 33 of 33        | 6 of 8                      |
+| Johannesburg | 5 November    | 140        | 118                | 117    | 109 of 117      | 9 of 23                     |
+|              | 24 December * | 137        | 119                | 117    | 109 of 117      | 10 of 20                    |
+| Auckland     | 14 October *  | 22         | 20                 | 20     | 20 of 20        | 0 of 2                      |
+| Dubai        | 3 December *  | 102        | 101                | 97     | 97 of 97        | 4 of 5                      |
+| Lisbon       | 31 July *     | 62         | 58                 | 59     | 56 of 58        | 1 of 3                      |
+
+Starred days are labeled from nothing, the others checked from the detector's marks. The
+seven detections on no aircraft are all over the cut.
+
+- **The first failed, by one day.** Vancouver's snow day has 41 at the cut or over against
+  37 planes, 10.8% over. The other three days are 9.0%, 0.9% and 1.7% over, where the plain
+  count is 16 to 22% over on all four.
+- **The second held.** 26 of 1,173 detections on planes fall under the cut, 2.2%.
+- **The third held.** 44 of 74 detections on aircraft set aside as smaller fall under it,
+  and 9 of the 18 on aircraft too near 26 m to call.
+
+One prediction failed, so by what was written beforehand the plain count stays the count
+and `plane_counts.py` counts as before. Over the 14 days the count's distance from the
+planes sums to 87 and the sized count's to 38.
+
+What this doesn't show:
+
+- **A right count at Johannesburg.** Its near-exact figures are two errors that cancel: 8
+  planes dropped and 9 or 10 smaller aircraft kept, each day.
+- **A gain everywhere.** Denver has few small aircraft to drop, and the cut takes 4 and 1
+  of its planes: it goes from level and 2 under the planes to 8 and 6 under.
+- **A sharper size.** With the labeled boxes in place of the predicted ones the training
+  airports give no better cut. A size good to a tenth and labels made by eye can't agree
+  closer at a line that runs through the middle of the regional types.
+
+### The planes Denver misses
+
+Denver's misses were put down to small jets parked wing to wing, with one detection
+perhaps standing for two neighbors. For the detector in use that second part is wrong.
+Each of the nine planes missed on Denver's two days has a detection of its own within 4 m
+of its middle, scoring 0.26 to 0.48 where the threshold is 0.53. Seven are regional jets
+of about 26 m; in the same row of the same jets, parked the same way, others are found.
+
+A tenth was no miss. On both days one plane at the north concourse has a detection
+scoring 0.87 that the count dropped. Its center lies on a pixel that is black in the
+scene of 7 December, and the count took every black pixel for ground a capture doesn't
+show. Now only the black that reaches a scene's edge is. Denver's two counts rose by one
+each; no other figure of the five airports changed, and the tables above are with the fix.
+
+The score rises with a plane's size. At the labeled planes of the eight test airports its
+median is 0.73 for boxes of 24 to 27 m, 0.84 for 30 to 35 m and 0.93 for 50 m and more.
+So the smallest planes that count sit nearest the threshold: 25 of 28 with boxes of 24 to
+27 m are over it, and the three under it are Denver's. A neighbor within 30 m takes a
+little more: 16 of 18 planes with a box under 30 m are found there, against 40 of 42
+farther apart.
+
+Nothing is changed for it. A lower threshold would find these jets and count more small
+aircraft: 13 of the 17 set-aside aircraft with boxes of 24 to 27 m are over the threshold
+already. The score does two jobs, saying that something is an aircraft and that it is
+large enough, and near 26 m the second pulls it down. A detector taught every aircraft it
+can see, with the size left to a second step, would not have that pull. It needs labels
+for the small aircraft and a better size than the one above, and has not been tried.
 
 ## Architecture
 
@@ -760,7 +860,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 288 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 289 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
