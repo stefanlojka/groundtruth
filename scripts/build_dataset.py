@@ -5,7 +5,9 @@ picture the labels were made on and the record with the labels) and writes a dat
 that counts what is in them. With --days, the scenes of that folder go into `days/`: more
 days of some of the airports, for counting over time, which are not labeled as the others
 are. A day's record may say that it is under cloud (`cloud`) or hold a check of a detector's
-finds (`labeled`). Run after `scripts/earthview.py prepare` and the labeling:
+finds (`labeled`). With --kinds, the ignored marks that the file names get a `kind`: what
+each was called by eye in a later pass. The scenes' own records are not changed. Run after
+`scripts/earthview.py prepare` and the labeling:
 
     uv run python scripts/build_dataset.py --days data/earthview_series/3m/test
     hf upload <user>/<dataset> dist/airports . --repo-type dataset --exclude .groundtruth-dataset
@@ -67,7 +69,7 @@ The record's fields:
 - `planes`: one entry per mark. `box` is `[x0, y0, x1, y1]` in pixels of the 3 m picture
   (multiply by 3 for the 1 m picture). `length_m` is a class and no measurement: `30.0`
   means a plane that a detector is expected to find, `0.0` an object to ignore, which is
-  neither expected nor counted against a detection.
+  neither expected nor counted against a detection.{kind_field}
 - `epsg` and `transform`: the scene's georeference. A pixel's column and row give the UTM
   coordinates `x = a·col + b·row + c`, `y = d·col + e·row + f` for `transform = [a, b, c, d, e, f]`.
 - `airport`, `location` (the airport's IATA code), `acquired` (the day) and `source` (the
@@ -95,7 +97,7 @@ turned up six aircraft the labels lacked, which were added.
 on the 1 m pictures: marks on jet bridges, runway markings, roofs and shadows removed,
 planes it doubted or missed added, small or unclear aircraft set aside. Most of their boxes
 are the detector's, so they are less exact than the test boxes.
-{held} are the airports groundtruth holds back from training to pick the detector's epoch and
+{kinds}{held} are the airports groundtruth holds back from training to pick the detector's epoch and
 threshold.
 
 **The second pass.** All {scenes} scenes were then marked a second time without looking at
@@ -122,6 +124,21 @@ The images are by Satellogic, from [EarthView](https://registry.opendata.aws/sat
 licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Here they are
 joined from the capture's tiles, rescaled in brightness and shrunk to 3 m and 1 m. The
 labels are licensed under CC BY 4.0 as well.
+"""
+
+KINDS = ("small", "near", "tiny", "unclear")
+KIND_FIELD = """
+- `kind`, on {count} ignored marks of the training scenes: what the object was called by eye
+  on the 1 m picture in a later pass. `small` is an aircraft of about 15 to 23 m,
+  helicopters among them; `near` one of 23 to 26 m or of a size that can't be said; `tiny`
+  one under about 15 m; `unclear` a wreck, an exhibit, an aircraft hidden or in motion, or
+  nothing that can be told. An ignored mark without a `kind` was not called."""
+KINDS_TEXT = """
+**What the ignored marks are.** For a detector taught every aircraft, {count} ignored marks
+of the training scenes were each called by eye on the 1 m picture: {small} `small`, {near}
+`near`, {tiny} `tiny` and {unclear} `unclear` (see `kind` above). The sizes are good to about
+4 m. `length_m` is as before, so the marks stay ignored for anything that reads it alone.
+
 """
 
 DAYS = """
@@ -194,7 +211,38 @@ def days_section(days_root: Path, out: Path, test_root: Path) -> str:
     return DAYS.format(count=len(rows), airports=airports, table="\n".join(rows))
 
 
-def build(scenes_root: Path, out: Path, days_root: Path | None = None) -> dict:
+def read_kinds(path: Path) -> dict[str, dict[int, dict]]:
+    """The calls in ``path``, a list of ``{"scene", "plane", "box", "kind"}``, by scene and by
+    the mark's place in the scene's ``planes``."""
+    calls: dict[str, dict[int, dict]] = {}
+    for call in json.loads(path.read_text()):
+        if call["kind"] not in KINDS:
+            raise SystemExit(f"{path}: {call['kind']!r} is no kind; the kinds are {KINDS}")
+        calls.setdefault(call["scene"], {})[int(call["plane"])] = call
+    return calls
+
+
+def add_kinds(record: Path, calls: dict[int, dict]) -> dict[str, int]:
+    """Write each call's kind into the copied record; returns how many of each kind. A call
+    has to name an ignored mark with the box it was made on, or the labels have changed
+    since and nothing can be said about which mark was meant."""
+    scene = json.loads(record.read_text())
+    tally = dict.fromkeys(KINDS, 0)
+    for index, call in calls.items():
+        mark = scene["planes"][index] if index < len(scene["planes"]) else None
+        if mark is None or mark["box"] != call["box"] or mark["length_m"] >= 20:
+            raise SystemExit(
+                f"{record.stem}: mark {index} is not the ignored mark the call was made on"
+            )
+        mark["kind"] = call["kind"]
+        tally[call["kind"]] += 1
+    record.write_text(json.dumps(scene))
+    return tally
+
+
+def build(
+    scenes_root: Path, out: Path, days_root: Path | None = None, kinds: Path | None = None
+) -> dict:
     """Copy the scenes to ``out`` and write the card; returns the card's numbers."""
     if out.exists() and any(out.iterdir()):
         if not (out / MARKER).exists():
@@ -203,6 +251,8 @@ def build(scenes_root: Path, out: Path, days_root: Path | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / MARKER).touch()
     rows, held = [], []
+    calls = read_kinds(kinds) if kinds else {}
+    called = dict.fromkeys(KINDS, 0)
     counts = {split: [0, 0, 0] for split in SPLITS}  # scenes, planes, ignored
     size = 0
     for split in SPLITS:
@@ -211,6 +261,9 @@ def build(scenes_root: Path, out: Path, days_root: Path | None = None) -> dict:
             for suffix in SUFFIXES:
                 shutil.copy2(record.with_name(record.stem + suffix), out / split)
             scene = json.loads(record.read_text())
+            if split == "train" and scene["image_id"] in calls:
+                tally = add_kinds(out / split / record.name, calls.pop(scene["image_id"]))
+                called = {kind: called[kind] + tally[kind] for kind in KINDS}
             planes = sum(p["length_m"] >= 20 for p in scene["planes"])
             ignored = len(scene["planes"]) - planes
             counts[split][0] += 1
@@ -222,6 +275,8 @@ def build(scenes_root: Path, out: Path, days_root: Path | None = None) -> dict:
             rows.append(
                 (scene["airport"], scene["image_id"], split, planes, ignored, scene["covered"])
             )
+    if calls:
+        raise SystemExit(f"{kinds} names scenes that are no training scenes: {sorted(calls)}")
     rows.sort(key=lambda r: (r[2], r[0]))
     numbers = {
         "scenes": len(rows),
@@ -237,7 +292,15 @@ def build(scenes_root: Path, out: Path, days_root: Path | None = None) -> dict:
     }
     table = "\n".join(f"| {a} | `{i}` | {s} | {p} | {g} | {c:.0%} |" for a, i, s, p, g, c in rows)
     days = days_section(days_root, out / "days", scenes_root / "test") if days_root else ""
-    card = CARD.format(table=table, days=days, **numbers)
+    count = sum(called.values())
+    numbers["kinds"] = called
+    card = CARD.format(
+        table=table,
+        days=days,
+        kind_field=KIND_FIELD.format(count=count) if count else "",
+        kinds=KINDS_TEXT.format(count=count, **called) if count else "",
+        **{key: value for key, value in numbers.items() if key != "kinds"},
+    )
     (out / "README.md").write_text(card, encoding="utf-8")
     return numbers
 
@@ -247,8 +310,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--scenes", type=Path, default=ROOT / "data" / "earthview" / "3m")
     parser.add_argument("--out", type=Path, default=ROOT / "dist" / "airports")
     parser.add_argument("--days", type=Path, help="scenes of more days of some airports")
+    parser.add_argument("--kinds", type=Path, help="calls of what ignored marks are, as JSON")
     args = parser.parse_args(argv)
-    numbers = build(args.scenes, args.out, args.days)
+    numbers = build(args.scenes, args.out, args.days, args.kinds)
     print(
         f"{numbers['scenes']} scenes, {numbers['planes']} planes, "
         f"{numbers['ignored']} ignored, in {args.out}"

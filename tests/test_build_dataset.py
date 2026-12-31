@@ -95,6 +95,56 @@ def test_more_days_go_into_their_own_folder_and_out_of_the_counts(tmp_path):
         build(scenes, out, tmp_path / "3m" / "extra")
 
 
+def test_kinds_go_into_the_copies_and_the_card_and_leave_the_scenes_alone(tmp_path):
+    scenes, out, kinds = tmp_path / "3m", tmp_path / "out", tmp_path / "kinds.json"
+    _scene(scenes, "test", "DEN_20221109", "Denver", [30.0, 0.0])
+    _scene(scenes, "train", "ATL_20221121", "Atlanta", [30.0, 0.0, 0.0, 0.0])
+    before = (scenes / "train" / "ATL_20221121.json").read_text()
+    box = [0.0, 0.0, 10.0, 10.0]
+    calls = [
+        {"scene": "ATL_20221121", "plane": 1, "box": box, "kind": "small"},
+        {"scene": "ATL_20221121", "plane": 3, "box": box, "kind": "unclear"},
+    ]
+    kinds.write_text(json.dumps(calls))
+
+    numbers = build(scenes, out, kinds=kinds)
+
+    assert numbers["kinds"] == {"small": 1, "near": 0, "tiny": 0, "unclear": 1}
+    assert numbers["planes"] == 2 and numbers["ignored"] == 4
+    planes = json.loads((out / "train" / "ATL_20221121.json").read_text())["planes"]
+    assert [p.get("kind") for p in planes] == [None, "small", None, "unclear"]
+    assert [p["length_m"] for p in planes] == [30.0, 0.0, 0.0, 0.0]
+    assert (scenes / "train" / "ATL_20221121.json").read_text() == before
+    assert "kind" not in (out / "test" / "DEN_20221109.json").read_text()
+    card = (out / "README.md").read_text(encoding="utf-8")
+    assert "- `kind`, on 2 ignored marks of the training scenes" in card
+    assert "1 `small`, 0\n`near`, 0 `tiny` and 1 `unclear`" in card
+    assert "{" not in card.split("---", 2)[2]
+
+    build(scenes, out)
+    assert "`kind`" not in (out / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"scene": "ATL_20221121", "plane": 0, "box": [0.0, 0.0, 10.0, 10.0], "kind": "small"},
+        {"scene": "ATL_20221121", "plane": 1, "box": [1.0, 0.0, 10.0, 10.0], "kind": "small"},
+        {"scene": "ATL_20221121", "plane": 5, "box": [0.0, 0.0, 10.0, 10.0], "kind": "small"},
+        {"scene": "ATL_20221121", "plane": 1, "box": [0.0, 0.0, 10.0, 10.0], "kind": "big"},
+        {"scene": "DEN_20221109", "plane": 1, "box": [0.0, 0.0, 10.0, 10.0], "kind": "small"},
+    ],
+    ids=["on a plane", "another box", "no such mark", "no such kind", "a test scene"],
+)
+def test_a_call_that_fits_no_ignored_training_mark_is_refused(tmp_path, call):
+    scenes, kinds = tmp_path / "3m", tmp_path / "kinds.json"
+    _scene(scenes, "test", "DEN_20221109", "Denver", [30.0, 0.0])
+    _scene(scenes, "train", "ATL_20221121", "Atlanta", [30.0, 0.0])
+    kinds.write_text(json.dumps([call]))
+    with pytest.raises(SystemExit):
+        build(scenes, tmp_path / "out", kinds=kinds)
+
+
 def test_replaces_its_own_output_but_no_other_folder(tmp_path):
     scenes, out = tmp_path / "3m", tmp_path / "out"
     _scene(scenes, "test", "DEN_20221109", "Denver", [30.0])
