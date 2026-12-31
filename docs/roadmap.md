@@ -243,8 +243,10 @@ Optional goals, as time allows, each with its own evaluation published:
   counts 74%, with half the detections on no reporting ship and nothing lost out of
   glint. But one run misses the 5 points predicted, two find 4% to 5% fewer ships on the
   Danish validation windows, and most of the gain is one day off Galveston. So the kept
-  detector and the rule stay. Still open: more windows in glint, which need more ship
-  reports; and where the limit of 25° belongs.
+  detector and the rule stay. Still open there: more windows in glint, which need more ship
+  reports. The limit of 25° was then checked from both sides on eight more days at San
+  Pedro Bay, picked by the angle alone: just over it 54 of 58 large ships are counted,
+  near 32.5° 72 of 74, and just under it 49 of 57, as predicted, so it stays.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

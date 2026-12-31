@@ -2350,6 +2350,39 @@ the rule now. `fetch` keeps each searched pass's angle, and read the metadata ag
 | Galveston | 101 | 20, from 8 May to 27 July | 14 | 51 | 45 |
 | Suez | 56 | 21, from 8 April to 31 August | 14 | 33 | 26 |
 
+**On eight more days, the limit held from both sides.** No limit but 25° had been tried.
+Off Galveston eight checked days lie from 25° to 35°, with 252 of 268 large ships counted
+at 25° to 30° and 143 of 144 above that; at San Pedro Bay none did. So eight days were
+picked there by their angle alone, among the searched days that the rule for clouds counts
+and that had no ship reports yet: the four lowest at 25° and more, the two nearest 32.5°
+and the two nearest under 25°. Their daily files are 2.4 GB. Written down before they were
+read: at least 90% of the reporting ships of 100 m and more are counted on the four days
+just over the limit, and on the two near 32.5°; under 90% on the two under the limit; and
+at 25° and more at most 10% of the reporting long ships lying still have no long shape.
+If the first, second and fourth held, the limit would stay.
+
+| Day | Glint angle | Reporting, 100 m and more | of them counted | Reporting, 260 m and more, lying still | of them without a long shape |
+| --- | --- | --- | --- | --- | --- |
+| 3 May 2020 | 23.3° | 23 | 21 | 6 | 0 |
+| 28 April 2021 | 24.6° | 34 | 28 | 17 | 6 |
+| 11 August 2022 | 25.1° | 12 | 12 | 4 | 0 |
+| 11 August 2020 | 25.3° | 9 | 9 | 3 | 0 |
+| 23 April 2022 | 26.1° | 23 | 22 | 7 | 0 |
+| 16 August 2020 | 26.2° | 14 | 11 | 5 | 1 |
+| 10 September 2021 | 32.8° | 60 | 58 | 35 | 2 |
+| 11 September 2019 | 32.9° | 14 | 14 | 4 | 0 |
+
+- **Just over the limit:** 54 of 58 are counted, 93%. This held.
+- **Near 32.5°:** 72 of 74, 97%. This held.
+- **Under the limit:** 49 of 57, 86%. This held.
+- **Long ships at 25° and more:** 3 of 58 have no long shape, 5%. This held. Under the
+  limit it is 6 of 23. One more ship on 11 August 2020 reports no length that day and
+  260 m and more on another checked day; with it, it is 4 of 59.
+
+So the limit stays. The numbers are small: the first prediction stands on 58 ships and
+would have failed with two more of them missed, and under the limit one of the two days
+counts 21 of 23.
+
 Looked at afterwards, so none of it is a test:
 
 - **The detector answers at these ships and scores them low.** Of the 50 large ships not
@@ -2371,8 +2404,9 @@ What this doesn't show:
   April to August. Whatever else comes with summer there can't be told from glint by these
   days. The three places lie differently under the satellite's track, and that is all the
   spread there is.
-- **Where the limit belongs.** 25° was set beforehand and held, but no other limit was
-  tried. On the days seen, 2 of 42 long ships have no long shape at 25° to 35°. At Suez
+- **Whether another limit would be better.** 25° was set beforehand and held from both
+  sides, on eight days at one place. That gives no reason to move it, and can't tell 25°
+  from 24° or 26°. At Suez
   the six days of August 2021, at 17° to 24°, have 22 to 35 large detections with every
   searched day counted, about a usual day's, and nothing checks them. One day at Suez is
   0.02° under the limit.
