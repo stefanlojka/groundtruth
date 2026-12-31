@@ -2645,6 +2645,39 @@ What this doesn't show:
   and two of them, and the kept detector none.
 - **Nobody checked these labels by eye.**
 
+**Eight more glint days.** Whether the gain is more than that one day was then asked of
+eight fresh days, with nothing trained: all three days at Galveston under 25° that the
+cloud rule counts and had no ship reports read, and the five at San Pedro Bay with the
+smallest angles, 19.6° to 21.9° in all. None is a day a training window was taken on.
+Written down before the download: each run again counts at least 5 points more of the
+large ships than the kept detector; its detections on no reporting ship are at most 1.5
+times the kept detector's; and the kept detector counts under 90%.
+
+| | Kept | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- | --- |
+| Large ships counted, of 250 | 210, 84.0% | 215, 86.0% | 205, 82.0% | 225, 90.0% |
+| Detections on no reporting ship | 12 | 15 | 20 | 23 |
+| San Pedro Bay, five days: counted, of 108 | 94 | 93 | 86 | 94 |
+| Galveston, three days: counted, of 142 | 116 | 122 | 119 | 131 |
+
+- **The gain isn't there.** One run gains 6 points, one 2 and one loses 2. The first
+  prediction failed.
+- **More detections on no reporting ship this time,** 15, 20 and 23 to the kept
+  detector's 12, where the limit was 18. The second failed too; on the first seven days
+  the runs had half the kept detector's.
+- **These are glint days.** The kept detector counts 84%, where days out of glint have
+  96%. The third held.
+- **What gain there is, is Galveston's.** At San Pedro Bay no run counts more than the
+  kept detector. Off Galveston all three do on the two days of 12 June, 43, 42 and 42 and
+  then 45, 45 and 46 where the kept detector counts 37 of 46 on each. On 22 June 2022 two
+  of them count 34 and 32 of 50 where it counts 42.
+
+The three runs together count 215 of 250 to the kept detector's 210, 2 points more. Under
+2 points was the mark set beforehand for calling this training closed, so by a hair it
+isn't; what it comes to is a gain at one of two places, in runs that differ from each
+other by more than they gain. A next try would need far more windows in glint, from more
+seas than the ten had.
+
 ### A usual range that doesn't turn on a few days
 
 The rule for sun glint took four of San Pedro Bay's 15 usual days, and the limit fell from
