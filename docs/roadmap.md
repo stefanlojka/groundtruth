@@ -112,6 +112,9 @@ the detector's own mistakes. The license allows publishing the labels with the i
 **Split.** 22 airports for training and 8 for testing, on six continents and not in
 RarePlanes: Denver, Vancouver, São Paulo, Johannesburg, Lisbon, Dubai, Tokyo Haneda and
 Auckland. The threshold is chosen on held-back training airports, never on test airports.
+Once those eight had been read for several decisions, seven more were labeled as a second
+test set, for ideas that came later: Chicago Midway, Dallas Love Field, Guayaquil, Asunción,
+Luanda, Kuwait and Bangkok Don Mueang.
 
 Success criteria: recall and precision of the current detector on the 8 test airports
 published first, then of one trained on the 22 others too, per airport and per plane size,
@@ -180,8 +183,15 @@ Optional goals, as time allows, each with its own evaluation published:
   on smaller aircraft and doubles the planes missed, 16 to 34 over the 14 days, so the
   published detector stays (see
   [a detector taught every aircraft](../README.md#a-detector-taught-every-aircraft)). A
-  size step that only removes what it is sure is small is untried, and needs airports the
-  test hasn't used.
+  size step that only removes what it is sure is small was then tried with the same two
+  networks on seven fresh airports, labeled by eye before any detector ran on them. It held
+  the predictions that decide: it finds 165 and 166 of the 170 planes where the published
+  detector finds 165, with 45 and 43 detections on aircraft set aside against 65. On the
+  same airports the two scores multiplied did better still, 31 and 35 with 164 and 167
+  planes found, so the two test sets disagree about that one (see
+  [seven fresh airports and a size step](../README.md#seven-fresh-airports-and-a-size-step)).
+  Which of the two takes the published detector's place, if either, is open. Neither
+  removes the aircraft too near 26 m to call, which are 24 of the 65.
   For ships a count over years is done, and it flags a known change: on the 79 counted
   Sentinel-2 passes over San Pedro Bay from July 2019 to December 2022, the large ships
   counted have a median of 17 a day in the first year, 51.5 from January to October 2021,
@@ -268,7 +278,16 @@ Optional goals, as time allows, each with its own evaluation published:
   seas, which need more ship reports. The limit of 25° was then checked from both sides
   on eight more days at San Pedro Bay, picked by the angle alone: just over it 54 of 58
   large ships are counted, near 32.5° 72 of 74, and just under it 49 of 57, as predicted,
-  so it stays.
+  so it stays. For the days Sentinel-2 can't count, the series tool reads Sentinel-1 radar
+  passes as well. Over the Suez window and year, all 114 passes are counted. They show the
+  queue on seven passes from 24 March to 8 April 2021, with 124 at its longest against a
+  usual 42.5, and a usual summer. But four of six predictions failed: radar counts a
+  median of 15 ships more than Sentinel-2 on the same days, and the highest pass came
+  four days after the ship was freed, not during the blockage. So the radar counts stand
+  as a series of their own and are not set into the gaps of the Sentinel-2 one (see
+  [the same anchorage by radar](../README.md#the-same-anchorage-by-radar)). Still open:
+  why the two differ, which a place with ship reports could settle, and radar folders in
+  `check` and `dataset`.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

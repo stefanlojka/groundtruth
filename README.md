@@ -143,7 +143,10 @@ so recall may be lower than measured.
 The 30 scenes and their labels are published as the
 [groundtruth-airports](https://huggingface.co/datasets/stefanlojka/groundtruth-airports) dataset;
 `scripts/build_dataset.py` assembles it from `data/earthview/3m`, with more days of some
-of the airports from the folder given as `--days`.
+of the airports from the folder given as `--days`. With `--kinds` it adds a `kind` to the
+455 aircraft set aside at the training airports: what each was called by eye for
+[the every-aircraft detector](#a-detector-taught-every-aircraft), `small`, `near` (too near
+26 m to call), `tiny` or `unclear`. The boxes and the labels themselves stay as they were.
 
 ```sh
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --scenes data/earthview/3m
@@ -485,12 +488,106 @@ What this doesn't show:
 
 - **That two steps can't work.** One way of joining them failed. A size step that only
   takes aircraft out when it is sure they are small was not tried, and trying it now on
-  the same test airports would be fitting to them.
+  the same test airports would be fitting to them. It was tried later on
+  [seven fresh airports](#seven-fresh-airports-and-a-size-step).
 - **Which aircraft the 30 detections are on.** The test airports' set-aside labels don't
   say small or near 26 m, except where a day was checked.
 - **Sizes by eye that are exact.** My calls of the 455 are good to about 4 m, and
   RarePlanes' length is the fuselage's, where the label rule takes the larger of length and
   wingspan.
+
+### Seven fresh airports and a size step
+
+The eight test airports have been read for several decisions by now, so they can't judge
+another idea. Seven more were picked from EarthView's listings alone, before any image was
+read: Chicago Midway, Dallas Love Field, Guayaquil, Asunción, Luanda, Kuwait and Bangkok
+Don Mueang, each on one day in late 2022. None is among the 30 or in RarePlanes. They were
+labeled by eye on the 1 m pictures before any detector ran on them: 170 planes, and 301
+aircraft set aside, each with a kind. The labels are one labeler's and no second pass has
+checked them.
+
+The idea left open above: keep the aircraft score of the every-aircraft network, and drop
+a detection only where the size output is sure the aircraft is small. A detection is a peak
+of the aircraft output at or over one limit, dropped if the size output there is under a
+second. Nothing was retrained: the networks are the two of the study above. Both limits
+were set on the validation airports. The score there hardly moves with the second limit,
+so the rule was the smallest limit within 0.002 of the best F1, which is 0.10 for both
+seeds, with aircraft limits of 0.54 and 0.58.
+
+Four predictions for the first seed were written down before the run, with the rule that
+the step is put forward as the next published detector if the first two hold for the first
+seed and the first for the second. The seven airports were read once.
+
+| | Planes found of 170 | On no labeled aircraft | On aircraft set aside | Of those, small | Count's distance from the planes |
+|---|---|---|---|---|---|
+| Published | 165 | 16 | 65 | 36 | 76 |
+| Seed 0, size step | 165 | 20 | 45 | 16 | 60 |
+| Seed 0, product | 164 | 13 | 31 | 5 | 38 |
+| Seed 1, size step | 166 | 15 | 43 | 17 | 54 |
+| Seed 1, product | 167 | 14 | 35 | 8 | 46 |
+
+The count is every detection in the scene, and its distance from the planes is summed over
+the seven airports. The product is the every-aircraft detector as tested above, at its own
+thresholds.
+
+- **The first held.** The step was to find at least as many planes as the published
+  detector less 1% of the planes: 165 and 165, and 166 for the second seed.
+- **The second held.** Its detections on aircraft set aside were to be at most 75% of the
+  published detector's: 45 of 65 is 69%, and 43 is 66%.
+- **The third held by one plane, and failed for the second seed.** The step was to miss
+  fewer planes than the product of the same network: 5 against 6 for the first seed, 4
+  against 3 for the second.
+- **The fourth held.** The count's distance from the planes was to be lower than the
+  published detector's: 60 and 54 against 76.
+
+So by the rule the size step is put forward. It is not published: that is a decision of
+its own, and the same table speaks for the product as well. Nothing predicted it, but on
+these airports the product has fewer detections on aircraft set aside than the step, 31
+and 35, and a count nearer the planes, 38 and 46, and it finds 164 and 167 planes. On the
+first eight airports the product had found 8 planes fewer than the published detector's
+614; here it finds one fewer and two more. So the two sets of airports disagree about the
+product.
+
+A reading, not a test, since those airports are used up: at the same limits on the first
+eight, the step finds 612 and 608 of the 625 planes where the published detector finds 614
+and the product 606, with 37 and 34 detections on aircraft set aside against 49 and against
+the product's 30 and 27.
+
+What neither removes is the aircraft too near 26 m to call. Of the published detector's 65
+detections on aircraft set aside, 24 are on those; the step has 24 and 21 there and the
+product 22 and 23. What falls is the detections on small aircraft, from 36 to 16 and 17
+with the step and to 5 and 8 with the product. At Midway, with its business jets, the
+published detector counts 37 where 19 planes stand, the first seed's step 25 and its
+product 19.
+
+Each detection on no label and each missed plane was looked at once after the run. Seven
+of the 26 places with such a detection were aircraft in parts of Don Mueang that the
+labeling had left out, a south apron of twin props, a museum and two yards, and one was an
+aircraft on display beside a road at Guayaquil. Those places were then labeled whole, with
+26 marks, 2 of them planes. No label written before the run was changed. The others are
+jet bridges at Don Mueang, trucks on lots at Midway, and roofs. With the added marks:
+
+| | Planes found of 172 | On no labeled aircraft | On aircraft set aside | Count's distance from the planes |
+|---|---|---|---|---|
+| Published | 166 | 6 | 74 | 74 |
+| Seed 0, size step | 167 | 11 | 52 | 58 |
+| Seed 0, product | 166 | 7 | 35 | 36 |
+| Seed 1, size step | 168 | 8 | 48 | 52 |
+| Seed 1, product | 169 | 7 | 40 | 44 |
+
+The four predictions read the same on it.
+
+What this doesn't show:
+
+- **That the step is the better of the two.** By planes found it is within 1% of the
+  published detector on both sets of airports, and the product is not on the first. By
+  everything else here the product is ahead. Fifteen airports don't settle a difference of
+  a few planes.
+- **Labels a second person checked.** The seven airports are labeled by the same eye that
+  called the kinds at the training airports, and the planes that eye and all five runs
+  missed are in no count.
+- **Other days.** Each airport is one day. The first eight were checked on more days, and
+  the product missed most on some of those.
 
 ## Architecture
 
@@ -931,7 +1028,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 289 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 300 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years and over radar passes, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -2801,6 +2898,96 @@ What this doesn't show:
 - **Why two days.** Leaving two out is a choice. With more left out the limit moves more.
 - **Low months.** `--low` mirrors the limit under the median. With a usual median under 9
   the floor puts it under zero, and then no month can be unusually low.
+
+### The same anchorage by radar
+
+At Suez Sentinel-2 counts nothing from 8 April to 31 August 2021, since all 21 searched
+days are in sun glint, and of the blockage it has one day. Radar passes through cloud, and
+the sun plays no part in it. `ship_counts.py radar` reads Sentinel-1 the same way: for each
+day the earliest pass that shows the whole window in one image of the Planetary Computer's
+terrain-corrected collection, put on the window's grid and searched by `groundtruth radar`
+with the published radar detector at its own threshold. `report` counts as before: an
+estimated length of 100 m and more, each ship once, fixed places left out, and the usual
+range from the passes before 20 March.
+
+The same window and year have 114 such passes, 58 at about 05:45 local time and 56 at
+about 17:55, on average one every three days. All show the whole open sea, so all are
+counted. 8.5 GB of images were written and deleted pass by pass. The radar detector was
+made on Danish waters, and its lengths were never checked here.
+
+Six predictions were written down before a radar image of Suez was read, with the rule
+that radar is not offered as a fill for the glint months if the second fails.
+
+| | Radar count |
+| --- | --- |
+| The 50 usual passes, October to 19 March | 28 to 67, median 42.5, limit 62.1 |
+| 21 March | 41 |
+| 24 March, evening | 75 |
+| 25 and 27 March | 110, 121 |
+| **2 April** | **124** |
+| 5, 6 and 8 April | 81, 82, 78 |
+| 14 April | 40 |
+| The 41 passes of May to August | 25 to 57, median 39 |
+
+- **The usual median is not near Sentinel-2's.** Within 30% of its 26 was predicted, so
+  18 to 34: it is 42.5. This failed.
+- **The blockage shows, and its highest day came later than predicted.** Both passes from
+  25 to 30 March are far above the limit, as predicted. The year's highest count was to
+  be one of them, and it is 2 April, four days after the ship came free. So this failed in
+  its second half.
+- **8 April is not under the limit.** Every pass from 8 to 30 April was to be usual again.
+  The pass of 8 April counts 78; from 14 April on all are usual. This failed, as the same
+  prediction did for Sentinel-2.
+- **The summer is usual.** No month from May to August has a median above the limit, and
+  all four lie within 30% of the usual median: 39, 38, 39.5 and 45. This held.
+- **Evening passes count more than morning passes, by one ship.** Medians of 43 and 42 on
+  the usual passes. This held, and says little.
+- **Radar counts more than Sentinel-2 on the same days.** On 21 pairs of a radar pass
+  within a day of a counted Sentinel-2 day, 29 March apart, the median difference was to
+  be 6 ships or fewer. It is 15, and radar is the higher in every pair. This failed.
+
+By the rule, then, the radar counts are not set into the gaps of the Sentinel-2 series,
+and the last prediction says the same on its own: the two count at different levels. What
+failed in the second is my guess of the day, not the showing. The radar series stands
+beside the other with its own usual range, and read that way it has seven passes above its
+limit from 24 March to 8 April where Sentinel-2 has one counted day: the queue growing
+from the day after the grounding, at its longest after the ship came free, and gone by
+14 April. Only one other pass of the year is above the limit, 8 January with 67, and that
+is the day of Sentinel-2's own highest count outside the blockage. No pass from May to
+August is.
+
+`report` marks no month. It reads a month's median, March has seven of its ten passes
+before the grounding, and April's high passes are four of ten. A queue of two weeks across
+two months is seen pass by pass and not by that rule.
+
+Why radar counts more was read after the scoring, so it is a reading and no test. On the
+nine days both satellites passed, the counts rise and fall together, with a rank
+correlation of 0.84. Of radar's 422 counted ships on those days, 187 have a large ship of
+Sentinel-2's within 300 m, 30 a detection it estimates under 100 m, and 205 nothing. So a
+longer estimate of the same ships explains little of it. One pass was read again, that of
+10 October 2020, and gave the same detections as in the series: its 21 counted ships with
+nothing in Sentinel-2 are all bright ship shapes of 100 m and more in the radar image. The
+two passes of that day are five hours apart, and 10 of Sentinel-2's 22 ships lie where
+radar had none, so ships moved in between. A guess that fits, untested: the anchorage
+holds more ships at dawn and dusk than in mid-morning, when the convoy going north has
+entered the canal.
+
+What this doesn't show:
+
+- **That the radar count is a number of ships.** No ship reports check it here, and the
+  one pass looked at was looked at for false detections only, not for ships missed.
+- **Which count is right where they differ.** Sentinel-2 missing ships that radar finds
+  is not ruled out. No two passes are of the same hour.
+- **Long ships.** Radar gives no measured shape, so there is no count of long ships.
+- **A dataset.** `check` and `dataset` don't take a radar folder yet, and the 114 reports
+  are not in the published dataset.
+
+```sh
+S="uv run --group sentinel1 python scripts/ship_counts.py"
+$S radar 2020-10-01 2021-09-30 --bbox 32.40 29.62 32.72 29.94 \
+    --out data/sentinel1/counts/suez             # about an hour; goes on where it stopped
+$S report data/sentinel1/counts/suez --usual 2020-10-01 2021-03-19 --days
+```
 
 ## License
 
