@@ -44,7 +44,8 @@ sets the usual range on the days of that period and marks the months whose media
 lies above it, and with --low those as far under the usual median too. The range is three
 times the days' spread above their median, and the spread is taken as no less than that
 of ships coming and going independently, so that a few days close together don't make it
-narrow. Where the shapes
+narrow. It also sets the range with every two of the usual days left out, and marks a
+month that is unusual with some and not with others: it turns on a few days. Where the shapes
 were measured it counts the long ships as well: the shapes of 262 to 420 m without a wake,
 each once, which stand for ships of 260 m and more lying still or moving slowly. Their
 months are set against their own usual range, of the days --usual-long names.
@@ -141,6 +142,7 @@ FIXED_DAYS = 10  # with fewer days than this, no place is taken as fixed
 FLOOR = 0.05  # reports keep detections down to this score; the count uses the model's own
 SPREADS = 3.0  # above the usual median, in the usual days' spread
 AT_LEAST = 5.0  # and at least this many above it
+LEFT_OUT = 2  # the limit is set again with every this many of the usual days left out
 CHECK_DAYS = 8  # days whose count is compared with ship reports
 # Marks a folder `dataset` made, so it only ever replaces its own output.
 MARKER = ".groundtruth-dataset"
@@ -205,7 +207,10 @@ One folder per place:
   `items` are the products the shapes were measured in, and `measure` is the measure's version.
 - `counts.json`: the count of each counted day and the median of each month, as
   `scripts/ship_counts.py report` wrote them, and the searched days left out as in sun glint
-  (`in_glint`) or for their scattered clouds (`scattered_clouds`). Where a place has shapes,
+  (`in_glint`) or for their scattered clouds (`scattered_clouds`). A month is `unusual` with
+  a median above `limit`; `limit_span` is the lowest and highest limit with every two of the
+  usual days left out, and a month `turns` if it is unusual with some of them and not with
+  others. Where a place has shapes,
   each day also has its count of long ships (`long`), and `long` holds their months.
 - `check.json`, where a place has one: for some days, the count beside the ships that
   reported by AIS on the clear open sea when the satellite passed, as `scripts/ship_counts.py
@@ -213,8 +218,9 @@ One folder per place:
   them with a counted detection within {twice:g} m, `on_any_ship` the counted detections that
   close to a reporting ship of any length. `lengths` holds, for each of the `reported` ships
   with a detection that close, the length it reports and the longest estimated there. A day
-  that `counts.json` leaves out was checked with every searched day counted (`cloud_km2` of 0;
-  a day checked before the rule on sun glint has no `glint_deg`). Where a place has shapes:
+  that `counts.json` leaves out was checked with the rule that leaves it out turned off
+  (`cloud_km2` of 0, or `glint_deg` of 0; a day checked before the rule on sun glint has no
+  `glint_deg`). Where a place has shapes:
   `long` is the day's count of long ships,
   `reported_long` the ships of {long_ship:g} m and more that reported, `reported_long_marked`
   those of them with a long shape within {twice:g} m, `long_on_long_ship` and `long_on_any_ship`
@@ -647,6 +653,47 @@ def usual_limit(counts: list[float]) -> tuple[float, float]:
     return middle, middle + max(SPREADS * spread, AT_LEAST)
 
 
+def without_some(counts: list[float]) -> list[tuple[float, float]]:
+    """The usual median and limit with every ``LEFT_OUT`` of the usual days left out: how
+    much they turn on a few days. Nothing with too few days to leave them out."""
+    if len(counts) < LEFT_OUT + 3:
+        return []
+    kept = itertools.combinations(counts, len(counts) - LEFT_OUT)
+    return [usual_limit(list(rest)) for rest in kept]
+
+
+def limit_span(others: list[tuple[float, float]], low: bool = False) -> list[float] | None:
+    """The lowest and highest limit of `without_some`, or with ``low`` of the limit under the
+    median."""
+    limits = [2 * middle - limit if low else limit for middle, limit in others]
+    return [min(limits), max(limits)] if limits else None
+
+
+def mark_turning(months: list[dict], others: list[tuple[float, float]], low: bool = False) -> None:
+    """Mark the months that ``turn``: whether they are unusual depends on which of the usual
+    days are left out."""
+    above, under = limit_span(others), limit_span(others, low=True) if low else None
+    for month in months:
+        middle, enough = month["median"], month["days"] >= 2
+        month["turns"] = bool(above) and enough and above[0] < middle <= above[1]
+        if under:
+            month["turns"] |= enough and under[0] <= middle < under[1]
+
+
+def say_span(others: list[tuple[float, float]], low: bool = False) -> None:
+    above = limit_span(others)
+    under = limit_span(others, low=True) if low else None
+    if above and above[0] == above[1] and not under:
+        print(f"with any {LEFT_OUT} of those days left out it is the same")
+    elif above:
+        print(
+            f"with any {LEFT_OUT} of those days left out it lies from {above[0]:.1f} to "
+            f"{above[1]:.1f}"
+            + (f", and the one under from {under[0]:.1f} to {under[1]:.1f}" if under else "")
+            + "; a month that depends on which is marked (turns)"
+        )
+
+
 def by_month(
     rows: list[dict], limit: float | None, low: float | None = None, of: str = "count"
 ) -> list[dict]:
@@ -757,6 +804,7 @@ def report(args) -> None:
         + (f", {len(cloudy)} left out ({clouds})" if args.cloud_km2 else "")
     )
     middle = limit = low = None
+    others: list[tuple[float, float]] = []
     if args.usual:
         usual = [r["count"] for r in rows if args.usual[0] <= r["day"] <= args.usual[1]]
         if not usual:
@@ -768,11 +816,14 @@ def report(args) -> None:
             f"{middle:g}; a month is unusual with a median above {limit:.1f}"
             + (f" or under {low:.1f}" if args.low else "")
         )
+        others = without_some(usual)
+        say_span(others, args.low)
     months = by_month(rows, limit, low)
+    mark_turning(months, others, args.low)
     print("month    days  median")
     for m in months:
         what = "  unusual" if m["unusual"] else "  unusually low" if m.get("low") else ""
-        print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}{what}")
+        print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}{what}" + "  (turns)" * m["turns"])
     long = long_report(rows, args.usual_long or args.usual) if rows and "long" in rows[0] else None
     if args.days:
         print("day         clear  clouds  detections  large  fixed  count" + "  long" * bool(long))
@@ -784,7 +835,8 @@ def report(args) -> None:
                 + (f"  {r['long']:4d}" if long else "")
             )
     result = {"length_m": args.length, "usual": args.usual, "usual_median": middle}
-    result |= {"limit": limit, "months": months, "days": rows, "left_out": left_out}
+    result |= {"limit": limit, "limit_span": limit_span(others), "months": months}
+    result |= {"days": rows, "left_out": left_out}
     result |= {"cloud_km2": args.cloud_km2, "scattered_clouds": cloudy}
     result |= {"glint_deg": args.glint_deg, "in_glint": glinting}
     if args.low:
@@ -798,6 +850,7 @@ def long_report(rows: list[dict], usual: list[str] | None) -> dict:
     """Print the long ships of each month, by the rule the count has, and return what
     counts.json keeps of them."""
     middle = limit = None
+    others: list[tuple[float, float]] = []
     print(f"long ships: shapes of {LONG_M[0]:g} to {LONG_M[1]:g} m without a wake")
     if usual:
         days = [r["long"] for r in rows if usual[0] <= r["day"] <= usual[1]]
@@ -808,12 +861,17 @@ def long_report(rows: list[dict], usual: list[str] | None) -> dict:
             f"usual, on {len(days)} days from {usual[0]} to {usual[1]}: median {middle:g}; "
             f"a month is unusual with a median above {limit:.1f}"
         )
+        others = without_some(days)
+        say_span(others)
     months = by_month(rows, limit, of="long")
+    mark_turning(months, others)
     print("month    days  median")
     for m in months:
-        print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}" + "  unusual" * m["unusual"])
+        what = "  unusual" * m["unusual"] + "  (turns)" * m["turns"]
+        print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}{what}")
     shape = {"from_m": LONG_M[0], "to_m": LONG_M[1], "wake_m": WAKE_M}
-    return shape | {"usual": usual, "usual_median": middle, "limit": limit, "months": months}
+    shape |= {"usual": usual, "usual_median": middle, "limit": limit}
+    return shape | {"limit_span": limit_span(others), "months": months}
 
 
 # --- against ship reports -------------------------------------------------------------

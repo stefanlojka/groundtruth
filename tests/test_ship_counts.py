@@ -17,11 +17,14 @@ from ship_counts import (
     count_days,
     is_long,
     large,
+    limit_span,
+    mark_turning,
     once,
     passes,
     scattered_clouds,
     shapes_in,
     usual_limit,
+    without_some,
 )
 
 
@@ -241,6 +244,30 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
     assert saved["low_limit"] == pytest.approx(8.5 - 3 * 8.5**0.5)
 
 
+def test_the_limit_is_set_again_with_every_two_usual_days_left_out():
+    close = [12, 13, 14, 15, 15, 16, 16, 17, 17, 21, 25]
+    others = without_some(close)
+    assert len(others) == 55 and usual_limit(close[2:]) in others
+    assert limit_span(others) == [pytest.approx(15 + 3 * 15**0.5), pytest.approx(28.0)]
+    assert limit_span(others, low=True) == [pytest.approx(3.38, abs=0.01), pytest.approx(4.0)]
+    # Four days are too few to leave two out, and then no month turns.
+    assert without_some([3, 4, 5, 6]) == [] and limit_span([]) is None
+
+    months = [
+        {"month": "2022-01", "days": 2, "median": 29.5},  # over the limit whichever are left out
+        {"month": "2022-02", "days": 2, "median": 27.0},  # over it with some left out
+        {"month": "2022-03", "days": 1, "median": 27.0},  # one day says nothing either way
+        {"month": "2022-04", "days": 3, "median": 26.0},
+        {"month": "2022-05", "days": 3, "median": 3.6},
+    ]
+    mark_turning(months, others)
+    assert [m["turns"] for m in months] == [False, True, False, False, False]
+    mark_turning(months, others, low=True)
+    assert [m["turns"] for m in months] == [False, True, False, False, True]
+    mark_turning(months, [])
+    assert not any(m["turns"] for m in months)
+
+
 def test_a_month_far_under_the_usual_days_is_marked_low(tmp_path, capsys):
     days, reports = [], tmp_path / "reports"
     reports.mkdir()
@@ -256,11 +283,18 @@ def test_a_month_far_under_the_usual_days_is_marked_low(tmp_path, capsys):
     # Usual: 40 to 45, median 42.5; its square root, 6.5, is more than the days' own spread:
     # limits 42.5 - 19.6 = 22.9 and 62.1. January's median is 2.
     assert "median above 62.1 or under 22.9" in out
+    assert (
+        "with any 2 of those days left out it lies from 60.8 to 63.3, and the one under from "
+        "22.2 to 23.7; a month that depends on which is marked (turns)\n"
+    ) in out
+    assert "(turns)" not in out.split("month    days  median")[1]
     assert [line for line in out.splitlines() if "low" in line[10:]] == [
         "2020-01     3     2.0  unusually low"
     ]
     saved = json.loads((tmp_path / "counts.json").read_text())
     assert [m["low"] for m in saved["months"]] == [True, False, False]
+    assert not any(m["turns"] for m in saved["months"])
+    assert saved["limit_span"] == [pytest.approx(60.83, abs=0.01), pytest.approx(63.29, abs=0.01)]
     assert saved["low_limit"] == pytest.approx(42.5 - 3 * 42.5**0.5)
 
 
@@ -979,6 +1013,7 @@ def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(t
     # Usual: 0 on six days; a month is unusual above 5, and April's median is 6.
     assert "usual, on 6 days from 2020-01-01 to 2020-02-28: median 0; " in long
     assert "a month is unusual with a median above 5.0" in long
+    assert "with any 2 of those days left out it is the same\n" in long
     assert "2020-03     3     3.0\n2020-04     3     6.0  unusual\n" in long
     assert "day         clear  clouds  detections  large  fixed  count  long\n" in long
     assert "2020-04-11    95%       0          20      5      5      0     7\n" in long
@@ -997,7 +1032,11 @@ def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(t
     ship_counts.main(command)
     out = capsys.readouterr().out
     assert "usual, on 12 days from 2020-01-01 to 2020-04-30: median 1; " in out
-    assert "median above 6.0" in out and "2020-04     3     6.0\n" in out
+    # Without two of the days of 0 the limit is far higher: April, at the limit, turns on them.
+    assert "median above 6.0" in out and "2020-04     3     6.0  (turns)\n" in out
+    saved = json.loads((tmp_path / "counts.json").read_text())
+    assert saved["long"]["limit_span"] == [5.0, pytest.approx(2.5 + 3 * 1.4826 * 2.5)]
+    assert [m["turns"] for m in saved["long"]["months"]] == [False, False, False, True]
     # Without usual days there is no limit, and --low is the count's alone.
     ship_counts.main(["report", str(tmp_path), "--usual-long", "2020-01-01", "2020-02-28"])
     assert "2020-04     3     6.0  unusual\n" in capsys.readouterr().out
