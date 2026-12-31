@@ -21,8 +21,10 @@ from ship_counts import (
     mark_turning,
     once,
     passes,
+    radar_passes,
     scattered_clouds,
     shapes_in,
+    to_db,
     usual_limit,
     without_some,
 )
@@ -1066,3 +1068,127 @@ def test_long_ships_are_counted_by_their_shapes_and_not_their_estimated_length(t
     ship_counts.main(command)
     out = capsys.readouterr().out
     assert "long" not in out and "long" not in json.loads((tmp_path / "counts.json").read_text())
+
+
+def _radar_item(start, corners, orbit="descending"):
+    stamp = start.replace("-", "").replace(":", "")[:15]
+    return {
+        "id": f"S1A_IW_GRDH_1SDV_{stamp}_rtc",
+        "properties": {
+            "start_datetime": f"{start}Z",
+            "end_datetime": f"{start[:17]}59Z",
+            "sat:orbit_state": orbit,
+        },
+        "geometry": {"type": "Polygon", "coordinates": [corners]},
+        "assets": {"vv": {"href": "https://example.test/vv.tif"}, "vh": {"href": "x"}},
+    }
+
+
+def test_each_days_radar_pass_is_one_item_that_shows_the_window(monkeypatch):
+    bbox = [32.4, 29.62, 32.72, 29.94]
+    whole, north, south = _box(31, 29, 34, 31), _box(31, 29.8, 34, 31), _box(31, 29, 34, 29.8)
+    items = [
+        _radar_item("2020-10-07T15:56:00", whole, "ascending"),  # the day's second pass
+        _radar_item("2020-10-07T03:44:53", whole),
+        _radar_item("2020-10-01T15:56:28", north),  # one pass, cut in two within the window
+        _radar_item("2020-10-01T15:56:53", south),
+        _radar_item("2020-10-10T03:44:13", whole),
+    ]
+    asked = []
+
+    def get(url, body=None):
+        asked.append(body)
+        return {"features": items, "links": []}
+
+    monkeypatch.setattr(ship_counts, "_get_json", get)
+    found = radar_passes("2020-10-01", "2020-10-31", bbox)
+    assert list(found) == ["2020-10-07", "2020-10-10"]
+    item, share = found["2020-10-07"]
+    assert item["properties"]["sat:orbit_state"] == "descending" and share == 1.0
+    assert asked[0]["collections"] == ["sentinel-1-rtc"] and asked[0]["bbox"] == bbox
+
+
+def test_backscatter_is_in_db_and_nothing_where_the_pass_shows_nothing():
+    db = to_db(np.array([1.0, 100.0, 0.0, -32768.0, np.nan], np.float32))
+    assert db[:2].tolist() == [0.0, 20.0] and np.isnan(db[2:]).all()
+
+
+def test_a_radar_pass_is_searched_if_it_shows_the_open_sea(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    grid = ship_counts.window_grid([10.0, 55.0, 10.03, 55.02])
+    water = np.ones(grid[3], np.uint8)
+    full = np.zeros(grid[3], np.float32)
+    half = full.copy()
+    half[:, : grid[3][1] // 2] = np.nan
+    shown = {"2020-10-04": [full, full - 7], "2020-10-10": [half, half]}
+    searches = []
+
+    def search(scene, model, binary, floor, how):
+        searches.append((scene.name, how, sorted(f.name for f in scene.iterdir())))
+        return {"detections": [_ship(10, 10)]}
+
+    monkeypatch.setattr(ship_counts, "read_radar", lambda item, grid: shown[item["day"]])
+    monkeypatch.setattr(ship_counts, "search", search)
+    args = SimpleNamespace(model=None, binary=None, floor=0.05, keep=False)
+    rows = []
+    for day in shown:
+        item = _radar_item(f"{day}T03:44:53", _box(9, 54, 11, 56)) | {"day": day}
+        rows.append(ship_counts.radar_day(day, item, 1.0, grid, water, tmp_path, args))
+
+    assert [r["counted"] for r in rows] == [True, False] and rows[1]["shown"] < 0.6
+    assert rows[0]["orbit"] == "descending" and rows[0]["seen"][0] == "2020-10-04T03:44:53Z"
+    files = ["VH_dB.tif", "VV_dB.tif", "scene.json", "water.tif"]
+    assert searches == [("2020-10-04", "radar", files)]  # the half-shown pass isn't searched
+    assert json.loads((tmp_path / "reports" / "2020-10-04.json").read_text())["detections"]
+    assert not (tmp_path / "scenes" / "2020-10-04").exists()  # deleted without --keep
+
+
+def _radar_folder(folder):
+    """Twelve radar days, the nth with n ships and a platform, with no cloud map or glint
+    angle: radar has neither."""
+    (folder / "reports").mkdir(parents=True)
+    days = []
+    for n in range(12):
+        day = f"2020-{1 + n // 3:02d}-{1 + 5 * (n % 3):02d}"
+        ships = [_ship(300, 300), *[_ship(1000 + 40 * k, 100 * n) for k in range(n)]]
+        (folder / "reports" / f"{day}.json").write_text(json.dumps({"detections": ships}))
+        orbit = "ascending" if n % 2 else "descending"
+        days.append({"day": day, "shown": 1.0, "counted": True, "orbit": orbit})
+    days.append({"day": "2020-05-01", "shown": 0.5, "counted": False, "orbit": "ascending"})
+    (folder / "days.json").write_text(json.dumps(_index(days) | {"sensor": "sentinel-1"}))
+    return days
+
+
+def test_radar_days_are_counted_without_the_rules_for_clouds_and_glint(tmp_path, capsys):
+    _radar_folder(tmp_path)
+    assert [r["count"] for r in count_days(tmp_path)] == list(range(12))
+
+    ship_counts.main(["report", str(tmp_path), "--usual", "2020-01-01", "2020-02-28", "--days"])
+    out = capsys.readouterr().out
+    assert "13 radar passes, 12 counted, 1 left out (under 99% of the open sea shown)" in out
+    assert "cloud" not in out and "glint" not in out
+    assert "2020-01-06  ascending            2      2      1      1\n" in out
+    saved = json.loads((tmp_path / "counts.json").read_text())
+    assert saved["sensor"] == "sentinel-1" and saved["in_glint"] == []
+    assert [m["unusual"] for m in saved["months"]] == [False, False, False, True]
+
+
+def test_a_radar_folder_is_kept_apart_from_sentinel_2(tmp_path):
+    radar_folder, optical = tmp_path / "radar", tmp_path / "optical"
+    _radar_folder(radar_folder)
+    ship_counts.main(["report", str(radar_folder)])
+    optical.mkdir()
+    (optical / "days.json").write_text(json.dumps(_index([]) | {"threshold": 0.2}))
+    model = tmp_path / "ships.onnx"
+    model.with_suffix(".json").write_text(json.dumps({"threshold": 0.2}))
+    window = ["2020-01-01", "2020-01-31", "--bbox", "0", "0", "1", "1", "--model", str(model)]
+
+    with pytest.raises(SystemExit, match="holds radar passes: `radar` goes on"):
+        ship_counts.main(["fetch", *window, "--out", str(radar_folder)])
+    with pytest.raises(SystemExit, match="holds another sensor"):
+        ship_counts.main(["radar", *window, "--out", str(optical)])
+    with pytest.raises(SystemExit, match="holds radar passes: `check` compares Sentinel-2"):
+        ship_counts.main(["check", str(radar_folder)])
+    with pytest.raises(SystemExit, match="holds radar passes: the dataset is of Sentinel-2"):
+        ship_counts.main(["dataset", str(radar_folder), "--out", str(tmp_path / "dist")])

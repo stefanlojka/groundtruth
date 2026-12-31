@@ -6,6 +6,8 @@
     $S report data/sentinel2/counts/san_pedro_bay --usual 2019-07-01 2020-06-30
     $S check data/sentinel2/counts/san_pedro_bay data/ais/us2019/AIS_2019_07_03.zip
     $S dataset data/sentinel2/counts/san_pedro_bay
+    $S radar 2020-10-01 2021-09-30 --bbox 32.40 29.62 32.72 29.94 \
+        --out data/sentinel1/counts/suez
 
 `fetch` reads only the window from Microsoft's Planetary Computer, pass by pass: first the
 scene classification, and the bands only if enough of the window's open sea is clear. Each
@@ -70,6 +72,14 @@ with a dataset card, without this computer's paths:
 
     hf upload <user>/<dataset> dist/ship-counts . --repo-type dataset --exclude .groundtruth-dataset
 
+`radar` makes a series of Sentinel-1 passes in a folder of its own. For each day it takes the
+earliest pass that shows the whole window in one image of the Planetary Computer's
+terrain-corrected collection, puts it on the window's grid and has `groundtruth radar` search
+it. Clouds and sun glint don't hide ships from radar, so every such pass is counted. `report`
+reads the folder as it reads Sentinel-2's, with the radar detector's own estimate of a length;
+there is no measured shape, so no count of long ships, and `check` and `dataset` don't take a
+radar folder yet.
+
 The count is not a number of ships: on two days off Los Angeles it was 22 and 22 where 24
 and 18 ships of that length reported by AIS, and lengths are estimates.
 """
@@ -97,6 +107,7 @@ from sentinel1_ais import (  # noqa: E402
     HTTP_OPTIONS,
     STAC,
     _get_json,
+    _signed,
     _time,
     extract_ais,
     lengths_in,
@@ -116,9 +127,12 @@ from sentinel2_ais import (  # noqa: E402
     window_grid,
     write_scene,
 )
+from sentinel2_ais import covered as covered_by  # noqa: E402
 from sentinel2_detector import CLOUD_PX, clear_sky  # noqa: E402
 
 MODEL = ROOT / "models" / "sentinel2" / "ships.onnx"
+RADAR_MODEL = ROOT / "models" / "radar" / "ships.onnx"
+RADAR = "sentinel-1"  # the `sensor` of a folder that `radar` made
 BINARY = ROOT / "target" / "release" / "groundtruth"
 COVERED = 0.99  # a pass has to show this share of the window
 CLEAR = 0.9  # and this share of its open sea has to be clear
@@ -273,21 +287,28 @@ under CC BY 4.0 as well.
 # --- the passes -----------------------------------------------------------------------
 
 
-def passes(start: str, end: str, bbox: list[float], covered: float = COVERED) -> dict[str, tuple]:
-    """The pass of each day from ``start`` to ``end`` that shows ``covered`` of ``bbox``:
-    ``{day: (tiles, share)}`` as ``pick_pass`` gives them, in order of day."""
-    body = {"collections": ["sentinel-2-l2a"], "bbox": bbox, "limit": 100}
+def catalog(collection: str, start: str, end: str, bbox: list[float]) -> list[dict]:
+    """The catalog's items of ``collection`` that touch ``bbox`` from ``start`` to ``end``."""
+    body = {"collections": [collection], "bbox": bbox, "limit": 100}
     body["datetime"] = f"{start}T00:00:00Z/{end}T23:59:59Z"
-    by_day: dict[str, list[dict]] = {}
+    items: list[dict] = []
     while body:
         page = _get_json(f"{STAC}/search", body)
-        for item in page["features"]:
-            by_day.setdefault(item["properties"]["datetime"][:10], []).append(item)
+        items += page["features"]
         following = [link for link in page.get("links", []) if link.get("rel") == "next"]
         if not following or not page["features"]:
             break
         link = following[0]
         body = {**body, **link["body"]} if link.get("merge") else link["body"]
+    return items
+
+
+def passes(start: str, end: str, bbox: list[float], covered: float = COVERED) -> dict[str, tuple]:
+    """The pass of each day from ``start`` to ``end`` that shows ``covered`` of ``bbox``:
+    ``{day: (tiles, share)}`` as ``pick_pass`` gives them, in order of day."""
+    by_day: dict[str, list[dict]] = {}
+    for item in catalog("sentinel-2-l2a", start, end, bbox):
+        by_day.setdefault(item["properties"]["datetime"][:10], []).append(item)
     found = {}
     for day in sorted(by_day):
         tiles, share = pick_pass(by_day[day], bbox)
@@ -296,16 +317,17 @@ def passes(start: str, end: str, bbox: list[float], covered: float = COVERED) ->
     return found
 
 
-def search(scene: Path, model: Path, binary: Path, floor: float) -> dict:
-    """What `groundtruth optical` finds in a scene folder down to the score ``floor``: its
-    report. Those above the model's own threshold are the same as in a search at it."""
+def search(scene: Path, model: Path, binary: Path, floor: float, how: str = "optical") -> dict:
+    """What `groundtruth optical`, or `groundtruth radar` for ``how``, finds in a scene folder
+    down to the score ``floor``: its report. Those above the model's own threshold are the
+    same as in a search at it."""
     if not binary.exists():
         sys.exit(f"{binary} is missing: build it with `cargo build --release`")
-    command = [str(binary), "optical", "-m", str(model), str(scene), "--json"]
+    command = [str(binary), how, "-m", str(model), str(scene), "--json"]
     command += ["--threshold", str(floor)]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode:
-        sys.exit(f"groundtruth optical failed on {scene}: {done.stderr.strip()}")
+        sys.exit(f"groundtruth {how} failed on {scene}: {done.stderr.strip()}")
     return json.loads(done.stdout)
 
 
@@ -474,29 +496,38 @@ def fetch_day(day, tiles, share, grid, water, out: Path, args, threshold: float)
     return row
 
 
-def fetch(args) -> None:
+def window_water(out: Path, known: dict, grid) -> np.ndarray:
+    """The window's water mask, read once and kept in the folder; the open sea's area and the
+    window's size go into ``known``."""
     import rasterio
 
+    water_file = out / "water.npy"
+    if not water_file.exists():
+        with rasterio.Env(**HTTP_OPTIONS):
+            np.save(water_file, water_mask(known["bbox"], grid[3], grid[2], grid[1])[0])
+    water = np.load(water_file)
+    known["sea_km2"] = round(float(open_sea(water, COAST_M).sum()) * PIXEL_M**2 / 1e6, 3)
+    known["size"] = list(grid[3])
+    return water
+
+
+def fetch(args) -> None:
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     index = out / "days.json"
     threshold = json.loads(args.model.with_suffix(".json").read_text())["threshold"]
     new = {"bbox": args.bbox, "threshold": threshold, "floor": args.floor, "days": []}
     known = json.loads(index.read_text()) if index.exists() else new
+    if known.get("sensor") == RADAR:
+        sys.exit(f"{out} holds radar passes: `radar` goes on with it")
     if any(known[key] != new[key] for key in ("bbox", "threshold", "floor")):
         sys.exit(f"{out} holds another window or search: {known['bbox']}, {known['threshold']}")
     done = {row["day"] for row in known["days"]}
     todo = {d: p for d, p in passes(args.start, args.end, args.bbox).items() if d not in done}
     print(f"{len(todo)} passes to look at, {len(done)} looked at before", flush=True)
     grid = window_grid(args.bbox)
-    water_file = out / "water.npy"
-    if not water_file.exists():
-        with rasterio.Env(**HTTP_OPTIONS):
-            np.save(water_file, water_mask(args.bbox, grid[3], grid[2], grid[1])[0])
-    water = np.load(water_file)
+    water = window_water(out, known, grid)
     sea = open_sea(water, COAST_M)
-    known["sea_km2"] = round(float(sea.sum()) * PIXEL_M**2 / 1e6, 3)
-    known["size"] = list(grid[3])
     index.write_text(json.dumps(known, indent=1))
     # Passes searched before scattered clouds were counted: their cloud maps are read again.
     behind = [row for row in known["days"] if row["counted"] and "scattered" not in row]
@@ -545,6 +576,133 @@ def fetch(args) -> None:
         index.write_text(json.dumps(known, indent=1))
         what = "searched" if row["counted"] else "left out"
         print(f"{day}: {row['clear']:.0%} of the open sea clear, {what}", flush=True)
+
+
+# --- radar ----------------------------------------------------------------------------
+
+
+def radar_passes(
+    start: str, end: str, bbox: list[float], covered: float = COVERED
+) -> dict[str, tuple[dict, float]]:
+    """The radar pass of each day from ``start`` to ``end`` that shows ``covered`` of
+    ``bbox`` in one catalog item: ``{day: (item, share)}``, in order of day, the earlier of
+    a day with two. A pass that the catalog cuts in two within the window is not used."""
+    found: dict[str, tuple[dict, float]] = {}
+    items = catalog("sentinel-1-rtc", start, end, bbox)
+    for item in sorted(items, key=lambda i: i["properties"]["start_datetime"]):
+        day = item["properties"]["start_datetime"][:10]
+        share = covered_by([item], bbox)
+        if share >= covered and day not in found:
+            found[day] = (item, share)
+    return found
+
+
+def read_radar(item: dict, grid) -> list[np.ndarray]:
+    """A radar pass's VV and VH backscatter in dB on the window's grid, NaN where it shows
+    nothing. The catalog's images have 10 m pixels too, so each pixel is the nearest of
+    theirs. Run it inside ``rasterio.Env(**HTTP_OPTIONS)``."""
+    import rasterio
+    from rasterio.warp import Resampling, reproject
+
+    _, crs, transform, shape = grid
+    bands = []
+    for band in ("vv", "vh"):
+        power = np.full(shape, np.nan, np.float32)
+        with rasterio.open(_signed(item["assets"][band]["href"], "sentinel-1-rtc")) as src:
+            reproject(
+                rasterio.band(src, 1),
+                power,
+                dst_transform=transform,
+                dst_crs=crs,
+                dst_nodata=np.nan,
+                resampling=Resampling.nearest,
+            )
+        bands.append(to_db(power))
+    return bands
+
+
+def to_db(power: np.ndarray) -> np.ndarray:
+    """Backscatter power in dB, NaN where there is none."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(power > 0, 10 * np.log10(power), np.nan).astype(np.float32)
+
+
+def write_radar_scene(out: Path, bands: list[np.ndarray], water: np.ndarray, grid, item: dict):
+    """A scene folder as `groundtruth radar` reads it."""
+    import rasterio
+
+    _, crs, transform, shape = grid
+    out.mkdir(parents=True, exist_ok=True)
+    profile = {"driver": "GTiff", "width": shape[1], "height": shape[0], "count": 1}
+    profile |= {"crs": crs, "transform": transform, "compress": "deflate", "tiled": True}
+    for name, band in zip(("VV", "VH"), bands, strict=True):
+        with rasterio.open(
+            out / f"{name}_dB.tif", "w", dtype="float32", nodata=np.nan, **profile
+        ) as f:
+            f.write(band, 1)
+    with rasterio.open(out / "water.tif", "w", dtype="uint8", **profile) as f:
+        f.write(water, 1)
+    props = item["properties"]
+    info = {"item": item["id"], "start": props["start_datetime"], "end": props["end_datetime"]}
+    (out / "scene.json").write_text(json.dumps(info | {"orbit_state": props["sat:orbit_state"]}))
+
+
+def radar_day(day: str, item: dict, share: float, grid, water, out: Path, args) -> dict:
+    """Look at one radar pass: how much of the open sea it shows, and if that is enough,
+    the ships found in it."""
+    import rasterio
+
+    with rasterio.Env(**HTTP_OPTIONS):
+        bands = read_radar(item, grid)
+    sea = open_sea(water, COAST_M)
+    props = item["properties"]
+    row = {
+        "day": day,
+        "items": [item["id"]],
+        "covered": round(share, 3),
+        "shown": round(float(np.isfinite(bands[0])[sea].mean()), 3),
+        "seen": [props["start_datetime"], props["end_datetime"]],
+        "orbit": props["sat:orbit_state"],
+    }
+    row["counted"] = row["shown"] >= COVERED
+    if not row["counted"]:
+        return row
+    scene = out / "scenes" / day
+    write_radar_scene(scene, bands, water, grid, item)
+    report = search(scene, args.model, args.binary, args.floor, "radar")
+    (out / "reports").mkdir(exist_ok=True)
+    (out / "reports" / f"{day}.json").write_text(json.dumps(report))
+    row["megabytes"] = round(sum(f.stat().st_size for f in scene.iterdir()) / 1e6, 1)
+    if not args.keep:
+        shutil.rmtree(scene)
+    return row
+
+
+def radar(args) -> None:
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    index = out / "days.json"
+    threshold = json.loads(args.model.with_suffix(".json").read_text())["threshold"]
+    new = {"sensor": RADAR, "bbox": args.bbox, "threshold": threshold, "floor": args.floor}
+    known = json.loads(index.read_text()) if index.exists() else new | {"days": []}
+    if any(known.get(key) != value for key, value in new.items()):
+        sys.exit(f"{out} holds another sensor, window or search: {known['bbox']}")
+    done = {row["day"] for row in known["days"]}
+    found = radar_passes(args.start, args.end, args.bbox)
+    todo = {day: pass_ for day, pass_ in found.items() if day not in done}
+    print(f"{len(todo)} radar passes to look at, {len(done)} looked at before", flush=True)
+    grid = window_grid(args.bbox)
+    water = window_water(out, known, grid)
+    index.write_text(json.dumps(known, indent=1))
+    for day in list(todo)[: args.most]:
+        item, share = todo[day]
+        row = patiently(day, partial(radar_day, day, item, share, grid, water, out, args))
+        if row is None:  # go on with the next pass
+            continue
+        known["days"] = sorted([*known["days"], row], key=lambda r: r["day"])
+        index.write_text(json.dumps(known, indent=1))
+        what = "searched" if row["counted"] else "left out"
+        print(f"{day}: {row['shown']:.0%} of the open sea shown, {what}", flush=True)
 
 
 # --- the counts -----------------------------------------------------------------------
@@ -718,8 +876,11 @@ def searched(
     """The searched passes of a `fetch` folder, each with whether too many clouds are
     scattered over it to count it (``cloudy``): more than one to ``cloud_km2`` of open sea;
     and whether it is in sun glint (``in_glint``): its glint angle is under ``glint_deg``.
-    With 0, none is."""
+    With 0, none is, and none of a radar folder is either: radar passes through cloud, and
+    the sun plays no part in it."""
     rows = [dict(row) for row in index["days"] if row["counted"]]
+    if index.get("sensor") == RADAR:
+        cloud_km2 = glint_deg = 0.0
     clouds = "sea_km2" in index and all("scattered" in row for row in rows)
     if cloud_km2 and rows and not clouds:
         sys.exit(f"{out} was fetched before scattered clouds were counted: `fetch` it again")
@@ -797,12 +958,19 @@ def report(args) -> None:
     cloudy = [r for r in looked_at if r.pop("cloudy") and r not in glinting]
     clouds = f"more than one scattered cloud to {args.cloud_km2:g} km² of open sea"
     glint = f"in sun glint, with a glint angle under {args.glint_deg:g}°"
-    print(
-        f"{len(index['days'])} passes, {len(rows)} counted, {len(left_out)} left out "
-        f"(under {CLEAR:.0%} of the open sea clear)"
-        + (f", {len(glinting)} left out ({glint})" if args.glint_deg else "")
-        + (f", {len(cloudy)} left out ({clouds})" if args.cloud_km2 else "")
-    )
+    by_radar = index.get("sensor") == RADAR
+    if by_radar:
+        print(
+            f"{len(index['days'])} radar passes, {len(rows)} counted, {len(left_out)} left out "
+            f"(under {COVERED:.0%} of the open sea shown)"
+        )
+    else:
+        print(
+            f"{len(index['days'])} passes, {len(rows)} counted, {len(left_out)} left out "
+            f"(under {CLEAR:.0%} of the open sea clear)"
+            + (f", {len(glinting)} left out ({glint})" if args.glint_deg else "")
+            + (f", {len(cloudy)} left out ({clouds})" if args.cloud_km2 else "")
+        )
     middle = limit = low = None
     others: list[tuple[float, float]] = []
     if args.usual:
@@ -825,7 +993,14 @@ def report(args) -> None:
         what = "  unusual" if m["unusual"] else "  unusually low" if m.get("low") else ""
         print(f"{m['month']}  {m['days']:4d}  {m['median']:6.1f}{what}" + "  (turns)" * m["turns"])
     long = long_report(rows, args.usual_long or args.usual) if rows and "long" in rows[0] else None
-    if args.days:
+    if args.days and by_radar:
+        print("day         pass        detections  large  fixed  count")
+        for r in rows:
+            print(
+                f"{r['day']}  {r['orbit']:10}  {r['detections']:10d}  "
+                f"{r['large']:5d}  {r['fixed']:5d}  {r['count']:5d}"
+            )
+    elif args.days:
         print("day         clear  clouds  detections  large  fixed  count" + "  long" * bool(long))
         for r in rows:
             clouds = r.get("scattered", "")  # not there in a window fetched before
@@ -835,6 +1010,8 @@ def report(args) -> None:
                 + (f"  {r['long']:4d}" if long else "")
             )
     result = {"length_m": args.length, "usual": args.usual, "usual_median": middle}
+    if by_radar:
+        result = {"sensor": RADAR} | result
     result |= {"limit": limit, "limit_span": limit_span(others), "months": months}
     result |= {"days": rows, "left_out": left_out}
     result |= {"cloud_km2": args.cloud_km2, "scattered_clouds": cloudy}
@@ -1065,6 +1242,8 @@ def check(args) -> None:
     from scipy.stats import spearmanr
 
     index = json.loads((args.folder / "days.json").read_text())
+    if index.get("sensor") == RADAR:
+        sys.exit(f"{args.folder} holds radar passes: `check` compares Sentinel-2 days only")
     rows, kept, long = counted(args.folder, args.length, args.cloud_km2, args.glint_deg)
     if not args.archives and not args.kept:
         for day in check_days(rows):
@@ -1182,6 +1361,8 @@ def dataset(folders: list[Path], out: Path) -> dict:
         if not (folder / "counts.json").exists():
             sys.exit(f"{folder} has no counts.json: run `report` on it first")
         index = json.loads((folder / "days.json").read_text())
+        if index.get("sensor") == RADAR:
+            sys.exit(f"{folder} holds radar passes: the dataset is of Sentinel-2 days only")
         searched = [row["day"] for row in index["days"] if row["counted"]]
         counted = json.loads((folder / "counts.json").read_text())["days"]
         places.append((folder, index, searched, len(counted)))
@@ -1253,6 +1434,19 @@ def main(argv: list[str] | None = None) -> None:
     get.add_argument("--floor", type=float, default=FLOOR, help="lowest score the reports keep")
     get.add_argument("--model", type=Path, default=MODEL)
     get.add_argument("--binary", type=Path, default=BINARY)
+    by_radar = commands.add_parser("radar", help="search every radar pass over a window")
+    by_radar.add_argument("start", help="first day, as 2020-10-01")
+    by_radar.add_argument("end", help="last day")
+    window = {"type": float, "nargs": 4, "required": True, "metavar": ("W", "S", "E", "N")}
+    by_radar.add_argument("--bbox", **window)
+    by_radar.add_argument("--out", type=Path, required=True)
+    by_radar.add_argument("--most", type=int, help="look at no more passes than this in one run")
+    by_radar.add_argument("--keep", action="store_true", help="keep the images")
+    by_radar.add_argument(
+        "--floor", type=float, default=FLOOR, help="lowest score the reports keep"
+    )
+    by_radar.add_argument("--model", type=Path, default=RADAR_MODEL)
+    by_radar.add_argument("--binary", type=Path, default=BINARY)
     show = commands.add_parser("report", help="the counts of a fetched window")
     show.add_argument("folder", type=Path)
     show.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
@@ -1279,6 +1473,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "fetch":
         fetch(args)
+    elif args.command == "radar":
+        radar(args)
     elif args.command == "report":
         report(args)
     elif args.command == "check":
