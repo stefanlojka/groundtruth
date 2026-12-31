@@ -104,6 +104,14 @@ AIRPORTS = {
         Airport("PEK", "Beijing Capital", 116.5975, 40.0725, "train"),
         Airport("SYD", "Sydney", 151.1753, -33.9399, "train"),
         Airport("AKL", "Auckland", 174.7850, -37.0082, "test"),
+        # A second test set, for ideas that came after the first eight had been read.
+        Airport("MDW", "Chicago Midway", -87.7522, 41.7868, "test"),
+        Airport("DAL", "Dallas Love Field", -96.8518, 32.8471, "test"),
+        Airport("GYE", "Guayaquil", -79.8836, -2.1574, "test"),
+        Airport("ASU", "Asuncion", -57.5200, -25.2400, "test"),
+        Airport("LAD", "Luanda", 13.2312, -8.8584, "test"),
+        Airport("KWI", "Kuwait", 47.9689, 29.2266, "test"),
+        Airport("DMK", "Bangkok Don Mueang", 100.6070, 13.9126, "test"),
     ]
 }
 
