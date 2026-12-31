@@ -109,11 +109,24 @@ def test_a_few_days_cannot_show_a_fixed_place():
 
 
 def test_the_usual_limit_lies_well_above_the_usual_days():
-    middle, limit = usual_limit([10, 12, 14, 16, 18])
-    assert middle == 14
-    assert limit == pytest.approx(14 + 3 * 1.4826 * 2)
+    middle, limit = usual_limit([20, 40, 60, 80, 100])
+    assert middle == 60
+    assert limit == pytest.approx(60 + 3 * 1.4826 * 20)
     # Days that are all alike still leave room: at least five above.
-    assert usual_limit([7, 7, 7, 7]) == (7.0, 12.0)
+    assert usual_limit([1, 1, 1, 1]) == (1.0, 6.0)
+    assert usual_limit([0, 0, 0]) == (0.0, 5.0)
+
+
+def test_a_few_days_close_together_do_not_make_the_usual_range_narrow():
+    # Eleven days around 16 with a median distance of 1: by that alone the limit would be
+    # 16 + 4.4 and at least 21. A count of 16 ships spreads by 4 on its own, so it is 28.
+    close = [12, 13, 14, 15, 15, 16, 16, 17, 17, 21, 25]
+    assert usual_limit(close) == (16.0, pytest.approx(28.0))
+    # Leaving two of them out moves it little.
+    assert usual_limit(close[:-2])[1] == pytest.approx(15 + 3 * 15**0.5)
+    # Days that spread more than that keep their own spread.
+    wide = [46, 50, 52, 55, 58, 62, 68, 74, 89]
+    assert usual_limit(wide)[1] == pytest.approx(58 + 3 * 1.4826 * 8)
 
 
 def test_a_month_is_unusual_only_with_two_days_above_the_limit():
@@ -217,17 +230,38 @@ def test_days_are_counted_from_their_reports(tmp_path, capsys):
     assert "2020-04  " in out and out.count("unusual") == 2  # the heading's line and April
     assert "low" not in out and "low_limit" not in saved
 
-    # With --low, a month as far under the usual median as April is over it is marked too.
+    # With --low, the limit is mirrored under the usual median. Usual: 6 to 11, median 8.5;
+    # three times its square root is 8.7, more than the days' own spread gives (6.7). No
+    # month's median is under -0.2.
     ship_counts.main(["report", str(tmp_path), "--usual", "2020-03-01", "2020-04-30", "--low"])
     out = capsys.readouterr().out
-    # Usual: 6 to 11, median 8.5, spread 1.5, limits 8.5 - 6.7 = 1.8 and 15.2. January: 1.
-    assert "median above 15.2 or under 1.8" in out
+    assert "median above 17.2 or under -0.2" in out and "unusually low" not in out
+    saved = json.loads((tmp_path / "counts.json").read_text())
+    assert [m["low"] for m in saved["months"]] == [False, False, False, False]
+    assert saved["low_limit"] == pytest.approx(8.5 - 3 * 8.5**0.5)
+
+
+def test_a_month_far_under_the_usual_days_is_marked_low(tmp_path, capsys):
+    days, reports = [], tmp_path / "reports"
+    reports.mkdir()
+    for n, count in enumerate([2, 2, 3, 40, 42, 44, 41, 43, 45]):
+        day = f"2020-{1 + n // 3:02d}-{1 + 5 * (n % 3):02d}"
+        ships = [_ship(100 + 60 * (k % 30), 100 + 60 * (k // 30) + n) for k in range(count)]
+        (reports / f"{day}.json").write_text(json.dumps({"detections": ships}))
+        days.append({"day": day, "clear": 0.95, "counted": True, "scattered": 0, "glint": 40.0})
+    (tmp_path / "days.json").write_text(json.dumps(_index(days)))
+
+    ship_counts.main(["report", str(tmp_path), "--usual", "2020-02-01", "2020-03-31", "--low"])
+    out = capsys.readouterr().out
+    # Usual: 40 to 45, median 42.5; its square root, 6.5, is more than the days' own spread:
+    # limits 42.5 - 19.6 = 22.9 and 62.1. January's median is 2.
+    assert "median above 62.1 or under 22.9" in out
     assert [line for line in out.splitlines() if "low" in line[10:]] == [
-        "2020-01     3     1.0  unusually low"
+        "2020-01     3     2.0  unusually low"
     ]
     saved = json.loads((tmp_path / "counts.json").read_text())
-    assert [m["low"] for m in saved["months"]] == [True, False, False, False]
-    assert saved["low_limit"] == pytest.approx(8.5 - 3 * 1.4826 * 1.5)
+    assert [m["low"] for m in saved["months"]] == [True, False, False]
+    assert saved["low_limit"] == pytest.approx(42.5 - 3 * 42.5**0.5)
 
 
 def test_a_pass_in_sun_glint_is_left_out_of_both_counts(tmp_path, capsys):

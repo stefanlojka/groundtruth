@@ -41,7 +41,10 @@ estimate of a length stops rising near 190 m, so it can't tell a ship of 300 m f
 foam are small too. Of two detections within 200 m only the better counts, and places with
 a detection of any length on most days (platforms, moles) are left out. With --usual it
 sets the usual range on the days of that period and marks the months whose median count
-lies above it, and with --low those as far under the usual median too. Where the shapes
+lies above it, and with --low those as far under the usual median too. The range is three
+times the days' spread above their median, and the spread is taken as no less than that
+of ships coming and going independently, so that a few days close together don't make it
+narrow. Where the shapes
 were measured it counts the long ships as well: the shapes of 262 to 420 m without a wake,
 each once, which stand for ships of 260 m and more lying still or moving slowly. Their
 months are set against their own usual range, of the days --usual-long names.
@@ -136,7 +139,7 @@ FIXED_M = 50.0  # a fixed place has a detection this close
 FIXED_SHARE = 0.8  # on this share of the days
 FIXED_DAYS = 10  # with fewer days than this, no place is taken as fixed
 FLOOR = 0.05  # reports keep detections down to this score; the count uses the model's own
-SPREADS = 3 * 1.4826  # above the usual median, in median distances from it
+SPREADS = 3.0  # above the usual median, in the usual days' spread
 AT_LEAST = 5.0  # and at least this many above it
 CHECK_DAYS = 8  # days whose count is compared with ship reports
 # Marks a folder `dataset` made, so it only ever replaces its own output.
@@ -632,10 +635,16 @@ def at_fixed_places(
 
 def usual_limit(counts: list[float]) -> tuple[float, float]:
     """The median of the usual days' counts, and the count above which a month's median is
-    unusual: ``SPREADS`` median distances above that median, and ``AT_LEAST`` above it."""
+    unusual: ``SPREADS`` of the days' spread above that median, and ``AT_LEAST`` above it.
+
+    The spread is measured by the median distance from the median, and is never taken as
+    less than the median's square root: ships that come and go independently give a count
+    that spreads that much, and a few days that happen to lie closer together don't show
+    that the sea is that steady."""
     middle = float(np.median(counts))
-    spread = float(np.median(np.abs(np.array(counts) - middle)))
-    return middle, max(middle + SPREADS * spread, middle + AT_LEAST)
+    measured = 1.4826 * float(np.median(np.abs(np.array(counts) - middle)))
+    spread = max(measured, max(middle, 0.0) ** 0.5)
+    return middle, middle + max(SPREADS * spread, AT_LEAST)
 
 
 def by_month(
