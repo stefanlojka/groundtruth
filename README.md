@@ -419,7 +419,78 @@ aircraft: 13 of the 17 set-aside aircraft with boxes of 24 to 27 m are over the 
 already. The score does two jobs, saying that something is an aircraft and that it is
 large enough, and near 26 m the second pulls it down. A detector taught every aircraft it
 can see, with the size left to a second step, would not have that pull. It needs labels
-for the small aircraft and a better size than the one above, and has not been tried.
+for the small aircraft; the next section tries it.
+
+### A detector taught every aircraft
+
+The try: a network with a sixth output. Its first output is taught the center of every
+aircraft of 15 m and more, and the new one says whether the aircraft there is a plane that
+counts, 26 m and more. The score is the product of the two, so everything downstream reads
+it as before.
+
+The labels came first. RarePlanes gives each aircraft's length. On the 22 EarthView
+training airports the 455 aircraft set aside were each called by eye on the 1 m picture:
+277 small (about 15 to 23 m, helicopters among them), 50 too near 26 m to call, 39 under
+about 15 m, and 89 that are wrecks, exhibits, hidden or in motion. Small aircraft are
+taught as aircraft that are not large. Those too near to call are taught as aircraft, with
+no size. The rest are left out, as all 455 were before. The 505 places where the published
+detector scores 0.2 or more on no label were looked at as well: none is clearly an
+aircraft of 15 m or more, so the labels already hold the aircraft a detector sees.
+
+Training was the published detector's otherwise: the same scenes, mosaics and settings,
+two seeds, the epoch and threshold picked on the validation airports. There a detection on
+a small aircraft counts as false. Four predictions for the first seed were written down
+before training, with the rule that the new detector takes the published one's place only
+if the first three hold. The eight test airports were read once, after both detectors and
+their thresholds were fixed.
+
+| | Published | Seed 0 | Seed 1 |
+|---|---|---|---|
+| Planes found of 625 at the eight test airports | 614 | 606 | 606 |
+| Detections on no labeled aircraft | 5 | 5 | 10 |
+| Detections on aircraft set aside | 49 | 30 | 27 |
+| Vancouver, count over the planes, 8 Oct and 4 Dec | 22.4%, 16.2% | 4.5%, 5.4% | 7.5%, 16.2% |
+| Johannesburg, 5 Nov and 24 Dec | 19.7%, 17.1% | 7.7%, 3.4% | 6.8%, 2.6% |
+| Planes missed on Denver's two days | 9 | 14 | 12 |
+| Count's distance from the planes, summed over 14 days | 87 | 48 | 51 |
+| RarePlanes test: planes of 26 m and more found, of 1,494 | 1,444 | 1,412 | 1,406 |
+| RarePlanes test: detections on smaller aircraft | 351 | 64 | 56 |
+
+- **The first held, at its bound.** At least 606 planes found and at most 10 detections on
+  no labeled aircraft were predicted: 606 and 5.
+- **The second failed.** At most 25 detections on aircraft set aside were predicted, half
+  of 49: there are 30.
+- **The third held for the first seed.** On the four days of Vancouver and Johannesburg
+  the count is 3.4 to 7.7% over the planes, where within 10% was predicted. The second seed
+  is 16.2% over on Vancouver's 4 December.
+- **The fourth failed, the wrong way.** At most 5 planes missed on Denver's two days were
+  predicted, where 9 are missed now: 14 are.
+
+So the published detector stays, and nothing of this is in the package or the models.
+
+What the new detector does is a trade. Over the 14 checked days its detections on smaller
+aircraft fall from 92 to 46 and the planes it misses rise from 16 to 34. The distance of
+48 is partly the two errors canceling: on Johannesburg's 24 December it misses 8 planes and
+counts 12 other things, and lands 4 over. The size cut on the published detector's boxes
+reached 38 (see [a size for each detection](#a-size-for-each-detection)).
+
+Why it misses more was looked at after the test, so it is a reading and no test. At 33
+missed planes the two scores were read at the plane. At 9 the first output says aircraft
+and the second says small. At 13 the first output itself is under a half: teaching it
+every aircraft did not lift it at Denver's regional jets. At 11 both are over a half and
+their product is under the threshold of 0.545: two scores of 0.7 make 0.49. A product asks
+both steps to be sure at once, and near 26 m neither is.
+
+What this doesn't show:
+
+- **That two steps can't work.** One way of joining them failed. A size step that only
+  takes aircraft out when it is sure they are small was not tried, and trying it now on
+  the same test airports would be fitting to them.
+- **Which aircraft the 30 detections are on.** The test airports' set-aside labels don't
+  say small or near 26 m, except where a day was checked.
+- **Sizes by eye that are exact.** My calls of the 455 are good to about 4 m, and
+  RarePlanes' length is the fuselage's, where the label rule takes the larger of length and
+  wingspan.
 
 ## Architecture
 

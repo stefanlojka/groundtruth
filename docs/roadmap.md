@@ -175,7 +175,13 @@ Optional goals, as time allows, each with its own evaluation published:
   [a size for each detection](../README.md#a-size-for-each-detection)). The planes Denver
   misses each have a detection of their own under the threshold: the score rises with a
   plane's size, so the smallest planes that count sit nearest it. A detector taught every
-  aircraft it can see, with the size left to a second step, is the next thing to try.
+  aircraft of 15 m and more, with a second output for its size and the two scores
+  multiplied, was trained and failed two of its four predictions: it halves the detections
+  on smaller aircraft and doubles the planes missed, 16 to 34 over the 14 days, so the
+  published detector stays (see
+  [a detector taught every aircraft](../README.md#a-detector-taught-every-aircraft)). A
+  size step that only removes what it is sure is small is untried, and needs airports the
+  test hasn't used.
   For ships a count over years is done, and it flags a known change: on the 79 counted
   Sentinel-2 passes over San Pedro Bay from July 2019 to December 2022, the large ships
   counted have a median of 17 a day in the first year, 51.5 from January to October 2021,
