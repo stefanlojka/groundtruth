@@ -233,17 +233,18 @@ Optional goals, as time allows, each with its own evaluation published:
   reporting long ships have no long shape there, and 146 of 197 large ships are counted,
   74%, where days out of glint have 96%. The rule takes every pass of May to July at all
   three places, 18, 6 and 7 of the days counted before. At San Pedro Bay it also takes
-  four of the 15 days the usual range stood on, and by the narrower range six months of
-  2022 are unusual too. On the glint days the detector mostly answers at the ships it
-  misses, with a score under the threshold. One try at a detector trained with seas in
+  four of the 15 days the usual range stood on. By the limit as it was, that made six
+  months of 2022 unusual; the limit now has a floor, the spread of a count of ships that
+  come and go independently, and moves little with any two usual days left out. On the
+  glint days the detector mostly answers at the ships it misses, with a score under the
+  threshold. One try at a detector trained with seas in
   glint, ten windows from the US Gulf and southeast coasts added to the Danish ones, in
   three runs: on the seven fresh days it counts 79%, 79% and 85% where the kept one
   counts 74%, with half the detections on no reporting ship and nothing lost out of
   glint. But one run misses the 5 points predicted, two find 4% to 5% fewer ships on the
   Danish validation windows, and most of the gain is one day off Galveston. So the kept
   detector and the rule stay. Still open: more windows in glint, which need more ship
-  reports; where the limit of 25° belongs; and a usual range that doesn't turn on a few
-  days.
+  reports; and where the limit of 25° belongs.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

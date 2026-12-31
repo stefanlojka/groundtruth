@@ -693,7 +693,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 285 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 288 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1378,10 +1378,11 @@ The count of a day is the detections of an estimated 100 m and more, one of any 
 positions, so nothing checks them, and with them a day has 42 to 378 detections. The usual
 range is set on the 11 counted days from July 2019 to June 2020, counts of 12 to 25 with a
 median of 16. A month with two or more counted days is unusual if its median count is above
-21: that median plus 5, the least the rule adds. Three times 1.4826 times the median
-distance from the median, here 1, would be less.
+28: that median plus three times the days' spread. The spread is 1.4826 times the median
+distance from the median, here 1, and is taken as no less than the median's square root,
+here 4.
 
-These rules were written down before any image was read, but for three, changed or added
+These rules were written down before any image was read, but for four, changed or added
 after a result. Fixed places were first judged from the large detections alone, and none
 was found: the three there are, one of them looked at and a platform, are estimated at
 under 100 m on too many days. As first counted, the usual median was 18, the limit 31.3 and
@@ -1395,9 +1396,16 @@ The predictions below were judged on that.
 
 The rule for sun glint came third and changes more. It takes 18 of the 79 days, from late
 April to early August, and four of the 15 usual days: 23 July 2019 with 17, and 3, 13 and
-23 May 2020 with 28, 29 and 20. Without those the usual days lie closer together, and the
-limit falls from 30.3 to 21. The figures here are by all three rules. `--glint-deg 0`
-counts the days in glint again, and with `--cloud-km2 0` too, every searched day.
+23 May 2020 with 28, 29 and 20. Without those the usual days lie closer together, and by
+the rule as it was the limit fell from 30.3 to 21: three times the days' own spread, and
+at least 5. With that, November 2020 and six months of 2022 were unusual.
+
+So the fourth change is to the limit itself. Eleven days within 1 of their median don't
+show a sea that steady, and the spread now has a floor: the square root of the median,
+which is how much a count of ships that come and go independently spreads. The limit is
+28, and [it no longer turns on a few days](#a-usual-range-that-doesnt-turn-on-a-few-days).
+The figures here are by all four rules. `--glint-deg 0` counts the days in glint again,
+and with `--cloud-km2 0` too, every searched day.
 
 Median count of each month, with its counted days in brackets, unusual months in bold:
 
@@ -1405,31 +1413,32 @@ Median count of each month, with its counted days in brackets, unusual months in
 | --------- | ------ | ---------- | ------------ | ------------ |
 | January   |        | 12 (1)     | 58 (1)       | **29.5** (2) |
 | February  |        | 17 (1)     | **52** (4)   | **30** (2)   |
-| March     |        |            | **50.5** (4) | **22.5** (2) |
-| April     |        |            | 49 (1)       | **24.5** (4) |
+| March     |        |            | **50.5** (4) | 22.5 (2)     |
+| April     |        |            | 49 (1)       | 24.5 (4)     |
 | May       |        |            |              |              |
 | June      |        |            |              |              |
 | July      |        |            |              |              |
-| August    |        | 14.5 (2)   | 67 (1)       | **23** (3)   |
-| September | 15 (3) | 12.5 (2)   | **67** (3)   | **22** (3)   |
+| August    |        | 14.5 (2)   | 67 (1)       | 23 (3)       |
+| September | 15 (3) | 12.5 (2)   | **67** (3)   | 22 (3)       |
 | October   | 17 (3) | 19 (1)     | **63.5** (2) | 28 (1)       |
-| November  | 21 (1) | **24** (5) | **54** (2)   | 18 (1)       |
+| November  | 21 (1) | 24 (5)     | **54** (2)   | 18 (1)       |
 | December  | 15 (2) | **41** (3) | 43 (1)       |              |
 
 - **The count shows the queue.** The rule asked for January to October 2021 to be unusual,
   and for at most one unusual month in the first year. Judged before the rule for sun
   glint, every month from December 2020 to November 2021 with two counted days was unusual,
-  ten months, and none before. By all three rules the 21 counted days from 14 December 2020
-  to 19 December 2021 have 41 to 69, where the usual days have 12 to 25, and no month of
-  the first year is unusual. The highest day is 15 September 2021 with 69, and the six days
-  from late August to October 2021 have 61 to 69. May to July have no counted day in any
-  year, and April and August 2021 one each.
-- **By the narrower usual range, more months are unusual.** November 2020 with 24, and six
-  months of 2022 with medians of 22 to 30. Nobody predicted that, and it rests on a usual
-  range of 11 days. It is not only the range, though: on the checked days, 11 ships of
-  100 m and more reported in December 2019, and 16 to 23 on five days from June to
-  September 2022. Whether a month counts as unusual at this level depends on which days set
-  the range, so the label is only as firm as that choice.
+  ten months, and none before. By the rules as they are now the 21 counted days from
+  14 December 2020 to 19 December 2021 have 41 to 69, where the usual days have 12 to 25,
+  and no month of the first year is unusual. The highest day is 15 September 2021 with
+  69, and the six days from late August to October 2021 have 61 to 69. May to July have
+  no counted day in any year, and April and August 2021 one each.
+- **January and February 2022 are unusual by little,** with medians of 29.5 and 30
+  against a limit of 28. Nobody predicted that. With the days in glint counted the limit
+  is 30.3 and neither is. November 2020 with 24, and March, April, August and September
+  2022 with 22 to 24.5, are above the usual median of 16 and under the limit. There may
+  well be more ships there than in the usual year: on the checked days, 11 ships of 100 m
+  and more reported in December 2019, and 16 to 23 on five days from June to September
+  2022. Eleven usual days can't show a difference of that size.
 - **It follows the published counts in shape, not in number.** The Marine Exchange of
   Southern California counted container ships: 40 at anchor in February 2021, nine some
   months later, 37 in mid-August, and 73 waiting on a Sunday in mid-September, 36 of them
@@ -1947,8 +1956,9 @@ ships; and the months' medians of the two follow each other with a rank correlat
 and more. All three held, at 270 m and at 262 m: no early month is unusual, all ten are,
 and the rank correlation over the 25 months with two counted days is 0.89, and 0.93 at
 262 m. That was judged before the rule for sun glint. By it the usual year has 2 to 6 long
-ships a day with a median of 4, and a month is unusual above 9, as before. By the measure
-and the rules as they are now:
+ships a day with a median of 4, and a month was unusual above 9, as before. By the limit
+[as it is now](#a-usual-range-that-doesnt-turn-on-a-few-days) it is above 10, which
+changes no month. By the measure and the rules as they are now:
 
 | Month | 2019 | 2020 | 2021 | 2022 |
 | --- | --- | --- | --- | --- |
@@ -1968,7 +1978,7 @@ and the rules as they are now:
 Seven months are unusual, where eleven were before the rule for sun glint: April, May, June
 and August 2021 no longer have two counted days. November 2020 is unusual, with 14, 10, 3,
 13 and 17 on its five days. No month of 2022 is, where the count of all large ships marks
-six. The highest day is 17 February 2021 with 40, the six days from late August to October
+two. The highest day is 17 February 2021 with 40, the six days from late August to October
 2021 have 25 to 34, and every day from 19 December 2021 on has 10 or fewer. The Marine Exchange counted container ships of any length, 40 at anchor in
 February 2021, and the long shapes are ships of any kind, so the two still can't be set
 against each other ship for ship.
@@ -2433,6 +2443,59 @@ What this doesn't show:
   On its five days three large ships report on the clear open sea; the runs count one, one
   and two of them, and the kept detector none.
 - **Nobody checked these labels by eye.**
+
+### A usual range that doesn't turn on a few days
+
+The rule for sun glint took four of San Pedro Bay's 15 usual days, and the limit fell from
+30.3 to 21. Nothing about the sea had changed. The limit was the usual days' median plus
+three times their spread, and at least 5; the spread was measured by the median distance
+from the median; and of eleven whole numbers that can come out as 1 by luck.
+
+The change, fixed for a reason before anything was reckoned, with no other rule tried: the
+spread is taken as no less than the square root of the median. Ships that come
+independently and stay a while give a count that spreads that much; where they come in
+groups or wait for one another, more. Where the days spread more than that, nothing
+changes.
+
+The bars, set beforehand: at San Pedro Bay the limit with and without the rule for sun
+glint is at most 3 apart (that one could be reckoned from figures already known, 28 and
+30.3); the limit with every two of the usual days left out moves at most half as much as
+it did; and every month from December 2020 to December 2021 with two counted days stays
+unusual. All three held.
+
+| San Pedro Bay | Limit as it was | Limit now |
+| --- | --- | --- |
+| 11 usual days, by the rule for sun glint | 21 | 28 |
+| with every two of them left out | 20 to 24.9 | 26.6 to 28 |
+| months unusual with some left out and not with others | 5 | none |
+| 15 usual days, with the days in glint counted | 30.3 | 30.3 |
+| with every two of them left out | 21 to 30.3 | 28 to 30.3 |
+| months unusual with some left out and not with others | 7 | 2 |
+
+- **The queue is as it was:** December 2020 and February, March, September, October and
+  November 2021, with medians of 41 to 67.
+- **Five months are no longer unusual:** November 2020 and March, April, August and
+  September 2022, with 22 to 24.5. They were the five that turned on which two days were
+  left out.
+- **Nothing changes off Galveston or at Suez.** Their days spread more than the floor, 46
+  to 89 around 58 and 22 to 51 around 26. For the long ships the limit goes from 9 to 10
+  at San Pedro Bay and from 8 to 8.2 at Suez, and no month changes.
+
+`report` now also sets the limit with every two of the usual days left out, prints how
+far it moves and marks a month that is unusual with some and not with others. At the three
+places no month is marked.
+
+What this doesn't show:
+
+- **Whether 2022 was unusual at San Pedro Bay.** The limit is the careful answer for 11
+  days, not a finding that those months were usual. January and February 2022 are over it
+  by 1.5 and 2, and under it with the days in glint counted.
+- **That ships come independently.** The floor is the least a count can spread if they do.
+  Ships that sail in groups or wait for a tide spread more, and the days' own spread has
+  to show that.
+- **Why two days.** Leaving two out is a choice. With more left out the limit moves more.
+- **Low months.** `--low` mirrors the limit under the median. With a usual median under 9
+  the floor puts it under zero, and then no month can be unusually low.
 
 ## License
 
