@@ -145,6 +145,48 @@ def test_a_call_that_fits_no_ignored_training_mark_is_refused(tmp_path, call):
         build(scenes, tmp_path / "out", kinds=kinds)
 
 
+def test_later_test_scenes_go_into_their_own_folder_and_out_of_the_counts(tmp_path):
+    scenes, out = tmp_path / "3m", tmp_path / "out"
+    fresh, third = tmp_path / "fresh" / "test", tmp_path / "third" / "test"
+    _scene(scenes, "test", "DEN_20221109", "Denver", [30.0])
+    _scene(scenes, "train", "ATL_20221121", "Atlanta", [30.0, 0.0])
+    _scene(tmp_path / "fresh", "test", "MDW_20221101", "Chicago Midway", [30.0, 0.0, 0.0])
+    _scene(tmp_path / "third", "test", "DMK_20221218", "Bangkok Don Mueang", [30.0, 30.0])
+    for folder, name in ((fresh, "MDW_20221101"), (third, "DMK_20221218")):
+        record = json.loads((folder / f"{name}.json").read_text())
+        record["labeled"] = "by eye on the 1 m picture, before any detector"
+        record["planes"][-1] |= {"added": "after the first detector run"}
+        (folder / f"{name}.json").write_text(json.dumps(record))
+
+    numbers = build(scenes, out, later=[fresh, third])
+
+    assert numbers["scenes"] == 2 and numbers["planes"] == 2  # the 30 airports' own numbers
+    assert numbers["later"] == {"scenes": 2, "airports": 2, "planes": 3, "ignored": 2}
+    assert sorted(p.name for p in (out / "test_later").glob("*.json")) == [
+        "DMK_20221218.json",
+        "MDW_20221101.json",
+    ]
+    assert (out / "test_later" / "MDW_20221101.1m.jpg").exists()
+    assert not (out / "test" / "MDW_20221101.json").exists()
+    card = (out / "README.md").read_text(encoding="utf-8")
+    assert "holds 2 scenes of 2 more airports, with 3 planes and\n2 aircraft set aside" in card
+    assert "| Chicago Midway | `MDW_20221101` | 1 | 2 | 1 | 90% |" in card
+    assert "| Bangkok Don Mueang | `DMK_20221218` | 2 | 0 | 1 | 90% |" in card
+    assert "{" not in card.split("---", 2)[2]
+    build(scenes, out)
+    assert "Later test scenes" not in (out / "README.md").read_text(encoding="utf-8")
+    assert not (out / "test_later").exists()
+
+    # A scene that is no labeled one, or one the dataset has already, is refused.
+    _scene(tmp_path / "raw", "test", "OMA_20221120", "Omaha", [])
+    with pytest.raises(SystemExit, match="OMA_20221120\\.json is not labeled"):
+        build(scenes, out, later=[tmp_path / "raw" / "test"])
+    with pytest.raises(SystemExit, match="is in the dataset already"):
+        build(scenes, out, later=[fresh, fresh])
+    with pytest.raises(SystemExit, match="no scenes in"):
+        build(scenes, out, later=[tmp_path / "nothing"])
+
+
 def test_replaces_its_own_output_but_no_other_folder(tmp_path):
     scenes, out = tmp_path / "3m", tmp_path / "out"
     _scene(scenes, "test", "DEN_20221109", "Denver", [30.0])

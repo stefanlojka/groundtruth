@@ -6,10 +6,13 @@ that counts what is in them. With --days, the scenes of that folder go into `day
 days of some of the airports, for counting over time, which are not labeled as the others
 are. A day's record may say that it is under cloud (`cloud`) or hold a check of a detector's
 finds (`labeled`). With --kinds, the ignored marks that the file names get a `kind`: what
-each was called by eye in a later pass. The scenes' own records are not changed. Run after
-`scripts/earthview.py prepare` and the labeling:
+each was called by eye in a later pass. With --later, the scenes of those folders go into
+`test_later/`: test airports labeled after the first eight had been read for several
+decisions. The scenes' own records are not changed. Run after `scripts/earthview.py prepare`
+and the labeling:
 
-    uv run python scripts/build_dataset.py --days data/earthview_series/3m/test
+    uv run python scripts/build_dataset.py --days data/earthview_series/3m/test \
+        --later data/earthview_fresh/3m/test data/earthview_third/3m/test
     hf upload <user>/<dataset> dist/airports . --repo-type dataset --exclude .groundtruth-dataset
 """
 
@@ -170,6 +173,61 @@ These scenes are not labeled as the ones above are:
 {table}
 """
 
+LATER = """
+## Later test scenes
+
+`test_later/` holds {scenes} scenes of {airports} more airports, with {planes} planes and
+{ignored} aircraft set aside. They were labeled once the test airports above had been read
+for several decisions and could no longer judge a new idea fairly. Like the test scenes they
+were labeled by eye on the 1 m pictures before any detector ran on them. They differ in this:
+
+- Every ignored mark has a `kind`, what it was called by eye: `small` (an aircraft of about 15
+  to 23 m), `near` (too near 26 m to call), `tiny` (under about 15 m) or `unclear`.
+- A mark with an `added` field was made in the one look after the first detector run, at
+  places the first labeling had left out. Those places were then labeled whole, whether a
+  detector had found the aircraft or not. Leave these marks out to score against labels
+  made with no detector at all.
+- A box is a square of 14 pixels around the aircraft's middle and no outline.
+- One labeler made them, once: no review in the labeling page and no second pass.
+
+| Airport | Scene | Planes | Ignored | Added later | Covered |
+| --- | --- | --- | --- | --- | --- |
+{table}
+"""
+
+
+def later_section(folders: list[Path], out: Path, taken: set[str]) -> tuple[str, dict]:
+    """Copy the labeled scenes of ``folders`` to ``out`` and describe them for the card;
+    also returns their numbers. A scene must be labeled and must not be one of ``taken``,
+    the scenes of the test and training folders."""
+    out.mkdir(parents=True)
+    rows, planes, ignored, airports = [], 0, 0, set()
+    for folder in folders:
+        records = sorted(folder.glob("*.json"))
+        if not records:
+            raise SystemExit(f"no scenes in {folder}")
+        for record in records:
+            scene = json.loads(record.read_text())
+            if scene["image_id"] in taken:
+                raise SystemExit(f"{record} is in the dataset already")
+            if "labeled" not in scene:
+                raise SystemExit(f"{record} is not labeled")
+            taken.add(scene["image_id"])
+            for suffix in SUFFIXES:
+                shutil.copy2(record.with_name(record.stem + suffix), out)
+            large = sum(p["length_m"] >= 20 for p in scene["planes"])
+            added = sum("added" in p for p in scene["planes"])
+            planes += large
+            ignored += len(scene["planes"]) - large
+            airports.add(scene["location"])
+            rows.append(
+                f"| {scene['airport']} | `{scene['image_id']}` | {large} "
+                f"| {len(scene['planes']) - large} | {added} | {scene['covered']:.0%} |"
+            )
+    numbers = {"scenes": len(rows), "airports": len(airports), "planes": planes}
+    numbers["ignored"] = ignored
+    return LATER.format(**numbers, table="\n".join(sorted(rows))), numbers
+
 
 def days_section(days_root: Path, out: Path, test_root: Path) -> str:
     """Copy the scenes of ``days_root`` to ``out`` and describe them for the card. The
@@ -241,9 +299,14 @@ def add_kinds(record: Path, calls: dict[int, dict]) -> dict[str, int]:
 
 
 def build(
-    scenes_root: Path, out: Path, days_root: Path | None = None, kinds: Path | None = None
+    scenes_root: Path,
+    out: Path,
+    days_root: Path | None = None,
+    kinds: Path | None = None,
+    later: list[Path] | None = None,
 ) -> dict:
-    """Copy the scenes to ``out`` and write the card; returns the card's numbers."""
+    """Copy the scenes to ``out`` and write the card; returns the card's numbers. The later
+    test scenes are counted apart (``later``), not among the scenes and planes."""
     if out.exists() and any(out.iterdir()):
         if not (out / MARKER).exists():
             raise SystemExit(f"{out} exists and was not made by this script; choose another --out")
@@ -292,6 +355,9 @@ def build(
     }
     table = "\n".join(f"| {a} | `{i}` | {s} | {p} | {g} | {c:.0%} |" for a, i, s, p, g, c in rows)
     days = days_section(days_root, out / "days", scenes_root / "test") if days_root else ""
+    if later:
+        text, numbers["later"] = later_section(later, out / "test_later", {r[1] for r in rows})
+        days += text
     count = sum(called.values())
     numbers["kinds"] = called
     card = CARD.format(
@@ -299,7 +365,7 @@ def build(
         days=days,
         kind_field=KIND_FIELD.format(count=count) if count else "",
         kinds=KINDS_TEXT.format(count=count, **called) if count else "",
-        **{key: value for key, value in numbers.items() if key != "kinds"},
+        **{key: value for key, value in numbers.items() if key not in ("kinds", "later")},
     )
     (out / "README.md").write_text(card, encoding="utf-8")
     return numbers
@@ -311,12 +377,17 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out", type=Path, default=ROOT / "dist" / "airports")
     parser.add_argument("--days", type=Path, help="scenes of more days of some airports")
     parser.add_argument("--kinds", type=Path, help="calls of what ignored marks are, as JSON")
+    parser.add_argument("--later", type=Path, nargs="+", help="folders of later test scenes")
     args = parser.parse_args(argv)
-    numbers = build(args.scenes, args.out, args.days, args.kinds)
+    numbers = build(args.scenes, args.out, args.days, args.kinds, args.later)
     print(
         f"{numbers['scenes']} scenes, {numbers['planes']} planes, "
         f"{numbers['ignored']} ignored, in {args.out}"
     )
+    if args.later:
+        more = numbers["later"]
+        print(f"{more['scenes']} later test scenes, {more['planes']} planes", end="")
+        print(f", {more['ignored']} ignored")
 
 
 if __name__ == "__main__":
