@@ -190,8 +190,14 @@ Optional goals, as time allows, each with its own evaluation published:
   same airports the two scores multiplied did better still, 31 and 35 with 164 and 167
   planes found, so the two test sets disagree about that one (see
   [seven fresh airports and a size step](../README.md#seven-fresh-airports-and-a-size-step)).
-  Which of the two takes the published detector's place, if either, is open. Neither
-  removes the aircraft too near 26 m to call, which are 24 of the 65.
+  Neither removes the aircraft too near 26 m to call, which are 24 of the 65. A third set
+  was to decide which of the two takes the published detector's place, if either: five
+  scenes of Omaha, Houston Hobby and Bahrain, with the rule written first. Neither passed,
+  each by one plane: the first seed of both finds 100 of the 104 planes as the published
+  detector does, with 19 and 15 detections on aircraft set aside against 47, and the second
+  seed finds 98 where 99 were asked. So the published detector stays and the question is
+  closed for these two networks (see
+  [a third set](../README.md#a-third-set-and-the-published-detector-stays)).
   For ships a count over years is done, and it flags a known change: on the 79 counted
   Sentinel-2 passes over San Pedro Bay from July 2019 to December 2022, the large ships
   counted have a median of 17 a day in the first year, 51.5 from January to October 2021,
@@ -285,9 +291,17 @@ Optional goals, as time allows, each with its own evaluation published:
   median of 15 ships more than Sentinel-2 on the same days, and the highest pass came
   four days after the ship was freed, not during the blockage. So the radar counts stand
   as a series of their own and are not set into the gaps of the Sentinel-2 one (see
-  [the same anchorage by radar](../README.md#the-same-anchorage-by-radar)). Still open:
-  why the two differ, which a place with ship reports could settle, and radar folders in
-  `check` and `dataset`.
+  [the same anchorage by radar](../README.md#the-same-anchorage-by-radar)). Radar was
+  then read at San Pedro Bay, where ships report: on six passes it finds 92% of the
+  reporting ships of 100 m and more but counts 8 to 64% more than report, and as many
+  ships report at its hour as at Sentinel-2's, so the hour is not the cause. About half of
+  its surplus over Sentinel-2 there was three oil platforms, which the rule for fixed
+  places missed because passes going north and south put a tall structure some 100 m
+  apart; fixed places are now looked for by direction. At Suez that rule takes nothing,
+  so the 15 there are not explained. `check` and `dataset` take radar folders, and the
+  reports of both places are in the dataset (see
+  [radar against ship reports](../README.md#radar-against-ship-reports)). Still open:
+  what radar's other surplus detections are, which needs passes kept and looked at.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

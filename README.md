@@ -147,6 +147,11 @@ of the airports from the folder given as `--days`. With `--kinds` it adds a `kin
 455 aircraft set aside at the training airports: what each was called by eye for
 [the every-aircraft detector](#a-detector-taught-every-aircraft), `small`, `near` (too near
 26 m to call), `tiny` or `unclear`. The boxes and the labels themselves stay as they were.
+With `--later` it adds the scenes of the folders given as `test_later/`, with a section of
+their own on the card: the 12 scenes of
+[the seven fresh airports](#seven-fresh-airports-and-a-size-step) and of
+[the third set](#a-third-set-and-the-published-detector-stays), which one labeler made once
+and no one reviewed. They stay out of the 30 airports' numbers.
 
 ```sh
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --scenes data/earthview/3m
@@ -489,7 +494,8 @@ What this doesn't show:
 - **That two steps can't work.** One way of joining them failed. A size step that only
   takes aircraft out when it is sure they are small was not tried, and trying it now on
   the same test airports would be fitting to them. It was tried later on
-  [seven fresh airports](#seven-fresh-airports-and-a-size-step).
+  [seven fresh airports](#seven-fresh-airports-and-a-size-step), and
+  [a third set](#a-third-set-and-the-published-detector-stays) closed the question.
 - **Which aircraft the 30 detections are on.** The test airports' set-aside labels don't
   say small or near 26 m, except where a day was checked.
 - **Sizes by eye that are exact.** My calls of the 455 are good to about 4 m, and
@@ -588,6 +594,83 @@ What this doesn't show:
   missed are in no count.
 - **Other days.** Each airport is one day. The first eight were checked on more days, and
   the product missed most on some of those.
+
+### A third set, and the published detector stays
+
+The two sets of airports disagreed about the product, so a third was to decide which of
+the two takes the published detector's place, if either. More days at the seven airports
+were not to be had: only Don Mueang has a second day that covers it. So the set is the
+airports of the same listings that were never read: Omaha on one day, Houston Hobby on
+one, and Bahrain on three days from July to November 2022. Don Mueang's second day was in
+the plan and was dropped by the plan's own rule, before any label: thin cloud lies over its
+aprons. That leaves five scenes of three airports, labeled by eye on the 1 m pictures before
+any detector ran on them: 104 planes and 101 aircraft set aside. Nothing was trained or set
+again. The networks and limits are those above.
+
+The rule was written down first. A candidate passes if the first seed finds at least as
+many planes as the published detector less 1% of the planes, if its detections on aircraft
+set aside are at most 75% of the published detector's, and if the second seed finds that
+many planes too. If neither passes, the published detector stays and the question is
+closed. The five scenes were read once.
+
+| | Planes found of 104 | On no labeled aircraft | On aircraft set aside | Of those, small | Count's distance from the planes |
+|---|---|---|---|---|---|
+| Published | 100 | 3 | 47 | 33 | 46 |
+| Seed 0, size step | 100 | 6 | 19 | 9 | 21 |
+| Seed 0, product | 100 | 5 | 15 | 5 | 16 |
+| Seed 1, size step | 98 | 5 | 17 | 10 | 20 |
+| Seed 1, product | 98 | 6 | 11 | 4 | 15 |
+
+**Neither passes, each by one plane.** The first seed of both finds 100 planes, as the
+published detector does, with 19 and 15 detections on aircraft set aside against 47. The
+second seed of both finds 98, and 99 were asked. So the published detector stays.
+
+Six predictions were written down with the rule. Three held: both candidates cut the
+detections on aircraft set aside far enough, and the product has fewer of them than the
+step for both seeds. Three failed: the step and the product were each to find enough
+planes with both seeds, and no candidate was to be further from the labeled planes than the
+published detector on any of Bahrain's three days. On 25 September the published detector
+counts 36 where 33 planes are labeled, and the candidates 37 and 38.
+
+The three sets beside each other, on the labels written before each run:
+
+| | Planes | Published | Seed 0, size step | Seed 0, product | Seed 1, size step | Seed 1, product |
+|---|---|---|---|---|---|---|
+| First eight, planes found | 625 | 614 | 612 | 606 | 608 | 606 |
+| Seven fresh, planes found | 170 | 165 | 165 | 164 | 166 | 167 |
+| Third set, planes found | 104 | 100 | 100 | 100 | 98 | 98 |
+| First eight, on aircraft set aside | | 49 | 37 | 30 | 34 | 27 |
+| Seven fresh, on aircraft set aside | | 65 | 45 | 31 | 43 | 35 |
+| Third set, on aircraft set aside | | 47 | 19 | 15 | 17 | 11 |
+
+The first eight were read at these limits after they were used up, so their line is a
+reading. Over all three sets both candidates have fewer detections on aircraft set aside
+than the published detector, every time. Neither finds as many planes as it on all three
+with both seeds: each loses planes on at least one set, 2 to 8 on its worst. That is the
+published detector's case. It counts business jets as planes, 45 detections at Houston
+Hobby where 15 planes stand against 19 to 24 for the candidates, and it misses the fewest
+planes of 26 m and more.
+
+Each detection on no label and each missed plane was looked at once after the run. Two of
+the 11 places with such a detection are planes waiting at the end of Bahrain's runway on
+25 September, which the labeling had read at low magnification only. They were added, and
+that place was read on all three days. The other nine are a reef, a car park, houses, a
+road crossing and ice on a river at Omaha. With the two added planes the published
+detector and the first seed find 102 of 106 and the second seed 100, where 101 were asked,
+so the verdict is the same.
+
+What this doesn't show:
+
+- **That the candidates are worse.** They fail a rule that asks both seeds to keep every
+  plane but one, on a set where one plane is 1%. The second seed's lost planes are at
+  Bahrain, five of them on 16 November, a softer picture on which the published detector
+  misses three as well.
+- **Three airports' worth.** 86 of the 104 planes are Bahrain's, on three days of one
+  airport with many of the same aircraft at the same stands. Omaha has 3 planes.
+- **Labels a second person checked.** As for the seven, one labeler made them once.
+- **What retraining would do.** Both candidates are the two networks of one study at fixed
+  limits. A network trained again with what these sets taught is another question, and
+  these 18 airports can no longer judge it.
 
 ## Architecture
 
@@ -1028,7 +1111,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 300 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years and over radar passes, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 304 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years and over radar passes, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -1860,7 +1943,9 @@ sea's spread under them, are published as the
 dataset, 39 MB, so the count can be made again without reading an image. Each report holds
 the checksums of what the detector read, and `groundtruth verify` repeats a day from its
 report and the image read again: for 20 September 2021, with the report downloaded from the
-dataset, all 517 detections were found again with the same scores.
+dataset, all 517 detections were found again with the same scores. The reports of
+[radar passes](#radar-against-ship-reports) at two of the places, 144 more, are under
+`radar/` there.
 
 ```sh
 S="uv run --group sentinel1 python scripts/ship_counts.py"
@@ -2979,14 +3064,95 @@ What this doesn't show:
 - **Which count is right where they differ.** Sentinel-2 missing ships that radar finds
   is not ruled out. No two passes are of the same hour.
 - **Long ships.** Radar gives no measured shape, so there is no count of long ships.
-- **A dataset.** `check` and `dataset` don't take a radar folder yet, and the 114 reports
-  are not in the published dataset.
 
 ```sh
 S="uv run --group sentinel1 python scripts/ship_counts.py"
 $S radar 2020-10-01 2021-09-30 --bbox 32.40 29.62 32.72 29.94 \
     --out data/sentinel1/counts/suez             # about an hour; goes on where it stopped
 $S report data/sentinel1/counts/suez --usual 2020-10-01 2021-03-19 --days
+```
+
+### Radar against ship reports
+
+At Suez nothing checks the radar count. Off Los Angeles ships report their positions, so
+radar was read there: 30 passes over San Pedro Bay, six of them on days that Sentinel-2
+counted too, with the day's ship reports for those six. `check` takes a radar folder now
+and compares a pass with the ships on the open sea when the radar saw it. Three of the six
+radar passes are five hours before Sentinel-2's, three 17 hours before.
+
+Five predictions were written down before a pass was read.
+
+| Day | Radar count | Ships of 100 m and more reporting at its pass | Sentinel-2 count | Reporting at its pass |
+| --- | --- | --- | --- | --- |
+| 26 October 2019 | 21 | 11 | 15 | 11 |
+| 17 February 2021 | 71 | 49 | 61 | 49 |
+| 18 April 2021 | 58 | 41 | 49 | 45 |
+| 15 September 2021 | 73 | 63 | 69 | 67 |
+| 14 November 2021 | 56 | 48 | 50 | 45 |
+| 14 March 2022 | 32 | 24 | 22 | 25 |
+
+- **As many ships report at both hours.** The two passes of a day were to differ by 3
+  reporting ships or fewer at the median. They differ by 2. This held, and it weakens the
+  guess made at Suez that the anchorage is fuller at the radar's hour: here it is not, and
+  radar still counts more.
+- **The radar count is not near the reporting ships.** It was to be within 25% of them on
+  five of six days. It is on two, and 33 to 91% over on the others. This failed.
+- **Radar counts more than Sentinel-2 here too.** The median difference was to be 5 or
+  fewer. It is 7.5, and radar is the higher on all six days. This failed.
+- **One in five radar detections has no reporting ship.** 85% of the counted detections
+  were to lie within 200 m of a reporting ship of any length. 250 of 311 do, 80%, where
+  Sentinel-2 has 255 of 266. This failed.
+- **Radar finds the ships.** 85% of the reporting ships of 100 m and more were to have a
+  counted detection within 200 m. 218 of 236 do, 92%, where Sentinel-2 has 229 of 242. This
+  held.
+
+So radar misses few ships and counts things that are not reporting ships. What the 61
+detections without one are was read from the reports afterwards, so it is a reading. 21 of
+them lie at four places that come back. Three are there on all 30 passes, and they are the
+oil platforms of the Beta field. The rule for fixed places had marked none of them: a tall
+structure leans toward the radar, so a pass going north puts a platform 90 to 120 m west
+of where a pass going south puts it, farther than the rule's 50 m, and all passes together
+show it at neither spot on 80% of them. The fourth place is there on every pass going
+north and on none going south, and I can't name it. Another 26 have a reporting ship 200
+to 300 m away, probably that ship. 14 have none.
+
+**Fixed places are now looked for among the passes of one direction.** The rule follows
+from how radar sees and not from a count, but it was thought of on these six days, so four
+more predictions were written before it was tried. It marks three or four detections on
+each of the 30 passes, as predicted. It takes nothing from a reporting ship: 218 of 236
+still have a counted detection, as predicted, and all 21 detections it takes are ones
+without a ship. The count was to come within 25% of the reporting ships on four days or
+more and does on three. And at Suez it was to take a few from every pass. It takes none:
+the 114 passes have the fixed places they had, and the surplus over Sentinel-2 stays 15.
+
+With the rule the six radar counts are 18, 68, 55, 69, 52 and 28: 290 where 236 ships
+reported, 8 to 64% more on a pass, and a median of 4.5 more than Sentinel-2. Of the 290,
+232 lie on a reporting ship of 100 m and more, which are 218 ships, so 14 are a second
+detection or a neighbor. 18 lie on a ship that reports a shorter length or none, and 40
+on no reporting ship.
+
+What this doesn't show:
+
+- **Why radar counts 15 more at Suez.** The platforms were about half of radar's surplus
+  over Sentinel-2 at San Pedro Bay and none of it at Suez. The hour and fixed structures
+  are ruled out as far as one other place can say. What is left is what the rest of the
+  surplus is made of here: second detections on long ships, shorter ships estimated
+  long, and detections on no reporting ship. None of that was looked at in an image.
+- **What the 40 are.** Ships that don't report, wakes, or echoes of the port: the passes
+  were not kept, and nothing was looked at by eye.
+- **Another place or season.** Six passes at one anchorage, five of them in the months of
+  the queue.
+
+The 114 radar reports of Suez and the 30 of San Pedro Bay are in the
+[published dataset](https://huggingface.co/datasets/stefanlojka/groundtruth-ship-counts)
+under `radar/`, the latter with their check.
+
+```sh
+$S radar 2021-04-18 2021-04-18 --bbox -118.30 33.50 -117.95 33.77 \
+    --out data/sentinel1/counts/san_pedro_bay    # one call a day: days need not be in a row
+$S check data/sentinel1/counts/san_pedro_bay data/ais/us/AIS_2021_04_18.zip
+$S dataset data/sentinel2/counts/san_pedro_bay data/sentinel2/counts/galveston \
+    data/sentinel2/counts/suez data/sentinel1/counts/suez data/sentinel1/counts/san_pedro_bay
 ```
 
 ## License
