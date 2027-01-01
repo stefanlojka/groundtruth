@@ -41,10 +41,12 @@ def tile(left: int, top: int, capture: str = "20221030_203517_SN31", size: int =
 
 def test_each_airport_is_in_one_split():
     test = [a.code for a in AIRPORTS.values() if a.split == "test"]
-    assert len(AIRPORTS) == 37
+    assert len(AIRPORTS) == 40
     assert sorted(test[:8]) == ["AKL", "DEN", "DXB", "GRU", "HND", "JNB", "LIS", "YVR"]
     # The second test set, labeled after the first eight had been read for several decisions.
-    assert test[8:] == ["MDW", "DAL", "GYE", "ASU", "LAD", "KWI", "DMK"]
+    assert test[8:15] == ["MDW", "DAL", "GYE", "ASU", "LAD", "KWI", "DMK"]
+    # The third, labeled to decide between two detectors the first two sets disagreed on.
+    assert test[15:] == ["OMA", "HOU", "BAH"]
     assert all(a.split in ("train", "test") for a in AIRPORTS.values())
 
 

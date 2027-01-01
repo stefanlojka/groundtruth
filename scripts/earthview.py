@@ -112,6 +112,10 @@ AIRPORTS = {
         Airport("LAD", "Luanda", 13.2312, -8.8584, "test"),
         Airport("KWI", "Kuwait", 47.9689, 29.2266, "test"),
         Airport("DMK", "Bangkok Don Mueang", 100.6070, 13.9126, "test"),
+        # A third, to decide between two detectors that the first two sets disagreed on.
+        Airport("OMA", "Omaha", -95.8941, 41.3032, "test"),
+        Airport("HOU", "Houston Hobby", -95.2789, 29.6454, "test"),
+        Airport("BAH", "Bahrain", 50.6336, 26.2708, "test"),
     ]
 }
 
