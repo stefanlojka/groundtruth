@@ -65,10 +65,12 @@ with --glint-deg 0 one in sun glint; days checked by different rules are kept ap
 rank correlation. Where the shapes were
 measured, the long ships are compared with the reporting ships of 260 m and more, and the
 measured lengths are set beside the reported ones. --kept does that for the days checked
-before, from the ship reports kept of them, without their files.
+before, from the ship reports kept of them, without their files. A radar folder is checked
+the same way, against the ships on the open sea when the radar pass saw it.
 
 `dataset` puts the reports, passes and counts of one or more places into dist/ship-counts
-with a dataset card, without this computer's paths:
+with a dataset card, without this computer's paths. A radar folder given with them goes
+under `radar/`, with its own lines on the card:
 
     hf upload <user>/<dataset> dist/ship-counts . --repo-type dataset --exclude .groundtruth-dataset
 
@@ -77,8 +79,7 @@ earliest pass that shows the whole window in one image of the Planetary Computer
 terrain-corrected collection, puts it on the window's grid and has `groundtruth radar` search
 it. Clouds and sun glint don't hide ships from radar, so every such pass is counted. `report`
 reads the folder as it reads Sentinel-2's, with the radar detector's own estimate of a length;
-there is no measured shape, so no count of long ships, and `check` and `dataset` don't take a
-radar folder yet.
+there is no measured shape, so no count of long ships.
 
 The count is not a number of ships: on two days off Los Angeles it was 22 and 22 where 24
 and 18 ships of that length reported by AIS, and lengths are estimates.
@@ -194,7 +195,7 @@ pass in sun glint isn't counted either: one whose glint angle, between the satel
 the window's middle and the sun's mirror image on a flat sea, is under {glint:g} degrees. On such
 days fewer of the ships that reported were found. The other passes are listed and left out; no
 count is scaled up.
-
+{radar}
 ## What is in it
 
 One folder per place:
@@ -663,6 +664,7 @@ def radar_day(day: str, item: dict, share: float, grid, water, out: Path, args) 
         "shown": round(float(np.isfinite(bands[0])[sea].mean()), 3),
         "seen": [props["start_datetime"], props["end_datetime"]],
         "orbit": props["sat:orbit_state"],
+        "item_bbox": item["bbox"],  # the pass's time over a place depends on where in it
     }
     row["counted"] = row["shown"] >= COVERED
     if not row["counted"]:
@@ -1089,13 +1091,15 @@ def clear_of(day: str, bbox: list[float], grid) -> np.ndarray:
 def reporting(out: Path, row: dict, archive: Path, index: dict) -> list[dict]:
     """The ships that reported by AIS in the window when the pass of ``row`` saw it, each
     with its ``x`` and ``y`` in the window and whether that is on the clear open sea
-    (``sea``), where the detector looks. Their reports around the pass are kept in
-    ``out``/ais/<day>."""
+    (``sea``), where the detector looks; for a radar pass, on the open sea. Their reports
+    around the pass are kept in ``out``/ais/<day>."""
     folder = out / "ais" / row["day"]
     folder.mkdir(parents=True, exist_ok=True)
     bbox = index["bbox"]
-    scene = {"start": row["seen"][0], "end": row["seen"][1], "orbit_state": "descending"}
-    (folder / "scene.json").write_text(json.dumps(scene | {"bbox": bbox, "item_bbox": bbox}))
+    scene = {"start": row["seen"][0], "end": row["seen"][1]}
+    scene["orbit_state"] = row.get("orbit", "descending")  # Sentinel-2 always goes south
+    scene |= {"bbox": bbox, "item_bbox": row.get("item_bbox", bbox)}
+    (folder / "scene.json").write_text(json.dumps(scene))
     extract_ais(archive, [folder])
     return placed(out, row, index)
 
@@ -1121,9 +1125,9 @@ def placed(out: Path, row: dict, index: dict) -> list[dict]:
     folder, bbox = out / "ais" / row["day"], index["bbox"]
     grid = window_grid(bbox)
     _, crs, transform, shape = grid
-    sea = open_sea(np.load(out / "water.npy"), COAST_M) & clear_sky(
-        clear_of(row["day"], bbox, grid)
-    )
+    sea = open_sea(np.load(out / "water.npy"), COAST_M)
+    if index.get("sensor") != RADAR:  # radar looks through the clouds
+        sea &= clear_sky(clear_of(row["day"], bbox, grid))
     ships = ships_at_pass(folder)
     east, north = to_grid("EPSG:4326", crs, [s["lon"] for s in ships], [s["lat"] for s in ships])
     ys, xs = rowcol(transform, east, north, op=lambda v: v)
@@ -1242,8 +1246,6 @@ def check(args) -> None:
     from scipy.stats import spearmanr
 
     index = json.loads((args.folder / "days.json").read_text())
-    if index.get("sensor") == RADAR:
-        sys.exit(f"{args.folder} holds radar passes: `check` compares Sentinel-2 days only")
     rows, kept, long = counted(args.folder, args.length, args.cloud_km2, args.glint_deg)
     if not args.archives and not args.kept:
         for day in check_days(rows):
@@ -1299,7 +1301,8 @@ def check(args) -> None:
         results[day]["lengths_from_another_file"] = len(looked_up)
         found = json.loads((args.folder / "reports" / f"{day}.json").read_text())["detections"]
         found = [d for d in found if d["score"] >= index["threshold"]]
-        results[day] |= {"cloud_km2": args.cloud_km2, "glint_deg": args.glint_deg}
+        if index.get("sensor") != RADAR:
+            results[day] |= {"cloud_km2": args.cloud_km2, "glint_deg": args.glint_deg}
         results[day]["lengths"] = estimated(found, ships)
         if long:
             results[day] |= check_long(args.folder, day, long[day], ships, index)
@@ -1347,13 +1350,40 @@ def portable(report: dict, day: str) -> dict:
     report = json.loads(json.dumps(report))
     report["provenance"]["scene"]["path"] = f"scenes/{day}"
     model = report["provenance"]["model"]
-    model["path"] = f"models/sentinel2/{Path(model['path']).name}"
+    kind = "radar" if report["provenance"].get("kind") == "radar" else "sentinel2"
+    model["path"] = f"models/{kind}/{Path(model['path']).name}"
     return report
+
+
+RADAR_CARD = """
+## Radar passes
+
+The folders under `radar/` hold the same for Sentinel-1 radar passes, searched with the
+repository's radar ship detector: {reports} reports with {detections:,} detections at its
+threshold of {threshold:g}. Clouds and sun glint don't hide ships from radar, so every pass that
+shows at least {covered:.0%} of the window's open sea in one image is searched and counted, and
+the two rules above play no part. A place can be in both: the counts are made the same way, but
+by another detector at another hour, and the two are not at the same level. Compare each with
+its own usual days.
+
+- `days.json` has `sensor` (`sentinel-1`) and, for each pass, the share of the open sea it
+  shows (`shown`), whether the satellite was going north or south (`orbit`) and the box of the
+  whole image (`item_bbox`), in place of `clear`, `scattered` and `glint`.
+- `reports/<day>.json` is the report of `groundtruth radar`.
+- There are no shapes, and so no count of long ships.
+- `check.json`, where a place has one, compares a pass with the ships that reported on the
+  open sea when the radar saw it.
+
+To repeat a pass, `scripts/ship_counts.py radar <day> <day> --bbox <west> <south> <east> <north>
+--out <folder> --keep` reads it again and keeps the image in `<folder>/scenes/<day>`, which
+`groundtruth verify` takes with the report.
+"""
 
 
 def dataset(folders: list[Path], out: Path) -> dict:
     """Write the reports, passes and counts of the `fetch` folders, and a card that counts
-    what is in them, into ``out``; returns the card's numbers."""
+    what is in them, into ``out``; returns the card's numbers. A `radar` folder goes under
+    ``out``/radar, since a place can have both, and the card says what differs."""
     if out.exists() and not (out / MARKER).exists() and any(out.iterdir()):
         sys.exit(f"{out} was not made by this script: not replacing it")
     places = []
@@ -1361,42 +1391,53 @@ def dataset(folders: list[Path], out: Path) -> dict:
         if not (folder / "counts.json").exists():
             sys.exit(f"{folder} has no counts.json: run `report` on it first")
         index = json.loads((folder / "days.json").read_text())
-        if index.get("sensor") == RADAR:
-            sys.exit(f"{folder} holds radar passes: the dataset is of Sentinel-2 days only")
         searched = [row["day"] for row in index["days"] if row["counted"]]
         counted = json.loads((folder / "counts.json").read_text())["days"]
         places.append((folder, index, searched, len(counted)))
+    places.sort(key=lambda place: place[1].get("sensor") == RADAR)  # Sentinel-2's first
+    if places[0][1].get("sensor") == RADAR:
+        sys.exit("the dataset holds radar passes beside Sentinel-2 days: name a `fetch` folder too")
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     (out / MARKER).write_text("")
-    rows, found, days = [], 0, []
+    rows, days = [], []
+    numbers = {"reports": 0, "detections": 0}
+    by_radar = {"reports": 0, "detections": 0}
     for folder, index, searched, counted in places:
-        (out / folder.name / "reports").mkdir(parents=True)
-        for name in ("days.json", "counts.json", "check.json"):
-            if name != "check.json" or (folder / name).exists():
-                shutil.copy(folder / name, out / folder.name / name)
+        radar = index.get("sensor") == RADAR
+        name = f"radar/{folder.name}" if radar else folder.name
+        (out / name / "reports").mkdir(parents=True)
+        for file in ("days.json", "counts.json", "check.json"):
+            if file != "check.json" or (folder / file).exists():
+                shutil.copy(folder / file, out / name / file)
         here = 0
         for day in searched:
             report = json.loads((folder / "reports" / f"{day}.json").read_text())
             here += sum(d["score"] >= index["threshold"] for d in report["detections"])
             text = json.dumps(portable(report, day), indent=1)
-            (out / folder.name / "reports" / f"{day}.json").write_text(text)
+            (out / name / "reports" / f"{day}.json").write_text(text)
             if (folder / "shapes" / f"{day}.json").exists():
-                (out / folder.name / "shapes").mkdir(exist_ok=True)
-                shutil.copy(folder / "shapes" / f"{day}.json", out / folder.name / "shapes")
+                (out / name / "shapes").mkdir(exist_ok=True)
+                shutil.copy(folder / "shapes" / f"{day}.json", out / name / "shapes")
         every = [row["day"] for row in index["days"]]
         box = ", ".join(f"{v:g}" for v in index["bbox"])
         rows.append(
-            f"| `{folder.name}` | {box} | {every[0]} to {every[-1]} | {len(every)} | "
+            f"| `{name}` | {box} | {every[0]} to {every[-1]} | {len(every)} | "
             f"{len(searched)} | {counted} | {here:,} |"
         )
-        found += here
+        sums = by_radar if radar else numbers
+        sums["reports"] += len(searched)
+        sums["detections"] += here
         days += every
     index = places[0][1]
     years = sorted({day[:4] for day in days})
-    numbers = {"reports": sum(len(found) for _, _, found, _ in places), "detections": found}
+    radar_card = ""
+    if by_radar["reports"]:
+        threshold = next(i["threshold"] for _, i, _, _ in places if i.get("sensor") == RADAR)
+        radar_card = RADAR_CARD.format(**by_radar, threshold=threshold, covered=COVERED)
     card = CARD.format(
         **numbers,
+        radar=radar_card,
         places="\n".join(rows),
         floor=index["floor"],
         threshold=index["threshold"],
@@ -1417,7 +1458,7 @@ def dataset(folders: list[Path], out: Path) -> dict:
         years=years[0] if len(years) == 1 else f"{years[0]} to {years[-1]}",
     )
     (out / "README.md").write_text(card)
-    return numbers
+    return numbers | {"radar_reports": by_radar["reports"]}
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1481,7 +1522,10 @@ def main(argv: list[str] | None = None) -> None:
         check(args)
     else:
         numbers = dataset(args.folders, args.out)
-        print(f"{args.out}: {numbers['reports']} reports, {numbers['detections']:,} detections")
+        also = f", and {numbers['radar_reports']} radar reports" * bool(numbers["radar_reports"])
+        print(
+            f"{args.out}: {numbers['reports']} reports, {numbers['detections']:,} detections{also}"
+        )
 
 
 if __name__ == "__main__":
