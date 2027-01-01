@@ -1393,7 +1393,9 @@ of those ships have a counted detection within 200 m, and 86% of the counted det
 lie that close to a reporting ship of any length. The surplus is second detections on long
 ships, ships that report a shorter length or none, and 40 detections with no reporting ship
 near. Sentinel-2 on the same days counts 266 where 242 reported. At Suez no ship reports
-check the count, and radar counts a median of 15 more than Sentinel-2 there.
+check the count, and radar counts a median of 15 more than Sentinel-2 there. Most of that is
+likely the hour: half of radar's unmatched ships lie at waiting places that fill before a
+convoy, and on the one day no convoy had left, Sentinel-2 finds ships at three in four of them.
 
 - `days.json` has `sensor` (`sentinel-1`) and, for each pass, the share of the open sea it
   shows (`shown`), whether the satellite was going north or south (`orbit`) and the box of the
