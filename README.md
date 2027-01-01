@@ -510,7 +510,13 @@ read: Chicago Midway, Dallas Love Field, Guayaquil, Asunción, Luanda, Kuwait an
 Don Mueang, each on one day in late 2022. None is among the 30 or in RarePlanes. They were
 labeled by eye on the 1 m pictures before any detector ran on them: 170 planes, and 301
 aircraft set aside, each with a kind. The labels are one labeler's and no second pass has
-checked them.
+checked them. Later the marks that the detectors disagreed with, here and in
+[the third set](#a-third-set-and-the-published-detector-stays), were looked at again by
+the same labeler: the nine planes that three or more of the five detectors missed are
+planes of 30 m and more, and five aircraft called small that both networks took for large
+measure 24 to 28 m and are now called too near to call, two here and three in the third
+set. That moves no score, since both kinds are set aside. The figures by kind below are
+with those five.
 
 The idea left open above: keep the aircraft score of the every-aircraft network, and drop
 a detection only where the size output is sure the aircraft is small. A detection is a peak
@@ -560,9 +566,9 @@ and the product 606, with 37 and 34 detections on aircraft set aside against 49 
 the product's 30 and 27.
 
 What neither removes is the aircraft too near 26 m to call. Of the published detector's 65
-detections on aircraft set aside, 24 are on those; the step has 24 and 21 there and the
-product 22 and 23. What falls is the detections on small aircraft, from 36 to 16 and 17
-with the step and to 5 and 8 with the product. At Midway, with its business jets, the
+detections on aircraft set aside, 26 are on those; the step has 26 and 23 there and the
+product 24 and 25. What falls is the detections on small aircraft, from 34 to 14 and 15
+with the step and to 3 and 6 with the product. At Midway, with its business jets, the
 published detector counts 37 where 19 planes stand, the first seed's step 25 and its
 product 19.
 
@@ -615,11 +621,11 @@ closed. The five scenes were read once.
 
 | | Planes found of 104 | On no labeled aircraft | On aircraft set aside | Of those, small | Count's distance from the planes |
 |---|---|---|---|---|---|
-| Published | 100 | 3 | 47 | 33 | 46 |
-| Seed 0, size step | 100 | 6 | 19 | 9 | 21 |
-| Seed 0, product | 100 | 5 | 15 | 5 | 16 |
-| Seed 1, size step | 98 | 5 | 17 | 10 | 20 |
-| Seed 1, product | 98 | 6 | 11 | 4 | 15 |
+| Published | 100 | 3 | 47 | 30 | 46 |
+| Seed 0, size step | 100 | 6 | 19 | 6 | 21 |
+| Seed 0, product | 100 | 5 | 15 | 2 | 16 |
+| Seed 1, size step | 98 | 5 | 17 | 7 | 20 |
+| Seed 1, product | 98 | 6 | 11 | 1 | 15 |
 
 **Neither passes, each by one plane.** The first seed of both finds 100 planes, as the
 published detector does, with 19 and 15 detections on aircraft set aside against 47. The
