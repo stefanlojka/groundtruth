@@ -3143,11 +3143,8 @@ What this doesn't show:
   over Sentinel-2 at San Pedro Bay and none of it at Suez, and at San Pedro Bay the hour
   explains nothing. Suez is [another matter](#where-radars-extra-ships-at-suez-are): a
   canal's convoys give its anchorage a daily rhythm that a port's queue doesn't have.
-- **What the 40 are.** Seven lie 200 to 420 m from a reporting ship of 175 m and more that
-  is under way and has no detection of its own: radar puts a moving ship beside its true
-  place, along the satellite's track. For the other 33 it is ships that don't report,
-  wakes, or echoes of the port: the passes were not kept, and nothing was looked at by
-  eye.
+- **What the 40 are.** [Looked into since](#what-the-radars-own-part-is): 16 lie on a long
+  ship farther than 200 m from its antenna, 7 beside a ship under way, and 17 are left.
 - **Another place or season.** Six passes at one anchorage, five of them in the months of
   the queue.
 
@@ -3212,13 +3209,63 @@ San Pedro Bay couldn't show that, having no convoys.
 What this doesn't show:
 
 - **That radar counts no more than are there.** At San Pedro Bay it counted 8 to 64% more
-  than reported. Some of the 15 may still be the radar's own, and nothing here separates
-  the two.
+  than reported. Some of the 15 are the radar's own: [about 4 to 7](#what-the-radars-own-part-is),
+  by the ways it overcounts there.
 - **The convoys of those days.** The times are from 2014 and 2015, and the canal sets them
   daily. No ship reports and no image at the same hour check the reading.
 - **Two predictions about moving ships failed.** Of the 18 reporting ships radar seemed to
   miss at San Pedro Bay, 7 were under way, where most were predicted, and 11 of the 40
   lone detections have such a ship within 1.5 km, where 15 were.
+
+### What the radar's own part is
+
+Two things were left: what the 40 detections with no reporting ship at San Pedro Bay are,
+and how much of Suez's 15 the radar adds by itself. Both were looked into in the kept
+reports again, with three predictions written first. All three held.
+
+**A long ship reports where its antenna is.** The check takes a detection as a ship's when
+it lies within 200 m of the reported position. Of the 33 lone detections that no moving
+ship explains, 16 lie 205 to 265 m from a ship of 259 to 366 m that lies still, and all 16
+within 25° of the line through that ship along its heading, 13 of them within 10°. By
+chance 28% would; at least 15 detections and 70% were predicted. They are on the ship.
+For 8 it is the ship's only detection, so the check called a found ship missed. For the
+other 8 the ship has a detection already, and radar counted it twice.
+
+| Of radar's 290 counted detections on six passes | |
+|---|---|
+| Within 200 m of a reporting ship | 250 |
+| On a long, still ship, farther from its antenna | 16 |
+| Beside a ship under way that has no other | 7 |
+| Left | 17 |
+
+So radar found 226 of the 236 reporting ships of 100 m and more, and 233 if the seven
+detections beside moving ships are theirs. The 92% above understates it.
+
+**Half of what is left is seen by Sentinel-2 too.** Ten of the 17 fall on days when
+Sentinel-2 passed five hours later, and it has a detection within 300 m of five, where at
+least half were predicted. Three of the 17 are one place off Long Beach on three passes.
+Radar has a detection there on 9 of its 30 passes and Sentinel-2 on 45 of its 127 days:
+something lies there a third of the time and doesn't report. What it is isn't known.
+
+**Radar counts few ships twice at Suez.** Counted detections within 350 m of another, each
+group less one, are 26 on the six passes at San Pedro Bay, where 10 to 30 were predicted,
+and a median of 1 a pass at Suez, where 2 or fewer were.
+
+That gives a size for the radar's own part of the 15 at Suez, by the two ways it is known
+to overcount: about 1 ship counted twice, and about 3 shorter ships measured as 100 m and
+more, since 7% of radar's counted ships there have a Sentinel-2 detection under 100 m and
+a usual pass counts 42. If the 6% left unexplained at San Pedro Bay were all false and
+Suez had the same share, that is 2 or 3 more. So some 4 to 7 of the 15 are the radar's,
+and the rest is the hour.
+
+What this doesn't show:
+
+- **What the 17 are.** No radar image was read. Ships that don't report, echoes of the
+  port, or wakes.
+- **Which length is right.** The 7% takes Sentinel-2's length for the true one.
+- **The check's reach.** A reach of 200 m from the antenna is short for ships of 300 m and
+  more. It was left as it is: a wider one would be a rule made on these six passes and
+  would need days of its own.
 
 ## License
 
