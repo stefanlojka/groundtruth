@@ -151,7 +151,7 @@ With `--later` it adds the scenes of the folders given as `test_later/`, with a 
 their own on the card: the 12 scenes of
 [the seven fresh airports](#seven-fresh-airports-and-a-size-step) and of
 [the third set](#a-third-set-and-the-published-detector-stays), which one labeler made once
-and no one reviewed. They stay out of the 30 airports' numbers.
+and a second person reviewed without a change. They stay out of the 30 airports' numbers.
 
 ```sh
 uv run python scripts/evaluate_scenes.py --detector models/plane_detector.pt --scenes data/earthview/3m
@@ -509,11 +509,12 @@ another idea. Seven more were picked from EarthView's listings alone, before any
 read: Chicago Midway, Dallas Love Field, Guayaquil, Asunción, Luanda, Kuwait and Bangkok
 Don Mueang, each on one day in late 2022. None is among the 30 or in RarePlanes. They were
 labeled by eye on the 1 m pictures before any detector ran on them: 170 planes, and 301
-aircraft set aside, each with a kind. The labels are one labeler's and no second pass has
-checked them. Later the marks that the detectors disagreed with, here and in
-[the third set](#a-third-set-and-the-published-detector-stays), were looked at again by
-the same labeler: the nine planes that three or more of the five detectors missed are
-planes of 30 m and more, and five aircraft called small that both networks took for large
+aircraft set aside, each with a kind. The labels are one labeler's. A second person
+reviewed them in the labeling page after the figures below were made, here and in
+[the third set](#a-third-set-and-the-published-detector-stays), and changed none; no blind
+second pass has checked them. Before that review the same labeler had looked again at the
+marks that the detectors disagreed with in both sets: the nine planes that three or more
+of the five detectors missed are planes of 30 m and more, and five aircraft called small that both networks took for large
 measure 24 to 28 m and are now called too near to call, two here and three in the third
 set. That moves no score, since both kinds are set aside. The figures by kind below are
 with those five.
@@ -673,7 +674,8 @@ What this doesn't show:
   misses three as well.
 - **Three airports' worth.** 86 of the 104 planes are Bahrain's, on three days of one
   airport with many of the same aircraft at the same stands. Omaha has 3 planes.
-- **Labels a second person checked.** As for the seven, one labeler made them once.
+- **Labels made twice.** As for the seven, one labeler made them, and the second person's
+  review changed none. No blind second pass was made.
 - **What retraining would do.** Both candidates are the two networks of one study at fixed
   limits. A network trained again with what these sets taught is another question, and
   these 18 airports can no longer judge it.
