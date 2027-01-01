@@ -310,11 +310,13 @@ Optional goals, as time allows, each with its own evaluation published:
   [what the radar's own part is](../README.md#what-the-radars-own-part-is)). The 17 were
   looked at in the radar images: 14 are vessels, one is an echo of a bright ship and two
   can't be said, so the ship reports miss ships that are there. A longer reach in `check`
-  for long ships was tried on six fresh passes and stays out: two of the six matches it
-  adds lie off the ship's heading (see
-  [the 17 by eye](../README.md#the-17-by-eye-and-a-longer-reach-that-stays-out)). On twelve
-  passes radar finds 93% of the reporting ships of 100 m and more. Still open: a reach
-  that also asks for the ship's heading, which needs days of its own.
+  for long ships, 0.75 of the ship's length, failed on six fresh passes: two of the six
+  matches it adds lie off the ship's heading (see
+  [the 17 by eye](../README.md#the-17-by-eye-and-a-longer-reach-that-stays-out)). One that
+  also asks for the heading held on twelve more: 20 detections along it, one off it. It is
+  in `check` as figures of its own, and with it radar finds 96% of the reporting ships of
+  100 m and more on 22 passes, where 200 m gives 94% (see
+  [a reach along the ship's heading](../README.md#a-reach-along-the-ships-heading)).
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about

@@ -1119,7 +1119,7 @@ uv run python scripts/small_models.py time models/plane_detector.onnx models/pla
 
 | Suite  | Scope                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------- |
-| Python | 305 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years and over radar passes, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
+| Python | 306 tests: data parsing and splitting, finding tiles in scenes, pairing detections with labeled planes in whole scenes, joining EarthView tiles into airport scenes, the hand-labeling page, the builder of the airports dataset, counting planes over days on shared ground, counting large ships over the clear days of years and over radar passes, the 8-bit plane and ship detectors and the timing of a tile, the plane and radar detectors' training targets and tiled inference, the plane detector's export, the radar labels and fixed objects, pairing detections with reporting ships, bright spots in Sentinel-2 images, the Sentinel-2 detector's labels, input and baseline, the check that a sea's position reports are complete, georeferencing the example scenes from them, xView3 scoring of saved detections, metrics, model, CLI, parity between languages (model scores; what the plane detector finds; what the Sentinel-2 detector sees; the web demo's detection and its plane detector against the Python scanner and the Rust CLI), the web demo's map projections against PROJ, the web demo's page in Google Chrome on the GPU and the CPU (including the plane detector, GeoTIFF uploads and phone-sized screens), and a full train-and-export run on a synthetic dataset |
 | Rust   | 70 tests: window geometry, non-maximum suppression, a detector's peaks, frames drawn at a scene's edges, metadata and shape validation, GeoTIFF georeferencing and map projections (against PROJ), the radar scenes' open sea and earlier days, the Sentinel-2 images' clear sea and its brightness, CLI end to end, planes found with their boxes, repeating scans and searches for planes and ships from their reports, and inference through ONNX Runtime |
 
 The Rust integration tests and the web demo's page tests use tiny ONNX models that score a
@@ -3265,7 +3265,8 @@ What this doesn't show:
 - **Which length is right.** The 7% takes Sentinel-2's length for the true one.
 - **The check's reach.** A reach of 200 m from the antenna is short for ships of 300 m and
   more. A longer one was [tried on fresh passes](#the-17-by-eye-and-a-longer-reach-that-stays-out)
-  and stays out.
+  and stays out; one that also asks for the ship's heading
+  [is in `check` now](#a-reach-along-the-ships-heading).
 
 ### The 17 by eye, and a longer reach that stays out
 
@@ -3315,9 +3316,9 @@ ship's heading on at least 80% of them.
 
 So `check` keeps its 200 m. Four of six is far above the 28% of chance, but six are few
 and the rule was fixed first. A reach that also asks for the ship's heading would be
-another rule with days of its own.
+another rule with days of its own, and [got them](#a-reach-along-the-ships-heading).
 
-On the fresh passes radar counts 281 where 240 ships reported, 17% more, 1 to 32% on a
+On the fresh passes radar counts 281 where 240 ships reported, 17% more, 11 to 32% on a
 pass, and 255 of the 281 lie on a reporting ship. On the first six it was 290 where 236
 reported. With all twelve, radar finds 445 of 476 reporting ships of 100 m and more, 93%,
 at the check's 200 m.
@@ -3328,6 +3329,65 @@ What this doesn't show:
   vessels that carry no transponder all show here. Which is how common wasn't counted.
 - **The 17 again.** One labeler looked once, at radar images alone.
 - **The fresh passes' own lone detections.** The 26 there were not looked at.
+
+### A reach along the ship's heading
+
+The reach by length failed on two detections that lay across the ship and not along it.
+The next rule asks for that. A detection farther than 200 m from a ship is the ship's too
+if it lies within 0.75 of the ship's reported length and within 25° of the heading the
+ship reports, or of the opposite: the ship doesn't say at which end its antenna is. A ship
+that reports no heading keeps 200 m. The 25° are from the first six passes, where all 16
+such detections lay within it.
+
+Asking for the heading makes "the matches lie along the ship" true by the rule, so the
+test had to be another. What can go wrong is a detection in that sector by chance: another
+vessel, or an echo. Chance spreads evenly around a ship and the sector is 100 of the 360
+degrees, so the detections off the heading in the same ring, times 100/260, estimate the
+chance ones in it. Fixed beforehand: on twelve passes never checked, at least 8 detections
+along the heading, and a chance share of at most 15% among them. The twelve are the 18
+passes left with every third left out, picked before any was looked at.
+
+| Twelve fresh radar passes | Reach of 200 m | With the reach along the ship |
+|---|---|---|
+| Reporting ships of 100 m and more with a counted detection, of 452 | 424 (93.8%) | 434 (96.0%) |
+| Counted detections with no reporting ship in reach, of 553 | 62 (11.2%) | 42 (7.6%) |
+
+- **Along the ship and not by chance, held.** 20 detections lie in the ring along the
+  heading and one off it: a chance share of 2%. All 20 belong to still ships of 294 to
+  398 m, 201 to 260 m from where the ship reports and 1 to 18° off its heading. The one
+  off it belongs to a ship under way at 7.7 knots, as both did on the six passes before:
+  radar shows a moving ship beside its place.
+- **Radar finds the ships, held.** 96.0%, and at least 95% was predicted.
+- **Few detections on no ship, held.** 7.6%, and at most 10% was predicted.
+- **Ahead of the antenna, failed.** With the bridge aft, at least 70% of the 20 were
+  expected ahead of the antenna. It is 9: the antenna is as often forward of what radar
+  shows as aft of it, so no side can be asked for. This one decided nothing and was given
+  even odds.
+
+So the rule is in `check`, as two figures beside the 200 m ones, which stay as every
+earlier check had them: `reported_counted_along` and `on_any_ship_along`. `check --kept`
+adds them to passes checked before, from their kept ship reports, where the ship lengths
+known now give the figures that check wrote. Two of the twelve earlier passes are left out
+for that: other kept days have told more lengths since.
+
+| Checked radar passes at San Pedro Bay | Reach of 200 m | With the reach along the ship |
+|---|---|---|
+| Reporting ships with a counted detection, of 861 on 22 passes | 809 (94.0%) | 828 (96.2%) |
+| Counted detections on a reporting ship, of 1,035 on 22 passes | 917 (88.6%) | 953 (92.1%) |
+
+All 24 checked passes count 1,124 where 928 ships of 100 m and more reported, 21% more and
+6 to 64% on a pass, with a rank correlation of 0.94 between the two.
+
+What this doesn't show:
+
+- **The 25° and the 0.75.** Neither was tried at another value. The matches end at 18° and
+  at 260 m, on ships up to 398 m, so nothing here lies near the far end of the reach.
+- **Other places, and Sentinel-2.** One bay, where long ships lie still at anchor. The
+  Sentinel-2 folders were not given the figures: its detection sits at the ship's middle.
+- **Ships under way.** Their shifted detections stay unmatched.
+- **One pass.** On 9 September 2021, 20 of 61 counted detections have no reporting ship in
+  reach, 17 with the rule. They were not looked at.
+- **Another test.** Six passes stay unread for one.
 
 ## License
 
