@@ -188,7 +188,9 @@ were labeled by eye on the 1 m pictures before any detector ran on them. They di
   detector had found the aircraft or not. Leave these marks out to score against labels
   made with no detector at all.
 - A box is a square of 14 pixels around the aircraft's middle and no outline.
-- One labeler made them, once: no review in the labeling page and no second pass.
+- One labeler made them: no review in the labeling page and no blind second pass. The same
+  labeler looked again at the marks that detectors disagreed with and changed the kind of
+  five, from `small` to `near`.
 
 | Airport | Scene | Planes | Ignored | Added later | Covered |
 | --- | --- | --- | --- | --- | --- |
