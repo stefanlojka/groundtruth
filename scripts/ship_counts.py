@@ -1392,7 +1392,8 @@ The radar count runs higher than the ships there. On six passes over San Pedro B
 of those ships have a counted detection within 200 m, and 86% of the counted detections
 lie that close to a reporting ship of any length. The surplus is second detections on long
 ships, ships that report a shorter length or none, and 40 detections with no reporting ship
-near. Sentinel-2 on the same days counts 266 where 242 reported. At Suez no ship reports
+near: 16 of those lie on a long ship farther than 200 m from its antenna and 7 beside a
+ship under way. Sentinel-2 on the same days counts 266 where 242 reported. At Suez no ship reports
 check the count, and radar counts a median of 15 more than Sentinel-2 there. Most of that is
 likely the hour: half of radar's unmatched ships lie at waiting places that fill before a
 convoy, and on the one day no convoy had left, Sentinel-2 finds ships at three in four of them.
