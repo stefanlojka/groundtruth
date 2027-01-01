@@ -1146,6 +1146,10 @@ def test_a_radar_pass_is_searched_if_it_shows_the_open_sea(tmp_path, monkeypatch
     assert not (tmp_path / "scenes" / "2020-10-04").exists()  # deleted without --keep
 
 
+def _detections(folder, day):
+    return json.loads((folder / "reports" / f"{day['day']}.json").read_text())["detections"]
+
+
 def _radar_folder(folder):
     """Twelve radar days, the nth with n ships and a platform, with no cloud map or glint
     angle: radar has neither."""
@@ -1155,8 +1159,7 @@ def _radar_folder(folder):
         day = f"2020-{1 + n // 3:02d}-{1 + 5 * (n % 3):02d}"
         ships = [_ship(300, 300), *[_ship(1000 + 40 * k, 100 * n) for k in range(n)]]
         (folder / "reports" / f"{day}.json").write_text(json.dumps({"detections": ships}))
-        orbit = "ascending" if n % 2 else "descending"
-        days.append({"day": day, "shown": 1.0, "counted": True, "orbit": orbit})
+        days.append({"day": day, "shown": 1.0, "counted": True, "orbit": "descending"})
     days.append({"day": "2020-05-01", "shown": 0.5, "counted": False, "orbit": "ascending"})
     (folder / "days.json").write_text(json.dumps(_index(days) | {"sensor": "sentinel-1"}))
     return days
@@ -1170,10 +1173,42 @@ def test_radar_days_are_counted_without_the_rules_for_clouds_and_glint(tmp_path,
     out = capsys.readouterr().out
     assert "13 radar passes, 12 counted, 1 left out (under 99% of the open sea shown)" in out
     assert "cloud" not in out and "glint" not in out
-    assert "2020-01-06  ascending            2      2      1      1\n" in out
+    assert "2020-01-06  descending           2      2      1      1\n" in out
     saved = json.loads((tmp_path / "counts.json").read_text())
     assert saved["sensor"] == "sentinel-1" and saved["in_glint"] == []
     assert [m["unusual"] for m in saved["months"]] == [False, False, False, True]
+
+
+def _two_sided(folder, north, south, apart=10):
+    """Radar passes with a ship somewhere new each time and a platform that a pass going
+    north puts ``apart`` pixels west of where a pass going south puts it."""
+    (folder / "reports").mkdir(parents=True)
+    days = []
+    for n in range(north + south):
+        orbit = "ascending" if n < north else "descending"
+        day = f"2020-{1 + n // 28:02d}-{1 + n % 28:02d}"
+        ships = [_ship(300 - apart * (orbit == "ascending"), 300), _ship(900 + 30 * n, 50)]
+        (folder / "reports" / f"{day}.json").write_text(json.dumps({"detections": ships}))
+        days.append({"day": day, "shown": 1.0, "counted": True, "orbit": orbit})
+    (folder / "days.json").write_text(json.dumps(_index(days) | {"sensor": "sentinel-1"}))
+    return days
+
+
+def test_a_platform_that_leans_toward_the_radar_is_fixed_in_each_direction(tmp_path):
+    # 100 m apart by direction: all passes together show it at neither spot on 80% of them.
+    days = _two_sided(tmp_path / "both", north=12, south=12)
+    together = [
+        np.array([[d["x"], d["y"]] for d in _detections(tmp_path / "both", day)]) for day in days
+    ]
+    assert not any(f.any() for f in at_fixed_places(together))
+    rows = count_days(tmp_path / "both")
+    assert [(r["fixed"], r["count"]) for r in rows] == [(1, 1)] * 24
+
+    # A direction with too few passes to show a fixed place keeps the platform in its count.
+    _two_sided(tmp_path / "few", north=12, south=ship_counts.FIXED_DAYS - 1)
+    rows = count_days(tmp_path / "few")
+    assert [r["fixed"] for r in rows] == [1] * 12 + [0] * 9
+    assert [r["count"] for r in rows] == [1] * 12 + [2] * 9
 
 
 def test_a_radar_pass_is_compared_with_the_ships_on_the_open_sea(tmp_path, monkeypatch, capsys):

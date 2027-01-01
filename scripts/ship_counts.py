@@ -79,7 +79,9 @@ earliest pass that shows the whole window in one image of the Planetary Computer
 terrain-corrected collection, puts it on the window's grid and has `groundtruth radar` search
 it. Clouds and sun glint don't hide ships from radar, so every such pass is counted. `report`
 reads the folder as it reads Sentinel-2's, with the radar detector's own estimate of a length;
-there is no measured shape, so no count of long ships.
+there is no measured shape, so no count of long ships. Fixed places are looked for
+among the passes of one direction, since a tall structure leans toward the radar and the two
+directions put it some 100 m apart; a direction needs ten passes to show one.
 
 The count is not a number of ships: on two days off Los Angeles it was 22 and 22 where 24
 and 18 ships of that length reported by AIS, and lengths are estimates.
@@ -799,6 +801,22 @@ def at_fixed_places(
     return fixed
 
 
+def fixed_by_direction(
+    rows: list[dict], days: list[np.ndarray], marked: list[np.ndarray]
+) -> list[np.ndarray]:
+    """`at_fixed_places` among the passes of the same direction. A tall structure leans
+    toward the radar, so a pass going north and one going south put an oil platform some
+    100 m apart, farther than ``FIXED_M``, and all passes together show it at neither
+    spot often enough. Sentinel-2 days have no direction and are taken together."""
+    fixed: list[np.ndarray] = [np.zeros(0, bool)] * len(rows)
+    for direction in {row.get("orbit") for row in rows}:
+        own = [i for i, row in enumerate(rows) if row.get("orbit") == direction]
+        found = at_fixed_places([days[i] for i in own], [marked[i] for i in own])
+        for i, there in zip(own, found, strict=True):
+            fixed[i] = there
+    return fixed
+
+
 def usual_limit(counts: list[float]) -> tuple[float, float]:
     """The median of the usual days' counts, and the count above which a month's median is
     unusual: ``SPREADS`` of the days' spread above that median, and ``AT_LEAST`` above it.
@@ -912,7 +930,7 @@ def counted(
     limit = index["threshold"]
     points = [large(report, limit, length_m) for report in reports]
     marked = [marks(report, limit) for report in reports]
-    fixed_places = at_fixed_places(points, marked)
+    fixed_places = fixed_by_direction(rows, points, marked)
     for row, report, ships, fixed in zip(rows, reports, points, fixed_places, strict=True):
         del row["cloudy"], row["in_glint"]
         row |= {
@@ -933,7 +951,8 @@ def counted(
         long_ships(report, shapes[row["day"]], limit, index.get("size"))
         for report, row in zip(reports, rows, strict=True)
     ]
-    long = [ships[~fixed] for ships, fixed in zip(long, at_fixed_places(long, marked), strict=True)]
+    at_fixed = fixed_by_direction(rows, long, marked)
+    long = [ships[~fixed] for ships, fixed in zip(long, at_fixed, strict=True)]
     for row, ships in zip(rows, long, strict=True):
         row["long"] = len(ships)
     return rows, kept, long
@@ -1362,9 +1381,19 @@ The folders under `radar/` hold the same for Sentinel-1 radar passes, searched w
 repository's radar ship detector: {reports} reports with {detections:,} detections at its
 threshold of {threshold:g}. Clouds and sun glint don't hide ships from radar, so every pass that
 shows at least {covered:.0%} of the window's open sea in one image is searched and counted, and
-the two rules above play no part. A place can be in both: the counts are made the same way, but
-by another detector at another hour, and the two are not at the same level. Compare each with
-its own usual days.
+the two rules above play no part. Fixed places are looked for among the passes of one
+direction: a tall structure leans toward the radar, and passes going north and south put it
+some 100 m apart. A place can be in both: the counts are made the same way, but by another
+detector at another hour, and the two are not at the same level. Compare each with its own
+usual days.
+
+The radar count runs higher than the ships there. On six passes over San Pedro Bay it is
+290 where 236 ships of 100 m and more reported their position: 8 to 64% more on a pass. 92%
+of those ships have a counted detection within 200 m, and 86% of the counted detections
+lie that close to a reporting ship of any length. The surplus is second detections on long
+ships, ships that report a shorter length or none, and 40 detections with no reporting ship
+near. Sentinel-2 on the same days counts 266 where 242 reported. At Suez no ship reports
+check the count, and radar counts a median of 15 more than Sentinel-2 there.
 
 - `days.json` has `sensor` (`sentinel-1`) and, for each pass, the share of the open sea it
   shows (`shown`), whether the satellite was going north or south (`orbit`) and the box of the
