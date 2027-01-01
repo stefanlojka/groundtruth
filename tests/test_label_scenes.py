@@ -90,6 +90,29 @@ def test_saving_replaces_the_labels_and_marks_the_scene_reviewed(url, scenes):
     assert info["planes"] == [labels[0], {"box": [1.0, 2.0, 3.0, 4.0], "length_m": 0.0}]
 
 
+def test_saving_keeps_what_else_is_noted_on_a_mark_left_as_it_was(url, scenes):
+    # A scene labeled by eye notes a kind on each spot and which marks came later. The page
+    # sends boxes and lengths only: a review that changes nothing must not lose the rest.
+    small = SPOT | {"kind": "small"}
+    late = PLANE | {"added": "after the first detector run"}
+    near = {"box": [90.0, 20.0, 104.0, 34.0], "length_m": 0.0, "kind": "near"}
+    info = json.loads(scenes[0].read_text()) | {"planes": [late, small, near]}
+    scenes[0].write_text(json.dumps(info))
+    bare = [{"box": m["box"], "length_m": m["length_m"]} for m in (late, small, near)]
+
+    assert _call(f"{url}/api/scenes/0", "PUT", {"planes": bare})[0] == 200
+    assert json.loads(scenes[0].read_text())["planes"] == [late, small, near]
+
+    # A spot switched to a plane is no longer what its kind said; a new box has nothing noted.
+    switched = [bare[0], bare[1] | {"length_m": 30.0}, {"box": [5, 50, 19, 64], "length_m": 0}]
+    assert _call(f"{url}/api/scenes/0", "PUT", {"planes": switched})[0] == 200
+    assert json.loads(scenes[0].read_text())["planes"] == [
+        late,
+        {"box": SPOT["box"], "length_m": 30.0},
+        {"box": [5.0, 50.0, 19.0, 64.0], "length_m": 0.0},
+    ]
+
+
 @pytest.mark.parametrize(
     "planes",
     [

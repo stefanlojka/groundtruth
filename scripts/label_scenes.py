@@ -4,7 +4,8 @@ Opens a page on this computer that shows one scene at a time with its labels: pl
 (20 m or longer, which the detector should find) and spots to ignore (smaller planes, and
 anything unsure), which training and evaluation leave out. Drag to draw a box, click a box
 to switch its kind, right-click it to remove it, and save: the scene's JSON file gets the
-new labels and is marked as reviewed, which scripts/planet_import.py then keeps.
+new labels and is marked as reviewed, which scripts/planet_import.py then keeps. What else
+the file notes on a mark, such as a kind called by eye, stays on every mark left as it was.
 
     uv run python scripts/label_scenes.py                  # data/planet/train and test
     uv run python scripts/label_scenes.py data/planet/test --unreviewed
@@ -84,6 +85,18 @@ def checked_planes(planes, width: int, height: int) -> list[dict]:
     return out
 
 
+def with_notes(planes: list[dict], before: list[dict]) -> list[dict]:
+    """``planes`` as the page sent them, each with what else the scene's file notes on that
+    mark: a kind called by eye, or when it was added. The page knows boxes and lengths only,
+    so a save would drop the rest. A mark keeps its notes while its box and its length stay;
+    one that was moved, drawn anew or switched between plane and spot has none."""
+    noted = {
+        (tuple(round(float(v), 1) for v in mark["box"]), float(mark["length_m"])): mark
+        for mark in before
+    }
+    return [noted.get((tuple(mark["box"]), mark["length_m"]), {}) | mark for mark in planes]
+
+
 class Handler(BaseHTTPRequestHandler):
     def __init__(self, *args, files: list[Path], lock: threading.Lock, **kwargs):
         self.files, self.lock = files, lock
@@ -158,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.lock:
                 info = json.loads(path.read_text())
                 planes = checked_planes(body.get("planes"), info["width"], info["height"])
-                info |= {"planes": planes, "reviewed": True}
+                info |= {"planes": with_notes(planes, info["planes"]), "reviewed": True}
                 partial_path = path.with_suffix(".json.part")
                 partial_path.write_text(json.dumps(info, indent=1))
                 partial_path.replace(path)
