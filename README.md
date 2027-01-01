@@ -3134,12 +3134,14 @@ on no reporting ship.
 What this doesn't show:
 
 - **Why radar counts 15 more at Suez.** The platforms were about half of radar's surplus
-  over Sentinel-2 at San Pedro Bay and none of it at Suez. The hour and fixed structures
-  are ruled out as far as one other place can say. What is left is what the rest of the
-  surplus is made of here: second detections on long ships, shorter ships estimated
-  long, and detections on no reporting ship. None of that was looked at in an image.
-- **What the 40 are.** Ships that don't report, wakes, or echoes of the port: the passes
-  were not kept, and nothing was looked at by eye.
+  over Sentinel-2 at San Pedro Bay and none of it at Suez, and at San Pedro Bay the hour
+  explains nothing. Suez is [another matter](#where-radars-extra-ships-at-suez-are): a
+  canal's convoys give its anchorage a daily rhythm that a port's queue doesn't have.
+- **What the 40 are.** Seven lie 200 to 420 m from a reporting ship of 175 m and more that
+  is under way and has no detection of its own: radar puts a moving ship beside its true
+  place, along the satellite's track. For the other 33 it is ships that don't report,
+  wakes, or echoes of the port: the passes were not kept, and nothing was looked at by
+  eye.
 - **Another place or season.** Six passes at one anchorage, five of them in the months of
   the queue.
 
@@ -3154,6 +3156,63 @@ $S check data/sentinel1/counts/san_pedro_bay data/ais/us/AIS_2021_04_18.zip
 $S dataset data/sentinel2/counts/san_pedro_bay data/sentinel2/counts/galveston \
     data/sentinel2/counts/suez data/sentinel1/counts/suez data/sentinel1/counts/san_pedro_bay
 ```
+
+### Where radar's extra ships at Suez are
+
+What San Pedro Bay left open was looked into with what was kept, the reports of both
+sensors, and no image was read. Predictions were written first here too; four of seven
+held.
+
+**Ships stay at San Pedro Bay and don't at Suez.** On the three days with the passes five
+hours apart, 113 of radar's 141 counted ships at San Pedro Bay (80%) have a Sentinel-2
+detection of 100 m and more within 300 m, where at least 75% were predicted. At Suez it
+was 187 of 422, 44%. Far fewer of radar's ships are still in place there five hours on.
+
+**The surplus doesn't grow with the count.** This was seen and not predicted. On the 18
+Sentinel-2 days with a radar pass
+within a day, radar counts 6 to 21 more, whether Sentinel-2 counts 22 or 51, and about
+the same at dawn (median 14) as at dusk (18).
+
+**It is gone in the blockage.** On 29 March 2021, when no convoy had left for six days,
+Sentinel-2 counts 124. Radar has no pass that day; two days before it counts 121 and four
+days after 124. Sentinel-2's count is 0.51 to 0.85 of radar's on the 18 usual pairs and
+about 1.0 here, where at least 0.85 was predicted.
+
+**The unmatched ships lie where ships wait, and on the way out.** Radar's counted ships
+that Sentinel-2 has nothing near, 205 on nine days, were drawn by their positions. Half
+lie in tight groups on a regular grid in the north and east of the bay, the same spots on
+different days: 32 spots hold 99 of them. At dusk a string of them runs 12 km down the
+middle of the bay with no matched ship on it. The matched ships lie elsewhere, mostly in
+a band on the west side. A straight line was to hold 60% of the unmatched ships and holds
+42 and 50%, against 7 and 18% of the matched ones: they are in groups more than on a
+line.
+
+**Sentinel-2 sees ships at those spots when they haven't left.** This was the test: on
+29 March it has a detection within 300 m of 24 of the 32 spots, 75%, and on its 16 other
+counted days of 3 to 22% of them, median 12%. At least 60% and under 25% were predicted.
+The same spots moved 1 to 2 km in a random direction give 17%, so it is these places and
+not the full bay.
+
+The canal's convoy times fit. A circular of the canal authority of 2015 has the northbound
+convoy leave Suez at 04:00 and the southbound one leave Port Said at 03:30, with 11 to 16
+hours of passage (a notice of 2014 says 06:00 for the first). Radar passes at 05:44 and
+about 17:50 local time and Sentinel-2 at 10:41: the northbound ships are going in at dawn,
+the southbound ones are coming out at dusk, and in mid-morning neither is in the bay.
+
+So the likely reading is the first guess after all: radar counts more at Suez because
+more ships are there at its hours, in places that fill before a convoy and empty with it.
+San Pedro Bay couldn't show that, having no convoys.
+
+What this doesn't show:
+
+- **That radar counts no more than are there.** At San Pedro Bay it counted 8 to 64% more
+  than reported. Some of the 15 may still be the radar's own, and nothing here separates
+  the two.
+- **The convoys of those days.** The times are from 2014 and 2015, and the canal sets them
+  daily. No ship reports and no image at the same hour check the reading.
+- **Two predictions about moving ships failed.** Of the 18 reporting ships radar seemed to
+  miss at San Pedro Bay, 7 were under way, where most were predicted, and 11 of the 40
+  lone detections have such a ship within 1.5 km, where 15 were.
 
 ## License
 

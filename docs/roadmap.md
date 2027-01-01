@@ -297,11 +297,16 @@ Optional goals, as time allows, each with its own evaluation published:
   ships report at its hour as at Sentinel-2's, so the hour is not the cause. About half of
   its surplus over Sentinel-2 there was three oil platforms, which the rule for fixed
   places missed because passes going north and south put a tall structure some 100 m
-  apart; fixed places are now looked for by direction. At Suez that rule takes nothing,
-  so the 15 there are not explained. `check` and `dataset` take radar folders, and the
+  apart; fixed places are now looked for by direction. At Suez that rule takes nothing.
+  The 15 there are likely the hour after all: half of radar's unmatched ships lie at 32
+  waiting spots and a string of them leaves the canal at dusk, the surplus is gone in the
+  blockage, and Sentinel-2 has a ship at 75% of those spots on the blockage day and at 12%
+  on a usual one (see
+  [where radar's extra ships at Suez are](../README.md#where-radars-extra-ships-at-suez-are)). `check` and `dataset` take radar folders, and the
   reports of both places are in the dataset (see
   [radar against ship reports](../README.md#radar-against-ship-reports)). Still open:
-  what radar's other surplus detections are, which needs passes kept and looked at.
+  what radar's other surplus detections at San Pedro Bay are, which needs passes kept and
+  looked at, and how much of Suez's 15 is the radar's own.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
