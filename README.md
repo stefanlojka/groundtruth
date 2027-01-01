@@ -3209,7 +3209,7 @@ San Pedro Bay couldn't show that, having no convoys.
 What this doesn't show:
 
 - **That radar counts no more than are there.** At San Pedro Bay it counted 8 to 64% more
-  than reported. Some of the 15 are the radar's own: [about 4 to 7](#what-the-radars-own-part-is),
+  than reported. Some of the 15 are the radar's own: [about 4](#what-the-radars-own-part-is),
   by the ways it overcounts there.
 - **The convoys of those days.** The times are from 2014 and 2015, and the canal sets them
   daily. No ship reports and no image at the same hour check the reading.
@@ -3254,18 +3254,78 @@ and a median of 1 a pass at Suez, where 2 or fewer were.
 That gives a size for the radar's own part of the 15 at Suez, by the two ways it is known
 to overcount: about 1 ship counted twice, and about 3 shorter ships measured as 100 m and
 more, since 7% of radar's counted ships there have a Sentinel-2 detection under 100 m and
-a usual pass counts 42. If the 6% left unexplained at San Pedro Bay were all false and
-Suez had the same share, that is 2 or 3 more. So some 4 to 7 of the 15 are the radar's,
-and the rest is the hour.
+a usual pass counts 42. The 6% left unexplained at San Pedro Bay add little to that:
+[looked at](#the-17-by-eye-and-a-longer-reach-that-stays-out), 14 of the 17 are vessels.
+So about 4 of the 15 are the radar's, 5 at most, and the rest is the hour.
 
 What this doesn't show:
 
-- **What the 17 are.** No radar image was read. Ships that don't report, echoes of the
-  port, or wakes.
 - **Which length is right.** The 7% takes Sentinel-2's length for the true one.
 - **The check's reach.** A reach of 200 m from the antenna is short for ships of 300 m and
-  more. It was left as it is: a wider one would be a rule made on these six passes and
-  would need days of its own.
+  more. A longer one was [tried on fresh passes](#the-17-by-eye-and-a-longer-reach-that-stays-out)
+  and stays out.
+
+### The 17 by eye, and a longer reach that stays out
+
+**The 17 were looked at.** The six checked passes were read again and kept, and each of
+the 17 places was cut out in both polarizations, 1.2 km across.
+
+| What is there | Detections |
+|---|---|
+| A ship shape of 150 to 400 m on open water | 9 |
+| The one place off Long Beach: each time an object of 100 to 130 m beside a fixed structure | 3 |
+| A vessel of 120 to 150 m near the port, among small boats | 2 |
+| Something between two piers in the port: a ship at a berth or the quay | 1 |
+| A thin streak, 400 m long: a ship under way or an echo | 1 |
+| Nothing but the crossing streaks of a very bright ship 350 m away | 1 |
+
+So 14 of the 17 are vessels, one is false and two can't be said: of radar's 290 counted
+detections, one to three lie on nothing. The kept ship reports of two hours before and
+after say why some have no reporting ship. Two of the nine have a still ship reporting
+250 to 290 m away that gives no length in any report: the ship itself. One has a ship of
+366 m reporting from that place from nine minutes after the pass and not at it. Beside one
+of the vessels near the port a vessel of 39 m reports, lying still 280 m away, as a tug
+beside a barge would. Six of the nine have no report within 400 m in four hours, three of
+them at the window's far edge, 24 to 30 km south. The ship reports miss ships that are
+there, so "more than reported" overstates what radar adds.
+
+**A reach by the ship's length was tried and stays out.** The rule came from geometry: a
+ship reports where its antenna is, at worst at one end, and the middle of a detection on
+it lies at most three quarters of its length away. So a detection would be the ship's
+within 200 m or 0.75 of its length, whichever is more. It was thought of on the six
+checked passes, so four predictions were written and it was tried on six of the 24 passes
+never checked, picked evenly from the list before any was looked at, with the ship
+reports of those days, and on the 11 counted Sentinel-2 days among its other checked
+ones. What would decide was fixed beforehand: the matches it adds must lie along the
+ship's heading on at least 80% of them.
+
+| Six fresh radar passes | Reach of 200 m | Reach by length |
+|---|---|---|
+| Reporting ships of 100 m and more with a counted detection, of 240 | 227 (94.6%) | 232 (96.7%) |
+| Counted detections with no reporting ship in reach, of 281 | 26 (9.3%) | 20 (7.1%) |
+
+- **Radar finds the ships, held.** At least 93% were to be found with the longer reach.
+- **Few detections on no ship, held.** At most 12% were predicted.
+- **Sentinel-2 doesn't change, held.** 300 of 313 ships with either reach: its detection
+  sits at the ship's middle.
+- **Along the ship, failed.** The longer reach adds six matches. Four lie within 9° of the
+  ship's heading and two lie 48° and 73° off it: 67%, and 80% was asked.
+
+So `check` keeps its 200 m. Four of six is far above the 28% of chance, but six are few
+and the rule was fixed first. A reach that also asks for the ship's heading would be
+another rule with days of its own.
+
+On the fresh passes radar counts 281 where 240 ships reported, 17% more, 1 to 32% on a
+pass, and 255 of the 281 lie on a reporting ship. On the first six it was 290 where 236
+reported. With all twelve, radar finds 445 of 476 reporting ships of 100 m and more, 93%,
+at the check's 200 m.
+
+What this doesn't show:
+
+- **Why ships that are there don't report.** Gaps in reception, lengths left out and
+  vessels that carry no transponder all show here. Which is how common wasn't counted.
+- **The 17 again.** One labeler looked once, at radar images alone.
+- **The fresh passes' own lone detections.** The 26 there were not looked at.
 
 ## License
 

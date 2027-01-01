@@ -306,10 +306,15 @@ Optional goals, as time allows, each with its own evaluation published:
   reports of both places are in the dataset (see
   [radar against ship reports](../README.md#radar-against-ship-reports)). Of the 40 radar detections with no reporting ship at San Pedro Bay, 16 lie on a long
   ship farther than 200 m from its antenna and 7 beside a ship under way; 17 are left.
-  The radar's own part of Suez's 15 is some 4 to 7 (see
-  [what the radar's own part is](../README.md#what-the-radars-own-part-is)). Still open:
-  a wider reach in `check` for ships of 300 m and more, which needs days of its own, and
-  what the 17 are, which needs passes kept and looked at.
+  The radar's own part of Suez's 15 is about 4 (see
+  [what the radar's own part is](../README.md#what-the-radars-own-part-is)). The 17 were
+  looked at in the radar images: 14 are vessels, one is an echo of a bright ship and two
+  can't be said, so the ship reports miss ships that are there. A longer reach in `check`
+  for long ships was tried on six fresh passes and stays out: two of the six matches it
+  adds lie off the ship's heading (see
+  [the 17 by eye](../README.md#the-17-by-eye-and-a-longer-reach-that-stays-out)). On twelve
+  passes radar finds 93% of the reporting ships of 100 m and more. Still open: a reach
+  that also asks for the ship's heading, which needs days of its own.
 - **Small models on low-power hardware:** speed and accuracy of the compact models, as a
   step toward running them on board satellites. A first measurement is done, on a laptop's
   cores: on one core the plane detector covers 2 km² a second and the ship detectors about
