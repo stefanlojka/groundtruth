@@ -124,6 +124,8 @@ def test_ships_are_placed_where_they_were_when_the_satellite_passed(tmp_path):
     assert ships["1"]["lat"] == pytest.approx(56.0, abs=1e-6)
     assert (ships["1"]["length"], ships["1"]["type"], ships["1"]["name"]) == (120, "Cargo", "ONE")
     assert _east_m(ships["2"]["lon"]) == pytest.approx(10 * 1852 / 3600 * 60, rel=0.01)
+    # These reports carry no heading: the course places ship 2 and is not given as one.
+    assert np.isnan(ships["2"]["heading"]) and not ships["2"]["at_centre"]
 
 
 def test_ships_with_few_reports_are_placed_if_it_is_known_where_they_were(tmp_path):
@@ -175,9 +177,15 @@ def test_a_ship_is_placed_at_its_centre_not_its_antenna(tmp_path):
         out.writerow(AIS_COLUMNS)
         report = ["2026-12-13T05:32:10+00:00", "1", 56.0, 11.0, 0, 0, 270, "", "", ""]
         out.writerow([*report, 10, 90, 4, 4])
-    (ship,) = ships_at_pass(tmp_path)
+        # A ship that gives its heading and not where its antenna is stays at the antenna.
+        out.writerow(["2026-12-13T05:32:10+00:00", "2", 56.0, 11.0, 0, 0, 135, 300, "", ""])
+        out.writerow(["2026-12-13T05:32:10+00:00", "3", 56.0, 11.0, 0, 0, 511, 300, "", ""])
+    ship, other, silent = ships_at_pass(tmp_path)
     assert ship["length"] == 100.0
     assert _east_m(ship["lon"]) == pytest.approx(40.0, abs=0.01)  # heading west, stern east
+    assert (ship["heading"], ship["at_centre"]) == (270.0, True)
+    assert (other["heading"], other["at_centre"], other["lon"]) == (135.0, False, 11.0)
+    assert np.isnan(silent["heading"]) and not silent["at_centre"]  # 511: none to give
 
 
 def test_the_satellite_flies_south_south_west_descending_and_looks_west():

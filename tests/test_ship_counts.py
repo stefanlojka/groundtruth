@@ -518,6 +518,35 @@ def _checked_window(tmp_path, monkeypatch, lengths=(250, 180, 40, 200, "")):
     return day, later, bbox, archive, lines
 
 
+def _reporting(x, y, length=360.0, heading=90.0, at_centre=False):
+    return {"x": x, "y": y, "length": length, "heading": heading, "at_centre": at_centre}
+
+
+def test_a_detection_along_a_long_ship_is_the_ships_beyond_200_m():
+    # 10 m pixels, x east and y south. A ship of 360 m heads east and reports from one end;
+    # its detection lies 250 m along it, ahead or astern: the ship doesn't say which end.
+    nan = float("nan")
+    ship = _reporting(100.0, 100.0) | {"sea": True}
+    for x, y in ((125.0, 100.0), (75.0, 100.0)):
+        found = ship_counts.compare(np.array([[x, y]]), [ship])
+        assert (found["reported"], found["reported_counted"], found["on_any_ship"]) == (1, 0, 0)
+        assert (found["reported_counted_along"], found["on_any_ship_along"]) == (1, 1)
+
+    def along(mark, **changed):
+        found = ship_counts.compare(np.array([mark]), [ship | changed])
+        return found["reported_counted_along"], found["on_any_ship_along"]
+
+    assert along([100.0, 75.0]) == (0, 0)  # 250 m abeam: another vessel, or an echo
+    assert along([125.0, 100.0], heading=70.0) == (1, 1)  # 20 degrees off the heading
+    assert along([125.0, 100.0], heading=60.0) == (0, 0)  # 30 degrees off it
+    assert along([128.0, 100.0]) == (0, 0)  # 280 m: beyond three quarters of the ship
+    assert along([125.0, 100.0], length=300.0) == (0, 0)  # and so on a shorter one
+    assert along([125.0, 100.0], heading=nan) == (0, 0)  # no heading reported
+    assert along([125.0, 100.0], at_centre=True) == (0, 0)  # the place is the middle already
+    assert along([125.0, 100.0], length=nan) == (0, 0)
+    assert along([115.0, 110.0], heading=nan) == (1, 1)  # within 200 m nothing is asked
+
+
 def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkeypatch, capsys):
     day, later, bbox, archive, lines = _checked_window(tmp_path, monkeypatch)
     header = HEADER
@@ -529,8 +558,10 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
         "count": 6,
         "reported": 2,
         "reported_counted": 1,
+        "reported_counted_along": 1,  # no ship here reports a heading
         "on_large_ship": 3,
         "on_any_ship": 5,
+        "on_any_ship_along": 5,
         "ships": 4,
         "of_unknown_length": 1,
         "lengths_from_another_file": 0,
@@ -556,6 +587,7 @@ def test_a_counted_day_is_compared_with_the_ships_that_reported(tmp_path, monkey
     assert json.loads((tmp_path / "check.json").read_text()) == [
         first
         | {"reported": 3, "reported_counted": 2, "on_large_ship": 4, "of_unknown_length": 0}
+        | {"reported_counted_along": 2}
         | {"lengths_from_another_file": 1, "lengths": [[250.0, 230.0], [150.0, 200.0]]}
     ]
     # The length from the other file is kept, for a check from the kept reports later.
@@ -619,8 +651,6 @@ def test_long_shapes_are_compared_with_the_long_ships_that_reported(tmp_path, mo
     # Ships 1 and 4 are long, and 4 lies under the cloud; ship 5 doesn't say.
     lengths = (280, 180, 40, 300, "")
     archive = _checked_window(tmp_path, monkeypatch, lengths)[3]
-    with pytest.raises(SystemExit, match="has no shapes: `fetch` measures them"):
-        ship_counts.main(["check", str(tmp_path), "--kept"])
     found = json.loads((tmp_path / "reports" / "2020-01-05.json").read_text())["detections"]
     # Long shapes on ship 1, on ship 5, where no ship reports and at the cloud's edge on the
     # bow of ship 4; a wake on the boat, a second detection on ship 1 that has no shape, and
@@ -1231,9 +1261,38 @@ def test_a_radar_pass_is_compared_with_the_ships_on_the_open_sea(tmp_path, monke
     assert "cloud_km2" not in checked[0] and "glint_deg" not in checked[0]
     scene = json.loads((tmp_path / "ais" / "2020-01-05" / "scene.json").read_text())
     assert scene["orbit_state"] == "ascending" and scene["item_bbox"] == [-95.0, 28.0, -94.0, 30.0]
-    assert "2020-01-05      6         3" in capsys.readouterr().out
-    with pytest.raises(SystemExit, match="has no shapes"):
-        ship_counts.main(["check", str(tmp_path), "--kept"])
+    out = capsys.readouterr().out
+    assert "2020-01-05      6         3" in out
+    along = "along a long ship too, within 0.75 of its length: 2 of 3 reported ships counted, "
+    assert along + "5 of 6 counted on any ship, over 1 days\n" in out
+
+    # A pass checked before the reach along a ship was made gets it from its kept reports.
+    # A radar folder has no shapes, and the rest of what the check wrote stays.
+    before = [{k: v for k, v in checked[0].items() if k not in ship_counts.ALONG}]
+    (tmp_path / "check.json").write_text(json.dumps(before))
+    archive.unlink()
+    ship_counts.main(["check", str(tmp_path), "--kept"])
+    again = json.loads((tmp_path / "check.json").read_text())
+    assert again == [before[0] | {"reported_counted_along": 2, "on_any_ship_along": 5}]
+    assert along in capsys.readouterr().out
+
+    # Ship 5 says its length on another kept day. The figures stay shares of the ships the
+    # check counted, which didn't know it; where no lengths give those, none are added.
+    other = tmp_path / "ais" / "2020-01-02"
+    other.mkdir()
+    columns = "time,mmsi,lat,lon,sog,cog,heading,length,type,name"
+    (other / "ais.csv").write_text(f"{columns}\n2020-01-02T03:00:00+00:00,5,10,10,0,0,511,270,,\n")
+    (tmp_path / "check.json").write_text(json.dumps(before))
+    ship_counts.main(["check", str(tmp_path), "--kept"])
+    assert json.loads((tmp_path / "check.json").read_text()) == again
+    capsys.readouterr()
+    changed = [before[0] | {"reported": 9}]
+    (tmp_path / "check.json").write_text(json.dumps(changed))
+    ship_counts.main(["check", str(tmp_path), "--kept"])
+    assert json.loads((tmp_path / "check.json").read_text()) == changed
+    out = capsys.readouterr().out
+    assert "2020-01-05: other lengths are known now; no figures along a ship" in out
+    assert "along a long ship too" not in out
 
 
 def test_a_radar_folder_is_kept_apart_from_sentinel_2(tmp_path):

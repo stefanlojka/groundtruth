@@ -65,7 +65,11 @@ with --glint-deg 0 one in sun glint; days checked by different rules are kept ap
 rank correlation. Where the shapes were
 measured, the long ships are compared with the reporting ships of 260 m and more, and the
 measured lengths are set beside the reported ones. --kept does that for the days checked
-before, from the ship reports kept of them, without their files. A radar folder is checked
+before, from the ship reports kept of them, without their files. A long ship reports where
+its antenna is, which can be more than 200 m from the middle of its detection: two figures
+also take a detection as the ship's up to three quarters of its length away, if it lies
+along the heading the ship reports, and --kept adds them to days checked before they were
+made. A radar folder is checked
 the same way, against the ships on the open sea when the radar pass saw it.
 
 `dataset` puts the reports, passes and counts of one or more places into dist/ship-counts
@@ -153,6 +157,9 @@ EDGE_M = LONG_M[1] / 2  # a long ship counts with its middle this far inside the
 LONG_SHIP_M = 260.0  # the reported length the long shapes are compared with
 LENGTH_M = 100.0  # the shortest estimated length that is counted
 TWICE_M = 200.0  # two detections this close are one ship
+REACH = 0.75  # of a ship's length: how far from its antenna a detection on it can lie
+AXIS_DEG = 25.0  # and how far off the ship's heading, or the opposite, it can lie there
+ALONG = ("reported_counted_along", "on_any_ship_along")  # what `check` keeps of that reach
 FIXED_M = 50.0  # a fixed place has a detection this close
 FIXED_SHARE = 0.8  # on this share of the days
 FIXED_DAYS = 10  # with fewer days than this, no place is taken as fixed
@@ -233,7 +240,11 @@ One folder per place:
   reported by AIS on the clear open sea when the satellite passed, as `scripts/ship_counts.py
   check` wrote it. `reported` are those of {length:g} m and more, `reported_counted` those of
   them with a counted detection within {twice:g} m, `on_any_ship` the counted detections that
-  close to a reporting ship of any length. `lengths` holds, for each of the `reported` ships
+  close to a reporting ship of any length. `reported_counted_along` and `on_any_ship_along`,
+  where a check has them, are those two with a longer reach along a long ship, which reports
+  where its antenna is: a detection is the ship's too up to {reach:g} of its reported length
+  away, if it lies within {axis:g} degrees of the heading it reports or of the opposite.
+  `lengths` holds, for each of the `reported` ships
   with a detection that close, the length it reports and the longest estimated there. A day
   that `counts.json` leaves out was checked with the rule that leaves it out turned off
   (`cloud_km2` of 0, or `glint_deg` of 0; a day checked before the rule on sun glint has no
@@ -1162,19 +1173,34 @@ def compare(marks: np.ndarray, ships: list[dict], length_m: float = LENGTH_M) ->
     of ``length_m`` and more reported on the clear open sea, how many of them have a detection
     within ``TWICE_M``, and how many detections lie that close to a ship. For that last, ships
     off the clear open sea count too: a long ship's antenna can lie on the other side of its
-    edge."""
+    edge.
+
+    A ship reports where its antenna is, which on a long ship can be near either end, and
+    the middle of a detection on it then lies up to three quarters of its length away, along
+    the ship. The two figures ``ALONG`` take such a detection as the ship's too: farther than
+    ``TWICE_M`` and within ``REACH`` of the ship's length, where it lies within ``AXIS_DEG``
+    of the heading the ship reports or of the opposite. A ship that reports no heading, or
+    whose place is its middle already, keeps ``TWICE_M``, and so do the other figures."""
     places = np.array([[s["x"], s["y"]] for s in ships], float).reshape(-1, 2)
     lengths = np.array([s["length"] for s in ships], float)
     large_ship = lengths >= length_m
     sea = np.array([s["sea"] for s in ships], bool)
-    apart = np.hypot(*(marks[:, None, :] - places[None, :, :]).transpose(2, 0, 1)) * PIXEL_M
+    east, south = (marks[:, None, :] - places[None, :, :]).transpose(2, 0, 1)
+    apart = np.hypot(east, south) * PIXEL_M
     near = apart <= TWICE_M
+    # The window's grid north stands in for north: the two are about a degree apart.
+    headings = np.array([np.nan if s["at_centre"] else s["heading"] for s in ships], float)
+    turn = np.abs((np.degrees(np.arctan2(east, -south)) - headings + 180) % 360 - 180)
+    on_axis = np.minimum(turn, 180 - turn) <= AXIS_DEG  # never with a heading that is NaN
+    reached = near | (on_axis & (apart <= REACH * np.nan_to_num(lengths)))
     return {
         "count": len(marks),
         "reported": int((large_ship & sea).sum()),
         "reported_counted": int(near[:, large_ship & sea].any(axis=0).sum()),
+        "reported_counted_along": int(reached[:, large_ship & sea].any(axis=0).sum()),
         "on_large_ship": int(near[:, large_ship].any(axis=1).sum()),
         "on_any_ship": int(near.any(axis=1).sum()),
+        "on_any_ship_along": int(reached.any(axis=1).sum()),
         "ships": int(sea.sum()),
         "of_unknown_length": int((np.isnan(lengths) & sea).sum()),
     }
@@ -1242,6 +1268,14 @@ def by_length(pairs: list[list], edges: tuple = LENGTH_EDGES_M) -> list[tuple]:
     return table
 
 
+def with_lengths(ships: list[dict], known: dict[str, float]) -> list[dict]:
+    """``ships``, those that report no length with the one ``known`` of them, by MMSI."""
+    return [
+        s | {"length": known[s["mmsi"]]} if np.isnan(s["length"]) and s["mmsi"] in known else s
+        for s in ships
+    ]
+
+
 def check_long(out: Path, day: str, long: np.ndarray, ships: list[dict], index: dict) -> dict:
     """What `check` keeps of a day's long ships: `compare_long`, and for each reporting ship
     of the counted length with a detection within ``TWICE_M`` the length it reports and the
@@ -1284,15 +1318,24 @@ def check(args) -> None:
         return r.get("cloud_km2", SEA_KM2_A_CLOUD) == args.cloud_km2 and r["day"] not in left_out
 
     if args.kept:
-        if not long:
-            sys.exit(f"{args.folder} has no shapes: `fetch` measures them")
         lengths = kept_lengths(args.folder)
+        looked_up = args.folder / "ais" / "lengths.json"
+        looked_up = json.loads(looked_up.read_text()) if looked_up.exists() else {}
         for day in [d for d, r in results.items() if same(r) and d in marks]:
             ships = placed(args.folder, marks[day][0], index)
-            for ship in ships:
-                if np.isnan(ship["length"]) and ship["mmsi"] in lengths:
-                    ship["length"] = lengths[ship["mmsi"]]
-            results[day] |= check_long(args.folder, day, long[day], ships, index)
+            if ALONG[0] not in results[day]:  # a day checked before these figures were made
+                # They are shares of the ships the check counted then. Other kept days may
+                # have told more lengths since: taken with the lengths that give its figures.
+                for known in (lengths, looked_up, {}):
+                    again = compare(marks[day][1], with_lengths(ships, known), args.length)
+                    if all(v == results[day][k] for k, v in again.items() if k not in ALONG):
+                        results[day] |= {key: again[key] for key in ALONG}
+                        break
+                else:
+                    print(f"{day}: other lengths are known now; no figures along a ship")
+            ships = with_lengths(ships, lengths)
+            if long:
+                results[day] |= check_long(args.folder, day, long[day], ships, index)
     files = {"-".join(re.findall(r"\d+", a.stem)[:3]): a for a in args.archives}
     for day, archive in files.items():
         if day not in marks:
@@ -1340,6 +1383,14 @@ def check(args) -> None:
         pairs = [(r["count"], r["reported"]) for r in alike]
         rank = spearmanr(*zip(*pairs, strict=True)).statistic
         print(f"rank correlation of count and reported ships over {len(pairs)} days: {rank:.2f}")
+    along = [r for r in results.values() if ALONG[0] in r]
+    if along:  # a day checked before these figures were made has none: --kept adds them
+        total = {key: sum(r[key] for r in along) for key in ("count", "reported", *ALONG)}
+        print(
+            f"along a long ship too, within {REACH:g} of its length: {total[ALONG[0]]} of "
+            f"{total['reported']} reported ships counted, {total[ALONG[1]]} of "
+            f"{total['count']} counted on any ship, over {len(along)} days"
+        )
     print_lengths(list(results.values()), "lengths", "estimated")
     with_long = [results[day] for day in sorted(results) if "long" in results[day]]
     if with_long:
@@ -1387,16 +1438,21 @@ some 100 m apart. A place can be in both: the counts are made the same way, but 
 detector at another hour, and the two are not at the same level. Compare each with its own
 usual days.
 
-The radar count runs higher than the ships there. On six passes over San Pedro Bay it is
-290 where 236 ships of 100 m and more reported their position: 8 to 64% more on a pass. 92%
-of those ships have a counted detection within 200 m, and 86% of the counted detections
-lie that close to a reporting ship of any length. The surplus is second detections on long
-ships, ships that report a shorter length or none, and 40 detections with no reporting ship
-near: 16 of those lie on a long ship farther than 200 m from its antenna and 7 beside a
-ship under way. Sentinel-2 on the same days counts 266 where 242 reported. At Suez no ship reports
-check the count, and radar counts a median of 15 more than Sentinel-2 there. Most of that is
-likely the hour: half of radar's unmatched ships lie at waiting places that fill before a
-convoy, and on the one day no convoy had left, Sentinel-2 finds ships at three in four of them.
+The radar count runs higher than the ships there. On 24 passes over San Pedro Bay it is
+1,124 where 928 ships of 100 m and more reported their position: 6 to 64% more on a pass. 94%
+of those ships have a counted detection within 200 m, and 89% of the counted detections
+lie that close to a reporting ship of any length. A long ship reports where its antenna is,
+which can be farther than that from the middle of its detection. Taking a detection along
+the ship's heading as the ship's too, up to three quarters of its length away, 96% of the
+ships have one and 92% of the detections lie on a reporting ship, on the 22 passes whose
+check has those figures. The surplus is second detections on long ships, ships that report
+a shorter length or none, ships under way, which radar shows beside their place, and ships
+that don't report: of 17 detections with no reporting ship near that were looked at in the
+radar images, 14 are vessels. On six of the days Sentinel-2 passed too, and it counts 266
+where 242 reported. At Suez no ship reports check the count, and radar counts a median of
+15 more than Sentinel-2 there. Most of that is likely the hour: half of radar's unmatched
+ships lie at waiting places that fill before a convoy, and on the one day no convoy had
+left, Sentinel-2 finds ships at three in four of them.
 
 - `days.json` has `sensor` (`sentinel-1`) and, for each pass, the share of the open sea it
   shows (`shown`), whether the satellite was going north or south (`orbit`) and the box of the
@@ -1475,6 +1531,8 @@ def dataset(folders: list[Path], out: Path) -> dict:
         threshold=index["threshold"],
         length=LENGTH_M,
         twice=TWICE_M,
+        reach=REACH,
+        axis=AXIS_DEG,
         fixed=FIXED_M,
         share=FIXED_SHARE,
         clear=CLEAR,
@@ -1538,7 +1596,8 @@ def main(argv: list[str] | None = None) -> None:
     test.add_argument("--length", type=float, default=LENGTH_M, help="shortest length counted, m")
     test.add_argument("--cloud-km2", type=float, default=SEA_KM2_A_CLOUD, help=clouds)
     test.add_argument("--glint-deg", type=float, default=GLINT_DEG, help=glint)
-    again = "compare the long ships of the days checked before, from their kept ship reports"
+    again = "compare the days checked before again, from their kept ship reports: the long "
+    again += "ships, and the reach along a long ship where a day has none yet"
     test.add_argument("--kept", action="store_true", help=again)
     share = commands.add_parser("dataset", help="reports and counts as a dataset to publish")
     share.add_argument("folders", type=Path, nargs="+", help="`fetch` folders with their counts")

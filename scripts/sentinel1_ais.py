@@ -493,9 +493,11 @@ def ships_at_pass(folder: Path) -> list[dict]:
         length = static("length")
         if np.isnan(length) and np.isfinite(bow + stern):
             length = bow + stern
-        heading = float(nearest.get("heading", "nan") or "nan")
-        if not 0 <= heading < 360:  # 511 means not available
-            heading = cog if sog >= 1 else float("nan")
+        reported = float(nearest.get("heading", "nan") or "nan")
+        if not 0 <= reported < 360:  # 511 means not available
+            reported = float("nan")
+        heading = cog if np.isnan(reported) and sog >= 1 else reported
+        at_centre = bool(np.isfinite([heading, bow, stern, starboard, port]).all())
         lat, lon = antenna_to_centre(lat, lon, heading, bow, stern, starboard, port)
         ships.append(
             {
@@ -504,6 +506,8 @@ def ships_at_pass(folder: Path) -> list[dict]:
                 "lon": float(lon),
                 "sog": sog,
                 "cog": cog,
+                "heading": reported,  # as reported at the pass, NaN where the ship gives none
+                "at_centre": at_centre,  # the place is the ship's middle, not its antenna
                 "length": length,
                 "type": next((r["type"] for r in reports if r["type"] != "Undefined"), ""),
                 "name": next((r["name"] for r in reports if r["name"]), ""),
